@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The app's one long-lived worker: the library, the lineup, the year's walk and the day schedules live here. The
+     render thread sets `epoch` once before RUN and `ask` for each request; answers come back through
+     roRenderThreadQueue (message id "worker"). -->
+<component name="LineupWorker" extends="Task">
+  <interface>
+    <field id="epoch" type="integer" />
+    <field id="ask" type="assocarray" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/core/Lang.brs" />
+  <script type="text/brightscript" uri="pkg:/components/core/Time.brs" />
+  <script type="text/brightscript" uri="pkg:/components/core/Models.brs" />
+  <script type="text/brightscript" uri="pkg:/components/core/GuideGenerator.brs" />
+  <script type="text/brightscript" uri="pkg:/components/core/Lineup.brs" />
+  <script type="text/brightscript" uri="pkg:/components/core/TitleSearch.brs" />
+  <script type="text/brightscript" uri="pkg:/components/core/Duplicates.brs" />
+  <script type="text/brightscript" uri="pkg:/components/core/DemoServer.brs" />
+  <script type="text/brightscript" uri="pkg:/components/app/Store.brs" />
+  <script type="text/brightscript" uri="pkg:/components/server/Http.brs" />
+  <script type="text/brightscript" uri="pkg:/components/server/Plex.brs" />
+  <script type="text/brightscript" uri="pkg:/components/server/Jellyfin.brs" />
+  <script type="text/brightscript" uri="pkg:/components/LineupWorker.brs" />
+</component>
