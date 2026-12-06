@@ -211,7 +211,7 @@ private fun InfoSheet(ch: Channel, slot: Slot, now: Instant, key: ProgramKey, mo
                 BasicText("Channel ${ch.number} · ${ch.name}".uppercase(),
                     style = t.body(26, FontWeight.SemiBold).copy(color = t.accent, letterSpacing = t.tracking(0.1)))
                 Para(t.heading(slot.item.displayTitle), style = t.heading(76).copy(color = t.ink, letterSpacing = t.tracking(t.headingTracking)))
-                Para(slot.item.infoLine, style = t.body(32).copy(color = t.mute))
+                Para(slot.item.withNewTag(slot.item.infoLine, now), style = t.body(32).copy(color = t.mute))
                 BasicText("${Clock.range(slot.start, slot.end)} · ${statusText(slot, st, now)}", style = t.body(28).copy(color = t.dim))
                 slot.item.overview?.let { Para(it, style = t.body(30).lineSpacing(8f).copy(color = t.mute)) }
             }

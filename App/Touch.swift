@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// iPhone, iPad and Mac (Catalyst) input. The app has one input model, the Siri Remote's seven commands
 /// (`RemoteCommand`, dispatched by `AppModel.press`), so touch and mouse map onto it instead of adding controls: a tap
@@ -99,6 +100,7 @@ extension AppModel {
     /// scroll the channel list even with the editor's fields focused (seven rows that never scroll), where the remote's
     /// Up / Down would move between fields.
     func scroll(_ cmd: RemoteCommand) {
+        noteInput()
         guard screen != .watch || overlay != nil || trackMenu != nil else { return }   // the track list scrolls
         if screen == .channels, overlay == nil { channelColumn = 0 }
         press(cmd)
@@ -108,9 +110,13 @@ extension AppModel {
     /// (`PictureControls`) come up with it. A break that is running has nothing to pause: there a tap stays the
     /// remote's Select on the stage (the break card's "Watch it now", or a banner with buttons put away) and does
     /// nothing held upright, where Now playing's buttons start the next program. Never skips the spot, running or
-    /// paused: only its Skip chip does. A tap beside the track list puts it away.
+    /// paused: only its Skip chip does. A tap beside the track list puts it away. In Auto off's warning minute a tap
+    /// only answers it: "anywhere" must not pause the program it keeps on.
     func watchTap() {
         closeEntry()   // a tap isn't the number box's OK
+        // ponytail: the first tap on the picture in that minute is the answer even when a button already answered it;
+        // count the inputs since the warning if a second tap to pause bothers anyone.
+        if let w = autoOffWarnedAt, Date.now.timeIntervalSince(w) < Self.sleepWarning { autoOffWarnedAt = nil; noteInput(); return }
         guard let pb = playback, let info = watchInfo() else { return }
         if trackMenu != nil { hideBanner(); return }
         let spot = SpotOnAir.shared.started != nil
@@ -369,6 +375,35 @@ struct TextEntry: ViewModifier {
         if model.editingField == "chNum" { model.numberDraft = nil }
         if model.editingField == "search" { model.searchQuery = original }
         model.editingField = nil
+    }
+}
+
+/// Every touch or click in the window, wherever it lands, is input for Auto off (`AppModel.noteInput`): a recognizer on
+/// the window that sees each touch begin and fails at once, so every other gesture and control gets it as before.
+struct InputWatcher: UIViewRepresentable {
+    let touched: @MainActor () -> Void
+    func makeUIView(context: Context) -> Host {
+        let v = Host()
+        v.isUserInteractionEnabled = false   // only the window's recognizer: this view takes no touches of its own
+        return v
+    }
+    func updateUIView(_ v: Host, context: Context) { v.watcher.touched = touched }
+
+    final class Host: UIView {
+        let watcher = Watcher(target: nil, action: nil)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watcher.view?.removeGestureRecognizer(watcher)
+            window?.addGestureRecognizer(watcher)
+        }
+    }
+
+    final class Watcher: UIGestureRecognizer {
+        var touched: @MainActor () -> Void = {}
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            super.touchesBegan(touches, with: event)
+            touched(); state = .failed
+        }
     }
 }
 #endif

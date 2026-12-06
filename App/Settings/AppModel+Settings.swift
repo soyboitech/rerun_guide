@@ -3,7 +3,7 @@ import RerunGuideCore
 
 /// One entry of the Settings list (port of the prototype's setRows). `key == nil` is a section header.
 struct SettingsRow: Identifiable {
-    enum Key: String { case theme, crt, auto, idle, attract, tune, breaks, idents, quality, audio, subs, subLang, profile, server, rebuild, signout, about, saver, spots, match }
+    enum Key: String { case theme, crt, auto, idle, attract, tune, breaks, idents, quality, audio, subs, subLang, profile, server, rebuild, signout, about, saver, spots, match, autoOff }
     let key: Key?
     let label: String
     var value = ""
@@ -116,10 +116,11 @@ extension AppModel {
             SettingsRow(key: .breaks, label: "Trailers between programs", value: on(s.trailerBreaks), desc: "Fills the gap between programs with trailers from your library. Off shows a station card instead."),
             SettingsRow(key: .spots, label: "Messages from Soyboi", value: on(s.houseSpots), desc: "One in 15 trailer breaks opens with a 30-second spot for the beacon, Soyboi’s other project. It’s how Rerun Guide stays free. Turn it off and the trailers start right away. To report a spot, write to support@soyboi.tech."),
             SettingsRow(key: .idents, label: "Station idents", value: on(s.stationIdents), desc: "A quick channel card and a two-note sting when you change channels, and a ‘We’ll be right back’ card before trailer breaks."),
+            SettingsRow(key: .autoOff, label: "Auto off", value: s.autoOff ? "After 4 hours" : "Off", desc: "Pauses the program after 4 hours without " + (Platform.isTV ? "a button press" : "a " + Platform.verb.lowercased()) + ", the way a TV turns itself off, so a stream isn’t left running all night. A one-minute warning comes first."),
             SettingsRow(key: .quality, label: "Streaming quality", value: s.maxBitrateKbps == 0 ? "Original" : "\(s.maxBitrateKbps / 1000) Mbps", desc: "Caps the stream the server sends. Lower it for remote servers or a slow connection."),
             SettingsRow(key: .match, label: "Match frame rate and HDR", value: on(s.matchContent), desc: "Switches the TV to each program’s own frame rate and dynamic range when it starts, if Match Content is on in the Apple TV’s Settings › Video and Audio. The picture goes black for a few seconds at each switch, and once more on the way back to the guide."),
             SettingsRow(key: .audio, label: "Audio language", value: MediaTrack.languageName(s.audioLanguage) ?? "Default", desc: "Picks this language’s audio track when a program has one. Otherwise the server’s default plays. Takes effect on the next program."),
-            SettingsRow(key: .subs, label: "Subtitles", value: ["off": "Off", "on": "On"][s.subtitleMode] ?? "Forced only", desc: "On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all."),
+            SettingsRow(key: .subs, label: "Subtitles", value: Self.captionsAlwaysOn ? "On (Accessibility)" : ["off": "Off", "on": "On"][s.subtitleMode] ?? "Forced only", desc: "On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all. Closed captions turned on in this " + Platform.device + "’s Accessibility settings turn them on for every program, SDH first."),
             SettingsRow(key: .subLang, label: "Subtitle language", value: MediaTrack.languageName(s.subtitleLanguage) ?? "Device language (\(MediaTrack.languageName(Self.deviceLanguage) ?? "English"))", desc: "Which subtitles to show when they’re on. If a program doesn’t have this language, the first full subtitle track plays instead."),
             .head("Profiles"),
             SettingsRow(key: .profile, label: "Who’s watching", value: p.name, desc: "Each profile keeps its own lineup of channels."),
@@ -145,6 +146,7 @@ extension AppModel {
         case .breaks: settings.trailerBreaks.toggle()
         case .spots: settings.houseSpots.toggle()
         case .idents: settings.stationIdents.toggle()
+        case .autoOff: settings.autoOff.toggle()
         case .match: settings.matchContent.toggle()
         case .idle: settings.idleSeconds = [5: 8, 8: 15, 15: 30, 30: 5][settings.idleSeconds] ?? 8
         case .saver: settings.screensaver = Self.next(in: ["wall", "logo", "soyboi"], after: settings.screensaver)
@@ -154,7 +156,9 @@ extension AppModel {
             settings.maxBitrateKbps = [0: 20000, 20000: 8000, 8000: 4000, 4000: 2000][settings.maxBitrateKbps] ?? 0
             if server != nil { rebuildServer() }   // a dropped one (pickPlexAddress) waits for a pick that verifies it
         case .audio: settings.audioLanguage = Self.next(in: [nil] + Self.languages, after: settings.audioLanguage)   // `settings` saves on set
-        case .subs: settings.subtitleMode = Self.next(in: ["forced", "on", "off"], after: settings.subtitleMode)
+        case .subs:   // the device's closed captions win over the mode (`trackSelection`), which is kept for when they're off
+            if Self.captionsAlwaysOn { toast("Closed captions are on in this \(Platform.device)’s Accessibility settings."); return }
+            settings.subtitleMode = Self.next(in: ["forced", "on", "off"], after: settings.subtitleMode)
         case .subLang: settings.subtitleLanguage = Self.next(in: [nil] + Self.languages, after: settings.subtitleLanguage)
         case .profile:
             let i = persisted.profiles.firstIndex { $0.id == persisted.currentProfileID } ?? 0

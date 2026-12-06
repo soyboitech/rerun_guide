@@ -103,10 +103,11 @@ public struct Shelf: Codable, Equatable, Sendable {
 }
 
 public extension ServerKind {
-    /// The client for a linked server: the app's, and the Top Shelf's for its poster URLs.
-    func makeServer(baseURL: URL, token: String, userID: String?, deviceID: String, name: String, maxBitrateKbps: Int = 0) -> any MediaServer {
+    /// The client for a linked server: the app's, and the Top Shelf's for its poster URLs. `relay`: a Plex Relay address.
+    func makeServer(baseURL: URL, token: String, userID: String?, deviceID: String, name: String, maxBitrateKbps: Int = 0,
+                    relay: Bool = false) -> any MediaServer {
         switch self {
-        case .plex: PlexClient(baseURL: baseURL, token: token, clientID: deviceID, serverName: name, maxBitrateKbps: maxBitrateKbps)
+        case .plex: PlexClient(baseURL: baseURL, token: token, clientID: deviceID, serverName: name, maxBitrateKbps: maxBitrateKbps, relay: relay)
         case .emby, .jellyfin: JellyfinClient(baseURL: baseURL, token: token, userID: userID ?? "", deviceID: deviceID, kind: self, serverName: name, maxBitrateKbps: maxBitrateKbps)
         case .demo: DemoMediaServer()
         }

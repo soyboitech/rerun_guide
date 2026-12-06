@@ -519,7 +519,7 @@ private struct ProgramInfo: View {
                     .foregroundStyle(t.accent).padding(.top, 16)
                 Text(t.heading(slot.item.displayTitle)).font(t.pHeading(32, style: .largeTitle)).tracking(em: t.id == .midnight ? 0 : -0.035, size: 32)
                     .padding(.top, 6).accessibilityAddTraits(.isHeader)
-                Text(slot.item.infoLine).font(t.pBody(15, .regular, .subheadline)).foregroundStyle(t.mute).padding(.top, 8)
+                Text(slot.item.withNewTag(slot.item.infoLine, at: now)).font(t.pBody(15, .regular, .subheadline)).foregroundStyle(t.mute).padding(.top, 8)
                 Text("\(Clock.range(slot.start, slot.end)) · \(when)").font(t.pBody(14, .regular, .subheadline)).foregroundStyle(t.dim).padding(.top, 3)
                 if let o = slot.item.overview, !o.isEmpty {
                     Text(o).font(t.pBody(15)).lineSpacing(5).foregroundStyle(t.mute).padding(.top, 12).fixedSize(horizontal: false, vertical: true)

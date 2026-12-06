@@ -36,6 +36,7 @@ export function tapSelects(model: AppModel, focus: () => void = () => {}, point:
 }
 
 AppModel.prototype.scroll = function (this: AppModel, cmd: RemoteCommand) {
+  this.noteInput()
   if (this.screen === 'watch' && this.overlay == null && this.trackMenu == null) return   // the track list scrolls
   if (this.screen === 'channels' && this.overlay == null) this.channelColumn = 0
   this.press(cmd)

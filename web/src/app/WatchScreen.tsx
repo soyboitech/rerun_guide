@@ -4,7 +4,7 @@
 import type { ComponentChildren, JSX } from 'preact'
 import { h } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { runCatchingNonCancel } from '../core/MediaServer'
+import { MediaServerError, runCatchingNonCancel } from '../core/MediaServer'
 import type { MediaItem, Slot } from '../core/Models'
 import { Instant, now as instantNow } from '../core/Time'
 import { TrailerTries } from '../core/TrailerTries'
@@ -292,7 +292,7 @@ function stage({ info, current, now, loaded, ident, handOff }: StageProps) {
           </Column>
         )}
         {current?.spot === true && spotStarted != null && <SpotChips started={spotStarted} now={now} />}
-        {ident == null && loader(status, current, paused)}
+        {ident == null && loader(status, current, paused, now)}
       </>}
       {model.rewind != null && <RewindEffect key={model.rewind.started} r={model.rewind} />}
       {paused && (
@@ -391,6 +391,11 @@ async function load(model: AppModel, loaded: MutableState<Loaded | null>, key: L
     } catch (e) {
       if (!job.active) return
       result = { ...result, error: model.serverFailed(e), seek }
+      // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link left on
+      // the public or relay address counts as away from home, and the server can refuse it for that.
+      if (e instanceof MediaServerError && e.kind === 'refused') {
+        void model.recoverPlexAddress().then(moved => { if (moved) { model.tunes += 1; model.foregroundSerial += 1 } })
+      }
     }
   }
   if (!job.active) return
@@ -424,15 +429,20 @@ function loadKey(model: AppModel, info: WatchInfo | null): LoadKey | null {
 interface PlayerStatus { readonly key: LoadKey | null; readonly url: string | null; readonly started: boolean; readonly stalled: boolean }
 const noStatus: PlayerStatus = { key: null, url: null, started: false, stalled: false }
 
+/** A stream with no first frame this long after it attached: "Still waiting on the server…". */
+const slowTune = 15
+
 /** The loader: a stream attached with no first frame yet (the title card covers the fetch before it), or one that
- *  stalled. A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. Never
- *  while paused (the Paused chip says it), nor under the station ident (the caller's check). */
-function loader(status: PlayerStatus, current: Loaded | null, paused: boolean) {
+ *  stalled. A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. No
+ *  first frame after `slowTune`: the server is the one keeping it (a transcode that won't start), and the caption says
+ *  so. Never while paused (the Paused chip says it), nor under the station ident (the caller's check). */
+function loader(status: PlayerStatus, current: Loaded | null, paused: boolean, now: Instant) {
   const s = same(status.key, current?.key) && status.url === (current?.url ?? null) ? status : noStatus
   const tuning = current?.url != null && !s.started
   if (paused || (!tuning && !s.stalled)) return null
   const again = status.key?.channelID === current?.key.channelID && status.key?.slot.id === current?.key.slot.id
-  return <RerunLoader width={320} captions={[tuning && !again ? 'Tuning in…' : 'Buffering…']} delay={1}
+  const slow = tuning && now - (current?.attached ?? now) >= slowTune
+  return <RerunLoader width={320} captions={[slow ? 'Still waiting on the server…' : tuning && !again ? 'Tuning in…' : 'Buffering…']} delay={1}
     style={{ position: 'absolute', left: 960 - 300, top: 400 - 250, width: 600, height: 500, justifyContent: 'center' }} />   // centred at 960, 400: clear of the banner
 }
 
@@ -457,11 +467,13 @@ interface Loaded {
    *  (`WatchPlayerUIView.sync`). Null for what no skip moves: a trailer, the spot, the looped sample. A program's
    *  error card has them too, so a later skip asks for the stream again. */
   readonly seek: AppModel.Seek | null
+  /** When the load got here, its stream with it: the loader's slow-tune caption counts from then. */
+  readonly attached: Instant
 }
 function Loaded(key: LoadKey, url: string | null, startsAtOffset: boolean, offset: number, trailer: MediaItem | null, loop: boolean,
                 p: { subtitleRisk?: boolean; error?: string | null; spot?: boolean; tries?: TrailerTries; seek?: AppModel.Seek | null } = {}): Loaded {
   return { key, url, startsAtOffset, offset, trailer, loop, subtitleRisk: p.subtitleRisk ?? false, error: p.error ?? null, spot: p.spot ?? false,
-    tries: p.tries ?? new TrailerTries(), seek: p.seek ?? null }
+    tries: p.tries ?? new TrailerTries(), seek: p.seek ?? null, attached: instantNow() }
 }
 
 /** Compose's `mutableStateOf` held by the screen: read and written by async code (`load`) and callbacks, a write

@@ -9,7 +9,7 @@ import kotlin.math.min
 
 /** One entry of the Settings list (port of the prototype's setRows). `key == null` is a section header. */
 data class SettingsRow(val key: Key?, val label: String, val value: String = "", val desc: String = "") {
-    enum class Key { theme, crt, auto, idle, attract, tune, breaks, idents, quality, audio, subs, subLang, profile, server, rebuild, signout, about, saver, spots }
+    enum class Key { theme, crt, auto, idle, attract, tune, breaks, idents, quality, audio, subs, subLang, profile, server, rebuild, signout, about, saver, spots, autoOff }
     val id: String get() = key?.name ?: label
     companion object { fun head(label: String) = SettingsRow(null, label) }
 }
@@ -118,9 +118,10 @@ val AppModel.settingsRows: List<SettingsRow>
             SettingsRow(SettingsRow.Key.breaks, "Trailers between programs", on(s.trailerBreaks), "Fills the gap between programs with trailers from your library. Off shows a station card instead."),
             SettingsRow(SettingsRow.Key.spots, "Messages from Soyboi", on(s.houseSpots), "One in 15 trailer breaks opens with a 30-second spot for the beacon, Soyboi’s other project. It’s how Rerun Guide stays free. Turn it off and the trailers start right away. To report a spot, write to support@soyboi.tech."),
             SettingsRow(SettingsRow.Key.idents, "Station idents", on(s.stationIdents), "A quick channel card and a two-note sting when you change channels, and a ‘We’ll be right back’ card before trailer breaks."),
+            SettingsRow(SettingsRow.Key.autoOff, "Auto off", if (s.autoOff) "After 4 hours" else "Off", "Pauses the program after 4 hours without ${if (Platform.isTV) "a button press" else "a ${Platform.verb.lowercase()}"}, the way a TV turns itself off, so a stream isn’t left running all night. A one-minute warning comes first."),
             SettingsRow(SettingsRow.Key.quality, "Streaming quality", if (s.maxBitrateKbps == 0) "Original" else "${s.maxBitrateKbps / 1000} Mbps", "Caps the stream the server sends. Lower it for remote servers or a slow connection."),
             SettingsRow(SettingsRow.Key.audio, "Audio language", MediaTrack.languageName(s.audioLanguage) ?: "Default", "Picks this language’s audio track when a program has one. Otherwise the server’s default plays. Takes effect on the next program."),
-            SettingsRow(SettingsRow.Key.subs, "Subtitles", mapOf("off" to "Off", "on" to "On")[s.subtitleMode] ?: "Forced only", "On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all."),
+            SettingsRow(SettingsRow.Key.subs, "Subtitles", if (AppModel.captionsAlwaysOn) "On (Accessibility)" else mapOf("off" to "Off", "on" to "On")[s.subtitleMode] ?: "Forced only", "On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all. Closed captions turned on in this ${Platform.device}’s Accessibility settings turn them on for every program, SDH first."),
             SettingsRow(SettingsRow.Key.subLang, "Subtitle language", MediaTrack.languageName(s.subtitleLanguage) ?: "Device language (${MediaTrack.languageName(AppModel.deviceLanguage) ?: "English"})", "Which subtitles to show when they’re on. If a program doesn’t have this language, the first full subtitle track plays instead."),
             SettingsRow.head("Profiles"),
             SettingsRow(SettingsRow.Key.profile, "Who’s watching", p.name, "Each profile keeps its own lineup of channels."),
@@ -146,6 +147,7 @@ fun AppModel.pressSettings(cmd: RemoteCommand) {
         SettingsRow.Key.breaks -> updateSettings { it.copy(trailerBreaks = !it.trailerBreaks) }
         SettingsRow.Key.spots -> updateSettings { it.copy(houseSpots = !it.houseSpots) }
         SettingsRow.Key.idents -> updateSettings { it.copy(stationIdents = !it.stationIdents) }
+        SettingsRow.Key.autoOff -> updateSettings { it.copy(autoOff = !it.autoOff) }
         SettingsRow.Key.idle -> updateSettings { it.copy(idleSeconds = mapOf(5 to 8, 8 to 15, 15 to 30, 30 to 5)[it.idleSeconds] ?: 8) }
         SettingsRow.Key.saver -> updateSettings { it.copy(screensaver = nextIn(listOf("wall", "logo", "soyboi"), it.screensaver)) }
         SettingsRow.Key.attract -> updateSettings { it.copy(attractMinutes = mapOf(0 to 1, 1 to 3, 3 to 5, 5 to 10)[it.attractMinutes] ?: 0) }
@@ -155,7 +157,10 @@ fun AppModel.pressSettings(cmd: RemoteCommand) {
             if (server != null) rebuildServer()   // a dropped one (pickPlexAddress) waits for a pick that verifies it
         }
         SettingsRow.Key.audio -> updateSettings { it.copy(audioLanguage = nextIn(listOf<String?>(null) + AppModel.languages, it.audioLanguage)) }
-        SettingsRow.Key.subs -> updateSettings { it.copy(subtitleMode = nextIn(listOf("forced", "on", "off"), it.subtitleMode)) }
+        SettingsRow.Key.subs -> {   // the device's closed captions win over the mode (`trackSelection`), which is kept for when they're off
+            if (AppModel.captionsAlwaysOn) { toast("Closed captions are on in this ${Platform.device}’s Accessibility settings."); return }
+            updateSettings { it.copy(subtitleMode = nextIn(listOf("forced", "on", "off"), it.subtitleMode)) }
+        }
         SettingsRow.Key.subLang -> updateSettings { it.copy(subtitleLanguage = nextIn(listOf<String?>(null) + AppModel.languages, it.subtitleLanguage)) }
         SettingsRow.Key.profile -> {
             val i = persisted.profiles.indexOfFirst { it.id == persisted.currentProfileID }.let { if (it < 0) 0 else it }

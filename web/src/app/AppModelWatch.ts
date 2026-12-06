@@ -306,6 +306,7 @@ Object.defineProperty(AppModel.prototype, 'entryChannel', {
 })
 
 AppModel.prototype.pressDigit = function (this: AppModel, d: number) {
+  this.noteInput()
   if (this.overlay != null || this.editingField != null || this.trackMenu != null || (this.screen !== 'guide' && this.screen !== 'watch')) return
   if (this.attracting) this.attractReset()   // the box wakes the screen instead of sitting on the screensaver
   const e = this.channelEntry
@@ -381,6 +382,7 @@ AppModel.prototype.enteredBackground = function (this: AppModel) {
 AppModel.prototype.returnedToForeground = function (this: AppModel) {
   if (!this.backgrounded) return
   this.backgrounded = false
+  this.noteInput()
   const pb = this.playback
   if (this.resumeAfterBackground && pb != null) { this.playback = { ...pb, paused: false, startedAt: now() }; this.followEndOfProgram() }
   if (this.playback?.paused === true) this.playback = { ...this.playback, startedAt: now() }   // the reload below fetches a fresh stream: Play needs no second one
@@ -653,6 +655,47 @@ AppModel.prototype.dropSubtitles = function (this: AppModel, itemID: string) {
   this.toast('Couldn’t show subtitles for this one.')
 }
 
+/** The sleep timer's pause, Auto off's too, for a deadline `due`. Paused by hand already: the pause stands, the
+ *  caller's toast says why nothing follows. Late for a started-over program that is over, live on another program by
+ *  now (End of program armed in its last second, a tick that came late): its own break holds, not the program live has
+ *  moved on to. Only for one that ended with the deadline, within 2 s: ended long before, it is not what the viewer has
+ *  been looking at. In a break the pause is the ordinary one, and that break holds. */
+function sleepPause(m: AppModel, pb: Playback, info: WatchInfo, due: Instant, at: Instant) {
+  if (!pb.paused) {
+    const kept = pb.slot
+    if (pb.mode === 'start' && info.live && !info.isBreak && kept != null &&
+        due - pb.startedAt <= Math.min(kept.item.runtime, kept.duration) - pb.offset + 2)
+      m.playback = { ...pb, offset: pb.offset + at - pb.startedAt, startedAt: at, paused: true }
+    else m.togglePause(at)
+  }
+  if (m.overlay != null) m.hideBanner()   // Program info is up: the pause's banner would be stranded under it
+}
+
+/** Auto off: after 4 hours (`autoOffAfter`) with no input (`noteInput`) the program pauses, as the sleep timer pauses
+ *  it, the way a TV turns itself off, so a stream isn't left running all night. A toast a minute before asks whether
+ *  anyone is watching, and always comes first. Only while it plays on screen: not paused, not behind the Home screen,
+ *  whose return counts as input. A house spot plays out first. The server's stream isn't stopped: Play goes on from
+ *  there. True when it paused. */
+function autoOffCheck(m: AppModel, pb: Playback, info: WatchInfo, at: Instant): boolean {
+  if (!m.settings.autoOff || pb.paused || m.backgrounded || m.lastInput + autoOffAfter(m) - at > AppModel.sleepWarning) return false
+  const warned = m.autoOffWarnedAt
+  if (warned == null || warned < m.lastInput) {
+    m.autoOffWarnedAt = at
+    m.toast('Still watching? Press any button to keep the channel on.')
+    return false
+  }
+  if (at - warned < AppModel.sleepWarning || SpotOnAir.started != null) return false
+  m.autoOffWarnedAt = null
+  sleepPause(m, pb, info, at, at)
+  m.toast('Auto off. Good night.')
+  return true
+}
+
+/** Auto off's wait for input: 4 hours, or the debug-only `autoOffMinutesOverride` for this run. */
+function autoOffAfter(m: AppModel): number {
+  return (m.autoOffOverride ?? 240) * 60
+}
+
 /** The prototype's onTick: a started-over program that has caught up (`watchInfo`) goes back to live. Also marks a
  *  program started from its beginning watched on the server once it has played to 90%. */
 AppModel.prototype.watchTick = function (this: AppModel, at: Instant = now()) {
@@ -673,24 +716,13 @@ AppModel.prototype.watchTick = function (this: AppModel, at: Instant = now()) {
     } else if (SpotOnAir.started == null) {   // a spot on screen plays out first; the next tick after it stops
       this.sleep = null   // first, so no tick fires it twice
       if (left > -AppModel.sleepWarning) {   // passed while not ticking: a minute late is still honest, later is dropped
-        // Paused by hand already: the pause stands, the toast says why nothing follows. Late for a started-over program
-        // that is over, live on another program by now (End of program armed in its last second, a tick that came
-        // late): its own break holds, not the program live has moved on to. Only for one that ended with the deadline,
-        // within 2 s: ended long before, it is not what the viewer has been looking at. In a break the pause is the
-        // ordinary one, and that break holds.
-        if (!pb.paused) {
-          const kept = pb.slot
-          if (pb.mode === 'start' && info.live && !info.isBreak && kept != null &&
-              due - pb.startedAt <= Math.min(kept.item.runtime, kept.duration) - pb.offset + 2)
-            this.playback = { ...pb, offset: pb.offset + at - pb.startedAt, startedAt: at, paused: true }
-          else this.togglePause(at)
-        }
-        if (this.overlay != null) this.hideBanner()   // Program info is up: the pause's banner would be stranded under it
+        sleepPause(this, pb, info, due, at)
         this.toast('Sleep timer. Good night.')
         return
       }
     }
   }
+  if (autoOffCheck(this, pb, info, at)) return
   // Caught up (`watchInfo`) and a program is on: live from here, joined as a tune to what is on would (a kept slot
   // left behind must not come back when the clock gets to it), before the mark below reads the playback. A break is
   // left as it is: it reads live already, a mark still owed is reported in it, and the toast comes with the next

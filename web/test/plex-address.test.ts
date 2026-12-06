@@ -30,7 +30,8 @@ function serve(routes: { [path: string]: () => string }): Promise<string> {
 const identity = (id: string) => ({ '/identity': () => `{"MediaContainer":{"machineIdentifier":"${id}"}}` })
 const portOf = (url: string) => url.slice(url.lastIndexOf(':') + 1)
 
-let den: string, claimant: string, stranger: string, cabin: string, attic: string, vault: string, porch: string, router: string, dead: string, account: string
+let den: string, claimant: string, stranger: string, cabin: string, attic: string, vault: string, porch: string, barn: string, router: string,
+  dead: string, account: string
 
 before(async () => {
   den = await serve(identity('m1'))
@@ -40,6 +41,7 @@ before(async () => {
   attic = await serve(identity('m4'))                    // Attic: its plex.direct name won't resolve
   vault = await serve(identity('m5'))                    // Vault: the same, but secure connections only
   porch = await serve(identity('m9'))                    // Porch: shared, but plex.tv gives no name for its owner
+  barn = await serve(identity('m10'))                    // Barn: a LAN address, and plex.tv's relay
   router = await serve({ '/identity': () => '<html>router</html>' })   // not a Plex server
   dead = await serve({})                                 // nothing listening
   await new Promise(resolve => started.pop()!.close(resolve))
@@ -55,6 +57,9 @@ before(async () => {
        "connections":[{"uri":"https://vault.invalid:32400","protocol":"https","local":true,"relay":false,"address":"127.0.0.1","port":${portOf(vault)}}]},
      {"name":"Porch","clientIdentifier":"m9","provides":"server","accessToken":"porch-token","owned":false,"sourceTitle":"",
        "connections":[{"uri":"${porch}","protocol":"http","local":true,"relay":false}]},
+     {"name":"Barn","clientIdentifier":"m10","provides":"server","accessToken":"barn-token","owned":true,
+       "connections":[{"uri":"https://barn.invalid:32400","protocol":"https","local":true,"relay":false,"address":"127.0.0.1","port":${portOf(barn)}},
+                      {"uri":"https://relay.invalid:8443","protocol":"https","local":false,"relay":true}]},
      {"name":"Phone","clientIdentifier":"p1","provides":"client,player","accessToken":"x","owned":true,"connections":[]}]` })
   PlexAuth.resourcesURL = `${account}/resources`
 })
@@ -158,6 +163,17 @@ test('a failed plain-http probe is never retried with the token', async () => {
   assert.equal(await PlexAuth.bestAddress([{ url, local: true }], 'm1', 'test', false, 'server-token'), null)
   assert.ok(probed, 'the token-less probe arrived')
   assert.equal(gotToken, false, 'a token-bearing request arrived')
+})
+
+/** plex.tv's relay flag is kept with each address (a relay link gets the relay's stream cap); the plain LAN address
+ *  added for a local connection is never a relay. A list saved before the flag was kept still reads. */
+test('the relay flag is kept', async () => {
+  const b = (await PlexAuth.servers('account-token', 'test', 'm10'))[0]
+  assert.deepEqual(b.addresses!.map(a => a.url), ['https://barn.invalid:32400', barn, 'https://relay.invalid:8443'])
+  assert.deepEqual(b.addresses!.map(a => a.relay), [false, false, true])
+  const relay: PlexAddress = { url: 'https://relay.invalid:8443', local: false, relay: true }
+  assert.deepEqual(PlexAddress.fromJson(JSON.parse(JSON.stringify(PlexAddress.toJson(relay)))), relay)
+  assert.equal(PlexAddress.fromJson({ url: 'https://barn.invalid:32400', local: true }).relay, undefined)
 })
 
 // The PlexAddress part of ParityTest.testPersistedJsonRoundTrip.

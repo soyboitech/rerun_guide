@@ -184,3 +184,46 @@ test('on and off', () => {
   assert.deepEqual(pick(tracks.slice(0, 1), 'emby', 'on'), auto)
   assert.equal(TrackSelection.preferred(tracks, 'emby', 'eng', 'off', 'eng').audioID, '1')
 })
+
+/** The device's closed captions on: subtitles on whatever the mode, Plex too, with an SDH track first in the subtitle
+ *  language (the server's flag, or "SDH" as a word in its title). */
+test('captions turn subtitles on, SDH first', () => {
+  const sdh = MediaTrack.make({ id: '5', kind: 'subtitle', language: 'eng', title: 'English (SDH SUBRIP)' })
+  const flagged = MediaTrack.make({ id: '6', kind: 'subtitle', language: 'eng', title: 'English CC', isHearingImpaired: true })
+  const cc = (t: MediaTrack[], server: 'plex' | 'emby', mode: string, captions: boolean) =>
+    TrackSelection.preferred(t, server, null, mode, 'eng', null, captions).subtitle
+  assert.deepEqual(cc([...tracks, sdh, flagged], 'emby', 'off', true), track('5'))
+  assert.deepEqual(cc([...tracks, sdh, flagged], 'plex', 'forced', true), track('5'))
+  assert.deepEqual(cc([...tracks, flagged], 'emby', 'off', true), track('6'))
+  assert.deepEqual(cc(tracks, 'emby', 'off', true), track('4'))   // no SDH track: the first full one
+  assert.deepEqual(cc([...tracks, sdh], 'emby', 'on', false), track('4'))   // without captions, as before
+  assert.deepEqual(cc([...tracks, sdh], 'emby', 'off', false), off)
+  assert.equal(sdh.isHearingImpaired, true)
+  assert.equal(MediaTrack.make({ id: '7', kind: 'subtitle', language: 'eng', title: 'English (SDHC rip)' }).isHearingImpaired, false)
+})
+
+/** Audio in the chosen language is a main track, the server's default first, never a commentary or a description. The
+ *  device asking for audio descriptions takes a description track first, in the chosen language or else the language
+ *  of the program's default track. */
+test('audio skips commentary and takes descriptions when asked', () => {
+  const a: MediaTrack[] = [
+    audio('1', 'eng', 'Commentary with the director'),
+    { ...audio('2', 'eng', 'English (AC3 5.1)'), isDefault: true },
+    audio('3', 'eng', 'English Descriptive Audio'),
+    audio('4', 'spa', 'Spanish'),
+    audio('5', 'spa', 'Spanish (DVS)'),
+  ]
+  const spoken = (t: MediaTrack[], lang: string | null, description = false) =>
+    TrackSelection.preferred(t, 'plex', lang, 'off', 'eng', null, false, description).audioID
+  assert.equal(spoken(a, 'eng'), '2')
+  assert.equal(spoken(a, 'spa'), '4')
+  const twoMain = [audio('8', 'eng', 'English (AAC Stereo)'), { ...audio('9', 'eng', 'English (AC3 5.1)'), isDefault: true }]
+  assert.equal(spoken(twoMain, 'eng'), '9')   // two main tracks: the server's default, not the first
+  assert.equal(spoken(a, null), null)   // no language chosen: the server's default
+  assert.equal(spoken([a[0], a[2], a[3]], 'eng'), null)   // only a commentary and a description: the server's default
+  assert.equal(spoken(a, 'eng', true), '3')
+  assert.equal(spoken(a, 'spa', true), '5')
+  assert.equal(spoken(a, null, true), '3')   // the default track's language
+  assert.equal(spoken(a.slice(0, 2), 'eng', true), '2')   // none: the main track
+  assert.equal(spoken(a, 'ger', true), null)
+})

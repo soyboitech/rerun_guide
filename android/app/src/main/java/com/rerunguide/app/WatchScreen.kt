@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.CaptioningManager
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
@@ -365,14 +366,18 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
         // Portrait: Now playing's status chip says Ad and its first button skips (PortraitWatch.kt).
         if (current?.spot == true && started != null && !model.pip && !model.portrait) SpotChips(started, now)
         // A stream attached with no first frame yet (the title card covers the fetch before it), or one that stalled.
-        // A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. Never while
-        // paused (the Paused chip says it), nor under the station ident.
+        // A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. No first
+        // frame after `slowTune`: the server is the one keeping it (a transcode that won't start), and the caption says
+        // so. Never while paused (the Paused chip says it), nor under the station ident.
         val s = if (status.key == current?.key && status.url == current?.url) status else PlayerStatus()
         val tuning = current?.url != null && !s.started
         if (ident == null && model.playback?.paused != true && (tuning || s.stalled) && !model.showsPictureControls(now)) {   // nor under the picture's buttons
             val same = status.key?.channelID == current?.key?.channelID && status.key?.slot == current?.key?.slot
+            // Not over the player stopped for Home (ON_STOP's status: this key, no url): nothing is asked of the server
+            // until the return reloads, and a plain-http Plex link's address pick can hold that reload for seconds.
+            val slow = tuning && !(status.key == current?.key && status.url == null) && now.secondsSince(current?.attached ?: now) >= slowTune
             Box(Modifier.at(960 - 300, 400 - 250, 600, 500), contentAlignment = Alignment.Center) {   // centred at 960, 400: clear of the banner
-                RerunLoader(width = 320f, captions = listOf(if (tuning && !same) "Tuning in…" else "Buffering…"), delay = 1.0)
+                RerunLoader(width = 320f, captions = listOf(if (slow) "Still waiting on the server…" else if (tuning && !same) "Tuning in…" else "Buffering…"), delay = 1.0)
             }
         }
     }
@@ -471,7 +476,12 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
                 subtitle = (sel.subtitle as? TrackSelection.Subtitle.track)?.let { s -> tracks.firstOrNull { it.id == s.id } },
                 seek = seek)
         } catch (e: CancellationException) { throw e
-        } catch (e: Exception) { result = result.copy(error = model.serverFailed(e), seek = seek) }
+        } catch (e: Exception) {
+            result = result.copy(error = model.serverFailed(e), seek = seek)
+            // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link
+            // left on the public or relay address counts as away from home, and the server can refuse it for that.
+            if (e is MediaServerError.refused) model.scope.launch { if (model.recoverPlexAddress()) { model.tunes += 1; model.foregroundSerial += 1 } }
+        }
     }
     if (!currentCoroutineContext().isActive) return
     if (skipSpot && loaded.value?.key != key) return   // the hand-off finished after the viewer had already moved on
@@ -487,6 +497,9 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
     val e = result.error
     if (e != null && model.server != null) model.toast(e)   // a 401 already toasted on its way to Welcome
 }
+
+/** A stream with no first frame this long after it attached: "Still waiting on the server…". */
+private const val slowTune = 15.0
 
 private data class LoadKey(val channelID: String, val slot: Slot, val tune: Int, val isBreak: Boolean)
 private fun AppModel.loadKey(info: WatchInfo?) = info?.let { LoadKey(it.channel.id, it.slot, tunes, it.isBreak) }
@@ -509,6 +522,8 @@ private data class Loaded(
      *  (`WatchPlayerUIView.sync`). Null for what no skip moves: a trailer, the spot, the looped sample. A program's
      *  error card has them too, so a later skip asks for the stream again. */
     val seek: AppModel.Seek? = null,
+    /** When the load got here, its stream with it: the loader's slow-tune caption counts from then. */
+    val attached: Instant = Instant.now(),
 )
 
 // MARK: - Player
@@ -538,7 +553,7 @@ private fun PlayerView(loaded: Loaded?, modifier: Modifier, onFail: (String, Boo
         modifier = modifier, onRelease = { it.stop() },
         update = {
             it.onFail = onFail; it.onEnd = onEnd; it.onStatus = onStatus; it.onSeek = onSeek; it.onLanded = onLanded
-            it.lifted = model.playback?.paused == true && !model.portrait && !model.pip   // the pause bar's place (no bar in portrait or PiP)
+            it.lifted = (model.playback?.paused == true || model.bannerVisible) && !model.portrait && !model.pip   // clear of the pause bar and the banner (no bar or banner in portrait or PiP)
             // Read here, not passed in: this block also runs by itself when the model changes, ahead of the recomposition,
             // and the last composition's word would play over a pause just made. Held for a call is not paused as far as
             // the player goes: it stays asked to play, and its playing ends the hold.
@@ -584,7 +599,11 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     private val shutter = View(context).apply { setBackgroundColor(android.graphics.Color.BLACK); visibility = GONE }
     /** The subtitle text AVPlayerLayer draws on its own; a bare SurfaceView has no subtitle renderer. */
     private val captions = TextView(context).apply { setTextColor(android.graphics.Color.WHITE); gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL }
-    /** Paused: the subtitles rise to 45% up the picture, clear of the pause bar and of the banner a pause brings up, as the web's do. */
+    /** The device's caption style (Accessibility, Captions), which AVPlayer follows by itself: its colours, typeface and
+     *  size while captions are on there, as the player's own subtitle view does. Read as each cue is drawn (the size at
+     *  each layout). */
+    private val captioning = context.getSystemService(CaptioningManager::class.java)
+    /** Paused or with the banner up: the subtitles rise to 45% up the picture, clear of the pause bar and the banner, as the web's do. */
     var lifted = false
         set(v) { if (field != v) { field = v; requestLayout() } }
     private var aspect = 0f
@@ -708,10 +727,15 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         }
         override fun onTracksChanged(tracks: Tracks) { selectLegible(tracks) }
         override fun onCues(cueGroup: CueGroup) {
-            // ponytail: text cues only, bottom-centred in the player's default style; PGS/positioned cues need media3-ui's SubtitleView.
+            // ponytail: text cues only, bottom-centred, in the device's caption colours and typeface (`captioning`) or white on
+            // black; its edge and window styles, PGS and positioned cues need media3-ui's SubtitleView.
+            val style = captioning?.takeIf { it.isEnabled }?.userStyle
             val sb = SpannableStringBuilder()
             cueGroup.cues.mapNotNull { it.text }.forEachIndexed { i, s -> if (i > 0) sb.append('\n'); sb.append(s) }
-            if (sb.isNotEmpty()) sb.setSpan(BackgroundColorSpan(android.graphics.Color.BLACK), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val back = style?.takeIf { it.hasBackgroundColor() }?.backgroundColor ?: android.graphics.Color.BLACK
+            if (sb.isNotEmpty()) sb.setSpan(BackgroundColorSpan(back), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            captions.setTextColor(style?.takeIf { it.hasForegroundColor() }?.foregroundColor ?: android.graphics.Color.WHITE)
+            captions.typeface = style?.typeface
             captions.text = sb
         }
     }
@@ -760,7 +784,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         var vw = w
         var vh = h
         if (aspect > 0 && h > 0) { if (w.toFloat() / h > aspect) vw = (h * aspect).roundToInt() else vh = (w / aspect).roundToInt() }
-        val textSize = vh * 0.0533f   // ExoPlayer's default caption size, a fraction of the picture height
+        val textSize = vh * 0.0533f * (captioning?.takeIf { it.isEnabled }?.fontScale ?: 1f)   // ExoPlayer's default caption size, a fraction of the picture height, at the device's caption scale
         if (captions.textSize != textSize) captions.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
         captions.setPadding(vw / 10, 0, vw / 10, (vh * (if (lifted) 0.45f else 0.08f)).roundToInt())
         val ws = MeasureSpec.makeMeasureSpec(vw, MeasureSpec.EXACTLY)

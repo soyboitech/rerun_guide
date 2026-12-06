@@ -80,6 +80,9 @@ struct WatchScreen: View {
         }
     }
 
+    /// A stream with no first frame this long after it attached: "Still waiting on the server…".
+    static let slowTune: TimeInterval = 15
+
     private func loadKey(_ info: WatchInfo?) -> LoadKey? {
         info.map { LoadKey(channelID: $0.channel.id, slot: $0.slot, tune: model.tunes, isBreak: $0.isBreak) }
     }
@@ -101,7 +104,7 @@ struct WatchScreen: View {
         PlayerView(loaded: ch.isScrambled ? nil : current,
                    paused: ((model.playback?.paused ?? false) && model.playback?.held != true) || (model.server == nil && !model.pip),
                    held: model.playback?.held == true,
-                   lifted: model.playback?.paused == true && !model.portrait && !model.pip,   // clear of the pause bar
+                   lifted: (model.playback?.paused == true || model.bannerVisible) && !model.portrait && !model.pip,   // clear of the pause bar and the banner
                    match: model.settings.matchContent, seek: model.seek, tune: model.tunes) { err, started, key, url, seek in
             // Same key, url nil: no reload; the title card / station card returns and `sync` stops calling play().
             // Only for what is loaded now: a failure of the last item can land after `loaded` moved on, before `sync`. Not
@@ -227,13 +230,16 @@ struct WatchScreen: View {
         // Portrait: Now playing's status chip says Ad and its first button skips (App/Portrait/PortraitWatch).
         if current?.spot == true, !model.portrait, let started = SpotOnAir.shared.started { spotChips(started: started, now: now) }
         // A stream attached with no first frame yet (the title card covers the fetch before it), or one that stalled.
-        // A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. Never while
-        // paused (the Paused chip says it), nor under the station ident.
+        // A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. No first
+        // frame after `slowTune`: the server is the one keeping it (a transcode that won't start), and the caption says
+        // so. Never while paused (the Paused chip says it), nor under the station ident.
         let s = status.key == current?.key && status.url == current?.url ? status : PlayerStatus()
         let tuning = current?.url != nil && !s.started
         if ident == nil && model.playback?.paused != true && (tuning || s.stalled) && !model.showsPictureControls(at: now) {   // nor under the picture's buttons
             let same = status.key?.channelID == current?.key.channelID && status.key?.slot == current?.key.slot
-            RerunLoader(width: 320, captions: [tuning && !same ? "Tuning in…" : "Buffering…"], delay: 1).position(x: 960, y: 400)   // clear of the banner
+            let slow = tuning && now.timeIntervalSince(current?.attached ?? now) >= Self.slowTune
+            RerunLoader(width: 320, captions: [slow ? "Still waiting on the server…" : tuning && !same ? "Tuning in…" : "Buffering…"], delay: 1)
+                .position(x: 960, y: 400)   // clear of the banner
         }
         }
         if let r = model.rewind { RewindEffect(rewind: r).id(r.started) }
@@ -346,7 +352,12 @@ struct WatchScreen: View {
                                 subtitleRisk: { if case .track = sel.subtitle { true } else { false } }(),
                                 subtitle: { if case .track(let id) = sel.subtitle { tracks.first { $0.id == id } } else { nil } }(),
                                 seek: seek)
-            } catch { result.error = model.serverFailed(error); result.seek = seek }
+            } catch {
+                result.error = model.serverFailed(error); result.seek = seek
+                // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link
+                // left on the public or relay address counts as away from home, and the server can refuse it for that.
+                if case MediaServerError.refused = error { Task { if await model.recoverPlexAddress() { model.tunes += 1; model.foregroundSerial += 1 } } }
+            }
         }
         // Away meanwhile (Home, picture in picture), or a plain-http link dropped: the way back reloads. Attached now, it
         // would start a transcode that nothing plays, and a never-started subtitle load would take the drop path below.
@@ -384,6 +395,8 @@ private struct Loaded: Equatable {
     /// Nil for what no skip moves: a trailer, the spot, the looped sample. A program's error card has them too, so a
     /// later skip asks for the stream again.
     var seek: AppModel.Seek? = nil
+    /// When the load got here, its stream with it: the loader's slow-tune caption counts from then.
+    var attached = Date.now
 }
 
 // MARK: - Player
@@ -395,7 +408,8 @@ private struct PlayerView: UIViewRepresentable {
     let paused: Bool
     /// The system took the sound and the model holds the program for it (`AppModel.audioInterrupted`).
     let held: Bool
-    /// Paused on the stage: the subtitles rise clear of the pause bar (see `PlayerUIView.lift`).
+    /// Paused or with the banner up, on the stage: the subtitles rise clear of the pause bar and the banner (see
+    /// `PlayerUIView.lift`).
     let lifted: Bool
     /// Settings › Match frame rate and HDR (Apple TV).
     let match: Bool
@@ -793,10 +807,10 @@ private final class PlayerUIView: UIView {
         if !l.startsAtOffset, offset > 0 { player.seek(to: CMTime(seconds: offset, preferredTimescale: 600)) }   // `offset`: asked for again after a skip, it has moved since `sync`
     }
 
-    /// Paused: the cues start 45% down the picture, clear of the pause bar and of the banner a pause brings up, as the
+    /// Paused or with the banner up: the cues start 45% down the picture, clear of the pause bar and the banner, as the
     /// web's and Android's rise. Set on whatever item is current, every update, so a new item gets it too. A cue already
     /// on screen keeps its place until it's drawn again, so while paused the frame is drawn again where it is, up or down
-    /// (resumed, the next cue comes back down).
+    /// (playing, the next cue goes up or comes back down).
     func lift(_ on: Bool) {
         guard let player, let item = player.currentItem, (item.textStyleRules?.isEmpty == false) != on else { return }
         item.textStyleRules = on ? Self.lifted : nil

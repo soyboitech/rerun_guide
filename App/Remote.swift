@@ -18,9 +18,9 @@ struct RemoteCaptureView: UIViewRepresentable {
     var onCommand: (RemoteCommand) -> Void
     /// A keyboard's number keys, 0–9: channel numbers on the guide and the player. The Siri Remote has none.
     var onDigit: (Int) -> Void = { _ in }
-    /// A page up (.up) or down (.down): Up / Down held, or a Page key. Not a command of its own: the guide reads
-    /// any command it doesn't know as Left.
-    var onPage: (RemoteCommand) -> Void = { _ in }
+    /// A page up (.up) or down (.down): Up / Down held, or (true) a Page key, which on a TV's remote is CH+ / CH-. Not a
+    /// command of its own: the guide reads any command it doesn't know as Left.
+    var onPage: (RemoteCommand, Bool) -> Void = { _, _ in }
     /// Up / Down from drags and scrolls (about one per row): lists follow the finger.
     var onScroll: (RemoteCommand) -> Void = { _ in }
     /// On the player a drag is one remote swipe instead (up = channel up, right = 10 s ahead), sent to `onCommand`.
@@ -47,7 +47,7 @@ struct RemoteCaptureView: UIViewRepresentable {
 final class RemoteCaptureUIView: UIView {
     var onCommand: ((RemoteCommand) -> Void)?
     var onDigit: ((Int) -> Void)?
-    var onPage: ((RemoteCommand) -> Void)?
+    var onPage: ((RemoteCommand, Bool) -> Void)?
     var onScroll: ((RemoteCommand) -> Void)?
     var passBack = false
     var isActive = true { didSet { if !isActive { stopHold() }; takeInput() } }
@@ -131,7 +131,7 @@ final class RemoteCaptureUIView: UIView {
         for p in presses {
             // A passed Menu press reaches UIKit, which returns to the Home screen; other keys keep their system meaning.
             if let d = digit(p) { onDigit?(d) }
-            else if let cmd = pageKey(p) { page(cmd) }
+            else if let cmd = pageKey(p) { page(cmd, key: true) }
             else if let cmd = command(p), !(cmd == .back && passBack) {
                 onCommand?(cmd)   // at once, held or not: a hold only adds pages after it
                 if cmd == .up || cmd == .down { startHold(p, cmd) }
@@ -209,19 +209,19 @@ final class RemoteCaptureUIView: UIView {
         hold = (p, Task { [weak self] in
             var wait = Self.holdDelay
             // isCancelled too: a sleep already over when the key came up still returns normally.
-            while (try? await Task.sleep(for: .seconds(wait))) != nil, !Task.isCancelled, let self { self.page(cmd); wait = Self.holdRepeat }
+            while (try? await Task.sleep(for: .seconds(wait))) != nil, !Task.isCancelled, let self { self.page(cmd, key: false); wait = Self.holdRepeat }
         })
     }
 
     /// Its key coming up, any other press, a text field taking the remote, the app leaving, this view going away.
     @objc private func stopHold() { hold?.task.cancel(); hold = nil }
 
-    /// At most one page per `holdRepeat`, whatever the hardware sends.
-    private func page(_ cmd: RemoteCommand) {
+    /// At most one page per `holdRepeat`, whatever the hardware sends. `key`: a Page key, not a hold.
+    private func page(_ cmd: RemoteCommand, key: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastPage >= Self.holdRepeat else { return }
         lastPage = now
-        onPage?(cmd)
+        onPage?(cmd, key)
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

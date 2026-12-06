@@ -32,13 +32,15 @@ public struct PlexServer: Identifiable, Sendable {
 public struct PlexAddress: Codable, Sendable, Hashable {
     public let url: URL
     public let local: Bool
-    public init(url: URL, local: Bool) { self.url = url; self.local = local }
+    /// Plex Relay: plex.tv forwards the stream for a server nothing else reaches. nil in lists saved before it was kept.
+    public let relay: Bool?
+    public init(url: URL, local: Bool, relay: Bool? = nil) { self.url = url; self.local = local; self.relay = relay }
 }
 
 // MARK: - Shared request plumbing
 
 private let plexIdentity = [
-    "X-Plex-Product": "Rerun Guide", "X-Plex-Version": "1.0", "X-Plex-Platform": clientDevice.platform,
+    "X-Plex-Product": "Rerun Guide", "X-Plex-Version": clientVersion, "X-Plex-Platform": clientDevice.platform,
     "X-Plex-Device": clientDevice.device, "X-Plex-Device-Name": "Rerun Guide",
 ]
 
@@ -145,9 +147,9 @@ public enum PlexAuth {
     private static func ranked(_ r: Resource) -> [PlexAddress] {
         var all: [(rank: Int, address: PlexAddress)] = []
         for c in r.connections ?? [] {
-            if let u = URL(string: c.uri) { all.append((priority(c) * 1000 + all.count, PlexAddress(url: u, local: c.local))) }
+            if let u = URL(string: c.uri) { all.append((priority(c) * 1000 + all.count, PlexAddress(url: u, local: c.local, relay: c.relay))) }
             if c.local, !c.relay, r.httpsRequired != true, let a = c.address, let p = c.port, let u = URL(string: "http://\(a):\(p)") {
-                all.append((1 * 1000 + all.count, PlexAddress(url: u, local: true)))   // priority of a local http connection
+                all.append((1 * 1000 + all.count, PlexAddress(url: u, local: true, relay: false)))   // priority of a local http connection
             }
         }
         var seen = Set<URL>()
@@ -247,9 +249,11 @@ public final class PlexClient: MediaServer, Sendable {
 
     /// Streaming cap in kbit/s, 0 = original. Applied to transcode/direct-stream requests.
     public let maxBitrateKbps: Int
+    /// `baseURL` is a Plex Relay address (`PlexAddress.relay`): streams get the relay's cap (`capQuery`).
+    public let relay: Bool
 
-    public init(baseURL: URL, token: String, clientID: String, serverName: String = "Plex", maxBitrateKbps: Int = 0) {
-        self.serverName = serverName; self.maxBitrateKbps = maxBitrateKbps
+    public init(baseURL: URL, token: String, clientID: String, serverName: String = "Plex", maxBitrateKbps: Int = 0, relay: Bool = false) {
+        self.serverName = serverName; self.maxBitrateKbps = maxBitrateKbps; self.relay = relay
         self.baseURL = baseURL; self.token = token; self.clientID = clientID
     }
 
@@ -301,6 +305,8 @@ public final class PlexClient: MediaServer, Sendable {
         /// title is a custom name ("Commentary"); displayTitle is Plex's summary ("English (AAC Stereo)").
         let title: String?; let displayTitle: String?
         let `default`: Bool?; let forced: Bool?
+        /// Plex's "SDH" flag on a subtitle.
+        let hearingImpaired: Bool?
     }
     private struct StreamMetadata: Decodable {
         struct Media: Decodable { struct Part: Decodable { let id: Int; let Stream: [Stream]? }; let Part: [Part]? }
@@ -468,7 +474,7 @@ public final class PlexClient: MediaServer, Sendable {
                 title = names.contains { t.localizedCaseInsensitiveContains($0) } ? t : d.localizedCaseInsensitiveContains(t) ? d : "\(t) · \(d)"
             }
             return MediaTrack(id: String(s.id), kind: kind, language: s.languageCode, title: title,
-                              isDefault: s.default ?? false, isForced: s.forced ?? false)
+                              isDefault: s.default ?? false, isForced: s.forced ?? false, isHearingImpaired: s.hearingImpaired ?? false)
         }
     }
 
@@ -476,8 +482,8 @@ public final class PlexClient: MediaServer, Sendable {
         // Server defaults (guide preview, trailers) need no metadata round trip.
         if !tracks.isDefault {
             // The transcoder follows the part's *selected* streams, and the only way to pick them is the PUT every official
-            // client makes (python-plexapi setSelectedAudioStream/setSelectedSubtitleStream). Side effect: it changes the
-            // part's default audio/subtitle for this account server-wide, exactly as choosing a track in Plex Web does.
+            // client makes. Side effect: it changes the part's default audio/subtitle for this account server-wide, exactly
+            // as choosing a track in Plex's own clients does.
             // subtitleStreamID=0 clears the subtitle. A failed PUT just means server defaults; playback still starts.
             let partID = try await streams(for: item.id).partID
             var query = [URLQueryItem(name: "allParts", value: "1")]
@@ -491,7 +497,7 @@ public final class PlexClient: MediaServer, Sendable {
             put.httpMethod = "PUT"
             do { _ = try await HTTP.data(put) } catch { print("PlexClient.playbackSource: select streams on part \(partID):", error) }
         }
-        return await transcodeSource(ratingKey: item.id, offset: offset, session: session, subtitle: tracks.subtitle)
+        return try await transcodeSource(ratingKey: item.id, offset: offset, session: session, subtitle: tracks.subtitle)
     }
 
     /// Best-effort `/video/:/transcode/universal/stop` for this device's `session`; PMS prunes stragglers itself.
@@ -514,16 +520,17 @@ public final class PlexClient: MediaServer, Sendable {
         let key = item.kind == .episode ? item.seriesID ?? item.id : item.id
         let extras = try await HTTP.json(request("/library/metadata/\(key)/extras"), as: Container<Metadata>.self).MediaContainer.Metadata ?? []
         guard let extra = extras.first(where: { $0.subtype == "trailer" }) ?? extras.first else { return nil }
-        return await transcodeSource(ratingKey: extra.ratingKey, offset: 0, session: session)
+        return try await transcodeSource(ratingKey: extra.ratingKey, offset: 0, session: session)
     }
 
     /// Universal-transcoder HLS start for any rating key (items and extras alike); the server starts at `offset`.
     /// The session id is stable per device + purpose, so a reload replaces the old transcode instead of adding one.
     /// Subtitles: `.track` → `subtitles=burn` (the HLS transcoder burns the part's selected text/PGS sub into the picture, so
-    /// `subtitleInPlaylist` is always false); `.off` → `skipSubtitles=1`; `.auto` → nothing. Both values are what
-    /// plex-for-kodi's buildTranscodeHls/buildTranscodeMkv send; `subtitles=none` is not seen anywhere, so it isn't used.
+    /// `subtitleInPlaylist` is always false); `.off` → `skipSubtitles=1`; `.auto` → nothing. Both values are what other
+    /// Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
+    /// Throws `.refused` when /decision says the server won't stream it at all (`refusal`).
     private func transcodeSource(ratingKey: String, offset: TimeInterval, session: String,
-                                 subtitle: TrackSelection.Subtitle = .auto) async -> PlaybackSource {
+                                 subtitle: TrackSelection.Subtitle = .auto) async throws -> PlaybackSource {
         // fMP4 HLS (container=mp4) with hevc in the target, so HEVC sources direct-stream instead of transcoding; HEVC over
         // HLS needs fMP4 per Apple's spec. Profile-Extra grammar as in Plex's own clients.
         // The target only counts under X-Plex-Platform "Generic" (measured on PMS 1.43.5, 2026-10-26): "tvOS", "iOS" and
@@ -539,11 +546,6 @@ public final class PlexClient: MediaServer, Sendable {
         if !AVPlayer.eligibleForHDRPlayback {
             profile += "+add-limitation(scope=videoCodec&scopeName=hevc&type=match&name=video.colorTrc&list=bt709|smpte170m|bt470bg&isRequired=false)"
         }
-        // The guide preview is a muted ~800 px window: cap it at 720p / 4 Mbps (or lower if Settings says so) so browsing the
-        // guide never spins up a full-rate transcode. Otherwise the Settings cap, 0 = original. directStream=1 stays, so only
-        // sources above the cap transcode. ponytail: an h264 source above the cap transcodes rather than direct-streams, which is intended.
-        var cap = maxBitrateKbps
-        if session == "preview" { cap = cap > 0 ? min(cap, 4000) : 4000 }
         var query = [
             ("path", "/library/metadata/\(ratingKey)"), ("mediaIndex", "0"), ("partIndex", "0"),
             ("protocol", "hls"), ("directPlay", "0"), ("directStream", "1"), ("fastSeek", "1"),
@@ -551,23 +553,58 @@ public final class PlexClient: MediaServer, Sendable {
             ("X-Plex-Client-Identifier", clientID), ("X-Plex-Token", token),
             ("X-Plex-Platform", "Generic"), ("X-Plex-Product", plexIdentity["X-Plex-Product"]!),
             ("X-Plex-Version", plexIdentity["X-Plex-Version"]!), ("X-Plex-Client-Profile-Extra", profile),
-        ].map { URLQueryItem(name: $0, value: $1) }
-        if cap > 0 {
-            query += [("maxVideoBitrate", "\(cap)"), ("videoResolution", cap <= 4000 ? "1280x720" : "1920x1080")]
-                .map { URLQueryItem(name: $0, value: $1) }
-        }
+        ].map { URLQueryItem(name: $0, value: $1) } + Self.capQuery(maxBitrateKbps, session: session, relay: relay)
         switch subtitle {
         case .track: query.append(URLQueryItem(name: "subtitles", value: "burn"))
         case .off: query.append(URLQueryItem(name: "skipSubtitles", value: "1"))
         case .auto: break
         }
         // PMS 1.43 can answer start.m3u8 with 400 unless this client first asked for a decision on the same item, as every
-        // official client does: a best-effort GET of the same query on /decision. If it fails, start still gets its try.
+        // official client does: a GET of the same query on /decision. A refusal there is the viewer's answer (it can come
+        // with an error status); anything else, a failed or unreadable decision included, still gives start its try.
         var decision = URLRequest(url: plexURL(baseURL, "/video/:/transcode/universal/decision", query: query))
         decision.timeoutInterval = 10
-        _ = try? await HTTP.data(decision)
+        decision.setValue("application/json", forHTTPHeaderField: "Accept")
+        let answer: Data?
+        do { answer = try await HTTP.data(decision) }
+        catch MediaServerError.http(_, let body) { answer = Data(body.utf8) }
+        catch { answer = nil }
+        if let d = answer.flatMap({ try? JSONDecoder().decode(Decision.self, from: $0).MediaContainer }),
+           let why = Self.refusal(general: d.generalDecisionCode, transcode: d.transcodeDecisionCode) {
+            print("PlexClient.transcodeSource: /decision for \(ratingKey):", d.generalDecisionCode ?? 0, d.generalDecisionText ?? "")
+            throw MediaServerError.refused(why)
+        }
         return PlaybackSource(url: plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query: query),
                               startsAtOffset: true, subtitleInPlaylist: false)
+    }
+
+    /// maxVideoBitrate and the videoResolution that goes with it for a `session` stream under the Settings cap `setting`
+    /// (kbit/s; 0 = original, and neither is sent). The guide preview is a muted ~800 px window: at most 720p / 4 Mbps
+    /// (or lower if Settings says so), so browsing the guide never spins up a full-rate transcode. directStream=1 stays,
+    /// so only sources above the cap transcode. ponytail: an h264 source above the cap transcodes rather than
+    /// direct-streams, which is intended.
+    static func capQuery(_ setting: Int, session: String, relay: Bool) -> [URLQueryItem] {
+        var cap = setting
+        if session == "preview" { cap = cap > 0 ? min(cap, 4000) : 4000 }
+        // Plex Relay carries only about 1 to 2 Mbps, so anything more buffers whatever Settings asks for.
+        if relay { cap = cap > 0 ? min(cap, 1500) : 1500 }
+        guard cap > 0 else { return [] }
+        return [URLQueryItem(name: "maxVideoBitrate", value: "\(cap)"),
+                URLQueryItem(name: "videoResolution", value: cap <= 1500 ? "720x480" : cap <= 4000 ? "1280x720" : "1920x1080")]
+    }
+
+    private struct Decision: Decodable {
+        struct Inner: Decodable { let generalDecisionCode: Int?; let generalDecisionText: String?; let transcodeDecisionCode: Int? }
+        let MediaContainer: Inner
+    }
+
+    /// The viewer's sentence for a /decision that means no stream will come, or nil to go ahead. General 2013: the
+    /// server doesn't stream to this account from outside its own network. General 2000 (neither direct play nor
+    /// conversion) or transcode 4005: nothing this device can play.
+    static func refusal(general: Int?, transcode: Int?) -> String? {
+        if general == 2013 { return "This Plex server won’t stream to this account away from home." }
+        if general == 2000 || transcode == 4005 { return "The server can’t play or convert this program for this device." }
+        return nil
     }
 
     public func artworkURL(path: String?) -> URL? {

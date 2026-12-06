@@ -27,6 +27,9 @@ object ClientDevice {
     @Volatile var directPlayAudioCodecs = "aac,ac3,eac3,alac,flac"
     /** The screen shows HDR (Swift: AVPlayer.eligibleForHDRPlayback). Without it Plex tone-maps HDR sources. */
     @Volatile var hdr = true
+    /** The app's version for X-Plex-Version and the MediaBrowser `Version`, so a server's device list shows the build
+     *  that is really talking to it. The app sets it at startup; "1.0" until then and under the core tests. */
+    @Volatile var version = "1.0"
 }
 
 /** Every backend (Plex, Emby, Jellyfin, demo) implements this. The guide and player only ever see this interface. */
@@ -69,6 +72,9 @@ sealed class MediaServerError(val errorDescription: String) : Exception(errorDes
     class http(val code: Int, val body: String) : MediaServerError("Server returned $code")
     class invalidResponse(val why: String) : MediaServerError("Unexpected response: $why")
     class notFound(val what: String) : MediaServerError("Not found: $what")
+    /** The server answered and said no (an account's limits, no stream for this device). The sentence is written for
+     *  the viewer and is the whole message. */
+    class refused(val why: String) : MediaServerError(why)
 }
 
 /** `URLRequest`, as much of it as the clients use. */

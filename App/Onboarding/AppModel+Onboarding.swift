@@ -162,7 +162,8 @@ extension AppModel {
     /// `account`: the plex.tv account token, kept so a server that moves (new LAN or public address) can be found again.
     private func connectPlex(_ s: PlexServer, account: String? = nil) {
         if let a = account ?? pendingToken { Keychain.set(a, for: "plexAccount") }
-        connect(PlexClient(baseURL: s.baseURL, token: s.accessToken, clientID: Self.deviceID, serverName: s.name),
+        connect(PlexClient(baseURL: s.baseURL, token: s.accessToken, clientID: Self.deviceID, serverName: s.name,
+                           relay: s.addresses.first { $0.url == s.baseURL }?.relay == true),
                 config: ServerConfig(kind: .plex, baseURL: s.baseURL, name: s.name,
                                      addresses: s.addresses.isEmpty ? nil : s.addresses, machineID: s.id), token: s.accessToken)
         go(.libraries)

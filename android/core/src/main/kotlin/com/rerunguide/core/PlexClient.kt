@@ -39,11 +39,16 @@ data class PlexServer(
 )
 
 /** One of a server's addresses, and whether plex.tv says it is on the server's own network. */
-data class PlexAddress(val url: String, val local: Boolean) {
-    fun toJson(): JSONObject = JSONObject().put("url", url).put("local", local)
+data class PlexAddress(
+    val url: String,
+    val local: Boolean,
+    /** Plex Relay: plex.tv forwards the stream for a server nothing else reaches. null in lists saved before it was kept. */
+    val relay: Boolean? = null,
+) {
+    fun toJson(): JSONObject = JSONObject().put("url", url).put("local", local).putOpt("relay", relay)
 
     companion object {
-        fun fromJson(o: JSONObject) = PlexAddress(o.getString("url"), o.optBoolean("local", false))
+        fun fromJson(o: JSONObject) = PlexAddress(o.getString("url"), o.optBoolean("local", false), o.boolOrNull("relay"))
     }
 }
 
@@ -51,7 +56,7 @@ data class PlexAddress(val url: String, val local: Boolean) {
 
 /** Read per request, so the device name the app sets at startup is always the one sent. */
 private fun plexIdentity() = linkedMapOf(
-    "X-Plex-Product" to "Rerun Guide", "X-Plex-Version" to "1.0", "X-Plex-Platform" to ClientDevice.platform,
+    "X-Plex-Product" to "Rerun Guide", "X-Plex-Version" to ClientDevice.version, "X-Plex-Platform" to ClientDevice.platform,
     "X-Plex-Device" to ClientDevice.device, "X-Plex-Device-Name" to "Rerun Guide",
 )
 
@@ -155,10 +160,10 @@ object PlexAuth {
     private fun ranked(r: Resource): List<PlexAddress> {
         val all = mutableListOf<Pair<Int, PlexAddress>>()
         for (c in r.connections ?: emptyList()) {
-            if (runCatching { URI(c.uri) }.isSuccess) all.add(priority(c) * 1000 + all.size to PlexAddress(url = c.uri, local = c.local))
+            if (runCatching { URI(c.uri) }.isSuccess) all.add(priority(c) * 1000 + all.size to PlexAddress(url = c.uri, local = c.local, relay = c.relay))
             val a = c.address; val p = c.port
             if (c.local && !c.relay && r.httpsRequired != true && a != null && p != null && runCatching { URI("http://$a:$p") }.isSuccess) {
-                all.add(1 * 1000 + all.size to PlexAddress(url = "http://$a:$p", local = true))   // priority of a local http connection
+                all.add(1 * 1000 + all.size to PlexAddress(url = "http://$a:$p", local = true, relay = false))   // priority of a local http connection
             }
         }
         val seen = HashSet<String>()
@@ -277,6 +282,8 @@ class PlexClient(
     override val serverName: String = "Plex",
     /** Streaming cap in kbit/s, 0 = original. Applied to transcode/direct-stream requests. */
     val maxBitrateKbps: Int = 0,
+    /** `baseURL` is a Plex Relay address (`PlexAddress.relay`): streams get the relay's cap (`capQuery`). */
+    val relay: Boolean = false,
 ) : MediaServer {
     override val kind: ServerKind = ServerKind.plex
 
@@ -335,6 +342,8 @@ class PlexClient(
         val displayTitle: String? = o.stringOrNull("displayTitle")
         val default: Boolean? = o.boolOrNull("default")
         val forced: Boolean? = o.boolOrNull("forced")
+        /** Plex's "SDH" flag on a subtitle. */
+        val hearingImpaired: Boolean? = o.boolOrNull("hearingImpaired")
     }
     private class Part(val id: Int, val Stream: List<Stream>?)
 
@@ -492,15 +501,15 @@ class PlexClient(
                 title = if (names.any { t.contains(it, ignoreCase = true) }) t else if (d.contains(t, ignoreCase = true)) d else "$t · $d"
             }
             MediaTrack(id = s.id.toString(), kind = kind, language = s.languageCode, title = title,
-                       isDefault = s.default ?: false, isForced = s.forced ?: false)
+                       isDefault = s.default ?: false, isForced = s.forced ?: false, hearingImpaired = s.hearingImpaired ?: false)
         }
 
     override suspend fun playbackSource(item: MediaItem, startingAt: Double, session: String, tracks: TrackSelection): PlaybackSource {
         // Server defaults (guide preview, trailers): no metadata round trip.
         if (!tracks.isDefault) {
             // The transcoder follows the part's *selected* streams, and the only way to pick them is the PUT every official
-            // client makes (python-plexapi setSelectedAudioStream/setSelectedSubtitleStream). Side effect: it changes the
-            // part's default audio/subtitle for this account server-wide, exactly as choosing a track in Plex Web does.
+            // client makes. Side effect: it changes the part's default audio/subtitle for this account server-wide, exactly
+            // as choosing a track in Plex's own clients does.
             // subtitleStreamID=0 clears the subtitle. A failed PUT just means server defaults; playback still starts.
             val partID = streams(item.id).id
             val query = mutableListOf("allParts" to "1")
@@ -547,8 +556,9 @@ class PlexClient(
      * Universal-transcoder HLS start for any rating key (items and extras alike); the server starts at `offset`.
      * The session id is stable per device + purpose, so a reload replaces the old transcode instead of adding one.
      * Subtitles: `track` → `subtitles=burn` (the HLS transcoder burns the part's selected text/PGS sub into the picture, so
-     * `subtitleInPlaylist` is always false); `off` → `skipSubtitles=1`; `auto` → nothing. Both values are what
-     * plex-for-kodi's buildTranscodeHls/buildTranscodeMkv send; `subtitles=none` is not seen anywhere, so it isn't used.
+     * `subtitleInPlaylist` is always false); `off` → `skipSubtitles=1`; `auto` → nothing. Both values are what other
+     * Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
+     * Throws `refused` when /decision says the server won't stream it at all (`refusal`).
      */
     private suspend fun transcodeSource(ratingKey: String, offset: Double, session: String,
                                 subtitle: TrackSelection.Subtitle = TrackSelection.Subtitle.auto): PlaybackSource {
@@ -567,11 +577,6 @@ class PlexClient(
         if (!ClientDevice.hdr) {
             profile += "+add-limitation(scope=videoCodec&scopeName=hevc&type=match&name=video.colorTrc&list=bt709|smpte170m|bt470bg&isRequired=false)"
         }
-        // The guide preview is a muted ~800 px window: cap it at 720p / 4 Mbps (or lower if Settings says so) so browsing the
-        // guide never spins up a full-rate transcode. Otherwise the Settings cap, 0 = original. directStream=1 stays, so only
-        // sources above the cap transcode. ponytail: an h264 source above the cap transcodes rather than direct-streams, as intended.
-        var cap = maxBitrateKbps
-        if (session == "preview") cap = if (cap > 0) minOf(cap, 4000) else 4000
         val identity = plexIdentity()
         val query = mutableListOf(
             "path" to "/library/metadata/$ratingKey", "mediaIndex" to "0", "partIndex" to "0",
@@ -581,19 +586,63 @@ class PlexClient(
             "X-Plex-Platform" to "Generic", "X-Plex-Product" to identity.getValue("X-Plex-Product"),
             "X-Plex-Version" to identity.getValue("X-Plex-Version"), "X-Plex-Client-Profile-Extra" to profile,
         )
-        if (cap > 0) {
-            query += listOf("maxVideoBitrate" to "$cap", "videoResolution" to if (cap <= 4000) "1280x720" else "1920x1080")
-        }
+        query += capQuery(maxBitrateKbps, session, relay)
         when (subtitle) {
             is TrackSelection.Subtitle.track -> query.add("subtitles" to "burn")
             TrackSelection.Subtitle.off -> query.add("skipSubtitles" to "1")
             TrackSelection.Subtitle.auto -> {}
         }
         // PMS 1.43 can answer start.m3u8 with 400 unless this client first asked for a decision on the same item, as every
-        // official client does: a best-effort GET of the same query on /decision. If it fails, start still gets its try.
-        runCatchingNonCancel { HTTP.data(URLRequest(plexURL(baseURL, "/video/:/transcode/universal/decision", query), timeoutInterval = 10.0)) }
+        // official client does: a GET of the same query on /decision. A refusal there is the viewer's answer (it can come
+        // with an error status); anything else, a failed or unreadable decision included, still gives start its try.
+        val decision = URLRequest(plexURL(baseURL, "/video/:/transcode/universal/decision", query), timeoutInterval = 10.0)
+        decision.setValue("application/json", forHTTPHeaderField = "Accept")
+        val answer = try { HTTP.data(decision) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: MediaServerError.http) { e.body.toByteArray() } catch (e: Exception) { null }
+        val d = answer?.let { runCatching { Decision(JSONObject(String(it, Charsets.UTF_8)).getJSONObject("MediaContainer")) }.getOrNull() }
+        val why = d?.let { refusal(general = it.generalDecisionCode, transcode = it.transcodeDecisionCode) }
+        if (d != null && why != null) {
+            println("PlexClient.transcodeSource: /decision for $ratingKey: ${d.generalDecisionCode ?: 0} ${d.generalDecisionText ?: ""}")
+            throw MediaServerError.refused(why)
+        }
         return PlaybackSource(url = plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query),
                               startsAtOffset = true, subtitleInPlaylist = false)
+    }
+
+    private class Decision(o: JSONObject) {
+        val generalDecisionCode: Int? = o.intOrNull("generalDecisionCode")
+        val generalDecisionText: String? = o.stringOrNull("generalDecisionText")
+        val transcodeDecisionCode: Int? = o.intOrNull("transcodeDecisionCode")
+    }
+
+    companion object {
+        /**
+         * maxVideoBitrate and the videoResolution that goes with it for a `session` stream under the Settings cap `setting`
+         * (kbit/s; 0 = original, and neither is sent). The guide preview is a muted ~800 px window: at most 720p / 4 Mbps
+         * (or lower if Settings says so), so browsing the guide never spins up a full-rate transcode. directStream=1 stays,
+         * so only sources above the cap transcode. ponytail: an h264 source above the cap transcodes rather than
+         * direct-streams, which is intended.
+         */
+        internal fun capQuery(setting: Int, session: String, relay: Boolean): List<Pair<String, String>> {
+            var cap = setting
+            if (session == "preview") cap = if (cap > 0) minOf(cap, 4000) else 4000
+            // Plex Relay carries only about 1 to 2 Mbps, so anything more buffers whatever Settings asks for.
+            if (relay) cap = if (cap > 0) minOf(cap, 1500) else 1500
+            if (cap <= 0) return emptyList()
+            return listOf("maxVideoBitrate" to "$cap",
+                          "videoResolution" to if (cap <= 1500) "720x480" else if (cap <= 4000) "1280x720" else "1920x1080")
+        }
+
+        /**
+         * The viewer's sentence for a /decision that means no stream will come, or null to go ahead. General 2013: the
+         * server doesn't stream to this account from outside its own network. General 2000 (neither direct play nor
+         * conversion) or transcode 4005: nothing this device can play.
+         */
+        internal fun refusal(general: Int?, transcode: Int?): String? {
+            if (general == 2013) return "This Plex server won’t stream to this account away from home."
+            if (general == 2000 || transcode == 4005) return "The server can’t play or convert this program for this device."
+            return null
+        }
     }
 
     override fun artworkURL(path: String?): String? {

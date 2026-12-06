@@ -94,6 +94,17 @@ data class MediaItem(
             Kind.movie -> listOfNotNull(year?.toString(), contentRating, "${(runtime / 60).toInt()} min").joinToString(" · ")
         }
 
+    /** Added in the last `newDays` days and not watched yet: the guide tags it NEW. */
+    fun isNew(at: Instant = Instant.now()): Boolean =
+        !watched && (addedAt?.let { it >= at.minusSeconds(newDays * 86_400L) } ?: false)
+
+    /** `line` (a guide cell's second line, an info line) with "NEW · " in front when the item `isNew`. For display only:
+     *  the scheduler never sees it. */
+    fun withNewTag(line: String, at: Instant = Instant.now()): String {
+        if (!isNew(at)) return line
+        return if (line.isEmpty()) "NEW" else "NEW · $line"
+    }
+
     /** Keys as Swift's synthesized Codable; dates as epoch seconds. Missing optional keys keep their defaults. */
     fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind.rawValue).put("title", title)
         .putOpt("seriesTitle", seriesTitle).putOpt("seriesID", seriesID).putOpt("season", season).putOpt("episode", episode)
@@ -103,6 +114,9 @@ data class MediaItem(
         .putOpt("addedAt", addedAt?.epochSeconds).put("watched", watched)
 
     companion object {
+        /** How many days after the server added it an unwatched item still counts as new. */
+        const val newDays = 14
+
         /**
          * A film's title with its cut, "Watchmen (Directors Cut)": two cuts are two films, on screen and to the scheduler
          * (`GuideGenerator.repeatKey`), while two plain copies stay one.
@@ -321,6 +335,8 @@ data class MediaTrack(
     val title: String,
     val isDefault: Boolean = false,
     val isForced: Boolean = false,
+    /** The server's SDH flag: `isHearingImpaired` adds the title's. */
+    private val hearingImpaired: Boolean = false,
 ) {
     enum class Kind {
         audio, subtitle;
@@ -328,7 +344,15 @@ data class MediaTrack(
         val rawValue: String get() = name
     }
 
+    /** SDH (subtitles for the deaf and hard of hearing): the server's flag, or "SDH" as a word in a subtitle's title. */
+    val isHearingImpaired: Boolean get() = hearingImpaired || kind == Kind.subtitle && sdhWord.containsMatchIn(title)
+
+    /** An audio description track, going by its title ("Descriptive Audio", "English (DVS)"): no server flags one. */
+    internal val isDescription: Boolean get() = listOf("description", "descriptive", "DVS").any { title.contains(it, ignoreCase = true) }
+    internal val isCommentary: Boolean get() = title.contains("commentary", ignoreCase = true)
+
     companion object {
+        private val sdhWord = Regex("""\bSDH\b""", RegexOption.IGNORE_CASE)
         private val bibliographic = mapOf("fre" to "fra", "ger" to "deu", "chi" to "zho", "dut" to "nld", "gre" to "ell", "cze" to "ces",
             "rum" to "ron", "may" to "msa", "baq" to "eus", "per" to "fas", "ice" to "isl", "mac" to "mkd", "slo" to "slk", "wel" to "cym",
             "arm" to "hye", "geo" to "kat", "bur" to "mya", "tib" to "bod", "alb" to "sqi", "mao" to "mri",
@@ -386,19 +410,35 @@ data class TrackSelection(val audioID: String? = null, val subtitle: Subtitle = 
          * only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice), Emby/Jellyfin get
          * the forced track asked for by index, or none, so the server account's subtitle preference never decides. A forced
          * track counts only in `subtitleLanguage`, else `deviceLanguage`, else the language of the audio that will play
-         * (picked, else the item's default); a foreign forced track is never shown. An unmatched audio language, or "on"
-         * without subtitle tracks, = server default.
+         * (picked, else the item's default); a foreign forced track is never shown. `captions` (the device's closed
+         * captions are always on) makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without
+         * subtitle tracks = server default.
+         * Audio in `audioLanguage` is a main track, the server's default first, never a commentary or a description; none
+         * = server default. `audioDescription` (the device asks for audio descriptions) takes a description track first,
+         * in `audioLanguage` or else the language of the item's default track.
          */
         fun preferred(tracks: List<MediaTrack>, server: ServerKind?, audioLanguage: String?,
-                      subtitleMode: String, subtitleLanguage: String, deviceLanguage: String? = null): TrackSelection {
+                      subtitleMode: String, subtitleLanguage: String, deviceLanguage: String? = null,
+                      captions: Boolean = false, audioDescription: Boolean = false): TrackSelection {
             val audio = tracks.filter { it.kind == MediaTrack.Kind.audio }
-            val audioID = audio.firstOrNull { MediaTrack.sameLanguage(it.language, audioLanguage) }?.id
+            val spoken = audio.filter { MediaTrack.sameLanguage(it.language, audioLanguage ?: (audio.firstOrNull { a -> a.isDefault } ?: audio.firstOrNull())?.language) }
+            val description = if (audioDescription) spoken.firstOrNull { it.isDescription } else null
+            val audioID = when {
+                description != null -> description.id
+                audioLanguage != null -> {
+                    val main = spoken.filter { !it.isCommentary && !it.isDescription }
+                    (main.firstOrNull { it.isDefault } ?: main.firstOrNull())?.id
+                }
+                else -> null
+            }
             val subs = tracks.filter { it.kind == MediaTrack.Kind.subtitle }
-            val subtitle: Subtitle = when (subtitleMode) {
+            val subtitle: Subtitle = when (if (captions) "on" else subtitleMode) {
                 "off" -> Subtitle.off
                 "on" -> {
-                    // The chosen language if the program has it, else any full subtitle track; forced-only tracks last.
-                    val pick = subs.firstOrNull { MediaTrack.sameLanguage(it.language, subtitleLanguage) && !it.isForced }
+                    // The chosen language if the program has it (its SDH track first for captions), else any full subtitle
+                    // track; forced-only tracks last.
+                    val full = subs.filter { MediaTrack.sameLanguage(it.language, subtitleLanguage) && !it.isForced }
+                    val pick = (if (captions) full.firstOrNull { it.isHearingImpaired } else null) ?: full.firstOrNull()
                         ?: subs.firstOrNull { !it.isForced } ?: subs.firstOrNull()
                     if (pick != null) Subtitle.track(pick.id) else Subtitle.auto
                 }

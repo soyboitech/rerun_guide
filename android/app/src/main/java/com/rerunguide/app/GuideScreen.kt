@@ -702,7 +702,7 @@ private fun InfoLate(gi: GuideInfo, modifier: Modifier) {
         Spacer(Modifier.weight(1f))
         ChannelLine(gi.ch)
         Para(gi.title, t.heading(titleSize).copy(letterSpacing = (-0.025).em, color = t.ink), Modifier.padding(top = 12.dp).lineHeightTrim(titleSize))
-        Txt(gi.slot.item.infoLine, t.body(32), t.mute, Modifier.padding(top = 12.dp))
+        Txt(gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now), t.body(32), t.mute, Modifier.padding(top = 12.dp))
         Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
             Box(Modifier.size(300.dp, 6.dp).background(t.line, CircleShape)) {
                 Box(Modifier.size((300 * gi.progress).dp, 6.dp).background(t.accent, CircleShape))
@@ -741,7 +741,7 @@ private fun InfoMidnight(gi: GuideInfo, modifier: Modifier) {
             }
         }
         Para(gi.title, t.heading(titleSize, FontWeight.Bold).copy(color = t.ink), Modifier.padding(top = 14.dp).lineHeightTrim(titleSize))
-        Txt(gi.slot.item.infoLine, t.body(32, FontWeight.SemiBold), t.accent, Modifier.padding(top = 10.dp))
+        Txt(gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now), t.body(32, FontWeight.SemiBold), t.accent, Modifier.padding(top = 10.dp))
         Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
             val s = t.body(30, FontWeight.SemiBold)
             Txt(gi.timeRange, s, t.ink)
@@ -1144,7 +1144,7 @@ private fun GuideCell(slot: Slot, l: Instant, r: Instant, contL: Boolean, contR:
     ) {
         BasicText(item.displayTitle, style = t.body(if (mm) 34 else 30, if (mm) FontWeight.Bold else FontWeight.SemiBold),
             overflow = TextOverflow.Ellipsis, maxLines = 1, color = ink)
-        BasicText(guideCellSub(item, mm), style = t.body(if (mm) 26 else 24, FontWeight.Medium), overflow = TextOverflow.Ellipsis, maxLines = 1, color = sc)
+        BasicText(item.withNewTag(guideCellSub(item, mm), now), style = t.body(if (mm) 26 else 24, FontWeight.Medium), overflow = TextOverflow.Ellipsis, maxLines = 1, color = sc)
     }
 }
 

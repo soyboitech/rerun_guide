@@ -14,6 +14,9 @@ export const ClientDevice = {
   audioCodecs: 'aac,ac3,eac3',
   /** Direct play may also carry lossless audio in mp4. */
   directPlayAudioCodecs: 'aac,ac3,eac3,alac,flac',
+  /** The app's version for X-Plex-Version and the MediaBrowser `Version`, so a server's device list shows the build
+   *  that is really talking to it. "1.0" until `Platform.init()` sets appinfo.json's. */
+  version: '1.0',
 }
 
 /**
@@ -65,7 +68,7 @@ export abstract class MediaServer {
 /** Kotlin's sealed MediaServerError: `throw MediaServerError.http(code, body)`, `e instanceof MediaServerError && e.kind === 'http'`. */
 export class MediaServerError extends Error {
   private constructor(
-    readonly kind: 'unauthorized' | 'http' | 'invalidResponse' | 'notFound',
+    readonly kind: 'unauthorized' | 'http' | 'invalidResponse' | 'notFound' | 'refused',
     readonly errorDescription: string,
     /** http */ readonly code = 0,
     /** http */ readonly body = '',
@@ -79,6 +82,9 @@ export class MediaServerError extends Error {
   static http(code: number, body: string) { return new MediaServerError('http', `Server returned ${code}`, code, body) }
   static invalidResponse(why: string) { return new MediaServerError('invalidResponse', `Unexpected response: ${why}`, 0, '', why) }
   static notFound(what: string) { return new MediaServerError('notFound', `Not found: ${what}`, 0, '', '', what) }
+  /** The server answered and said no (an account's limits, no stream for this device). The sentence is written for the
+   *  viewer and is the whole message. */
+  static refused(why: string) { return new MediaServerError('refused', why) }
 }
 
 /** `URLRequest`, as much of it as the clients use. */

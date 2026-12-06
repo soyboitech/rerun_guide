@@ -36,7 +36,8 @@ declare global {
   }
   /** true in the browser build only (build.mjs `define`): debug launch parameters, seed.json, hls.js. */
   const __DEV__: boolean
-  /** appinfo.json's version (build.mjs `define`): Settings › About. */
+  /** appinfo.json's version (build.mjs `define`): Settings › About, and the servers' device lists
+   *  (ClientDevice.version). */
   const __VERSION__: string
 }
 
@@ -121,6 +122,7 @@ export const Platform = {
     // TVs' native player); "Web" would re-encode them to H.264/AAC in TS (the fallback if fMP4 HEVC fails on a TV).
     ClientDevice.platform = kind === 'browser' ? 'Web' : 'Generic'
     ClientDevice.device = Platform.device
+    ClientDevice.version = __VERSION__
     ClientDevice.videoCodecs = kind === 'browser' ? 'h264' : 'h264,hevc'
     ClientDevice.audioCodecs = kind === 'browser' ? 'aac' : 'aac,ac3,eac3'
     ClientDevice.directPlayAudioCodecs = ClientDevice.audioCodecs

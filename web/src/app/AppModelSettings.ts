@@ -15,12 +15,12 @@ export class SettingsRow {
   static head(label: string): SettingsRow { return new SettingsRow(null, label) }
   static readonly Key = {
     entries: ['theme', 'crt', 'auto', 'idle', 'attract', 'tune', 'breaks', 'idents', 'quality', 'audio', 'subs', 'subLang',
-      'profile', 'server', 'rebuild', 'signout', 'about', 'saver', 'spots'] as readonly SettingsRow.Key[],
+      'profile', 'server', 'rebuild', 'signout', 'about', 'saver', 'spots', 'autoOff'] as readonly SettingsRow.Key[],
   }
 }
 export namespace SettingsRow {
   export type Key = 'theme' | 'crt' | 'auto' | 'idle' | 'attract' | 'tune' | 'breaks' | 'idents' | 'quality' | 'audio' | 'subs'
-    | 'subLang' | 'profile' | 'server' | 'rebuild' | 'signout' | 'about' | 'saver' | 'spots'
+    | 'subLang' | 'profile' | 'server' | 'rebuild' | 'signout' | 'about' | 'saver' | 'spots' | 'autoOff'
 }
 
 /** The channel editor's detail fields, in order (the prototype's F array). The Swift `name` case is `title`;
@@ -168,6 +168,7 @@ Object.defineProperty(AppModel.prototype, 'settingsRows', {
       Row('breaks', 'Trailers between programs', on(s.trailerBreaks), 'Fills the gap between programs with trailers from your library. Off shows a station card instead.'),
       Row('spots', 'Messages from Soyboi', on(s.houseSpots), 'One in 15 trailer breaks opens with a 30-second spot for the beacon, Soyboi’s other project. It’s how Rerun Guide stays free. Turn it off and the trailers start right away. To report a spot, write to support@soyboi.tech.'),
       Row('idents', 'Station idents', on(s.stationIdents), 'A quick channel card and a two-note sting when you change channels, and a ‘We’ll be right back’ card before trailer breaks.'),
+      Row('autoOff', 'Auto off', s.autoOff ? 'After 4 hours' : 'Off', 'Pauses the program after 4 hours without a button press, the way a TV turns itself off, so a stream isn’t left running all night. A one-minute warning comes first.'),
       Row('quality', 'Streaming quality', s.maxBitrateKbps === 0 ? 'Original' : `${Math.trunc(s.maxBitrateKbps / 1000)} Mbps`, 'Caps the stream the server sends. Lower it for remote servers or a slow connection.'),
       Row('audio', 'Audio language', MediaTrack.languageName(s.audioLanguage) ?? 'Default', 'Picks this language’s audio track when a program has one. Otherwise the server’s default plays. Takes effect on the next program.'),
       Row('subs', 'Subtitles', subs, 'On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all.'),
@@ -198,6 +199,7 @@ AppModel.prototype.pressSettings = function (this: AppModel, cmd: RemoteCommand)
     case 'breaks': this.updateSettings(it => ({ ...it, trailerBreaks: !it.trailerBreaks })); break
     case 'spots': this.updateSettings(it => ({ ...it, houseSpots: !it.houseSpots })); break
     case 'idents': this.updateSettings(it => ({ ...it, stationIdents: !it.stationIdents })); break
+    case 'autoOff': this.updateSettings(it => ({ ...it, autoOff: !it.autoOff })); break
     case 'idle': this.updateSettings(it => ({ ...it, idleSeconds: new Map([[5, 8], [8, 15], [15, 30], [30, 5]]).get(it.idleSeconds) ?? 8 })); break
     case 'saver': this.updateSettings(it => ({ ...it, screensaver: nextIn(['wall', 'logo', 'soyboi'], it.screensaver) })); break
     case 'attract': this.updateSettings(it => ({ ...it, attractMinutes: new Map([[0, 1], [1, 3], [3, 5], [5, 10]]).get(it.attractMinutes) ?? 0 })); break

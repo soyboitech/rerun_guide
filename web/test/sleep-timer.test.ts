@@ -1,7 +1,8 @@
 /// <reference types="node" />
 // The sleep timer (Swift AppModel+Watch, which no Swift or Kotlin unit test can reach: their models need the app): the
 // chip's cycle and deadlines, the one-minute toast, the pause, a spot or the Home screen holding it off, what keeps and
-// what clears it, and Play after a long pause reloading the stream. The demo lineup at a fixed clock, as in pause-art.
+// what clears it, and Play after a long pause reloading the stream. Then Auto off, which pauses as it does. The demo
+// lineup at a fixed clock, as in pause-art.
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { DemoMediaServer } from '../src/core/DemoServer'
@@ -297,4 +298,31 @@ test('the countdown reads minutes rounded up', () => {
   assert.equal(m.sleepText(at - 1), 'Sleep in 1 min')
   assert.equal(m.sleepText(at - 120, true), '2 minutes left')
   assert.equal(m.sleepText(at - 30, true), '1 minute left')
+})
+
+/** Auto off: 4 hours with no input, a toast a minute before, then the sleep timer's pause, once. Any input starts the
+ *  4 hours again, a spot plays out first, and Settings turns it off. */
+test('Auto off warns a minute before, then pauses, unless someone is there', () => {
+  setClock(0)   // the model is made far from t, so only the tune can start the 4 hours there
+  const { m, t } = watching()   // the tune is input: the 4 hours start there
+  const due = t + 4 * 3600
+  tick(m, due - 61); assert.equal(toastOf(m), null)
+  tick(m, due - 60); assert.equal(toastOf(m)?.message, 'Still watching? Press any button to keep the channel on.')
+  tick(m, due - 1); assert.equal(toastOf(m)!.n, 1); assert.equal(m.playback!.paused, false)
+  SpotOnAir.started = due - 10
+  tick(m, due); assert.equal(m.playback!.paused, false)
+  SpotOnAir.started = null
+  tick(m, due + 1)
+  assert.equal(m.playback!.paused, true); assert.equal(toastOf(m)?.message, 'Auto off. Good night.')
+  tick(m, due + 2); assert.equal(toastOf(m)!.n, 2)
+
+  const w = watching(), due2 = w.t + 4 * 3600
+  tick(w.m, due2 - 60); setClock(due2 - 30); w.m.press('select')   // a press answers the warning
+  tick(w.m, due2 + 60); assert.equal(w.m.playback!.paused, false)
+  tick(w.m, due2 - 30 + 4 * 3600 - 60); assert.equal(toastOf(w.m)?.message, 'Still watching? Press any button to keep the channel on.')
+  assert.equal(toastOf(w.m)!.n, 2)   // a new warning: with no timers the first one is still up
+
+  const o = watching()
+  o.m.persisted = { ...o.m.persisted, settings: { ...o.m.settings, autoOff: false } }   // as Settings sets it, unsaved
+  tick(o.m, o.t + 5 * 3600); assert.equal(o.m.playback!.paused, false); assert.equal(toastOf(o.m), null)
 })

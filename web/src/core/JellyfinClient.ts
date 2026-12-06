@@ -113,13 +113,15 @@ interface Stream {
   readonly DisplayLanguage: string | null
   readonly IsDefault: boolean | null
   readonly IsForced: boolean | null
+  readonly IsHearingImpaired: boolean | null
   /** A text subtitle (SubRip, ASS, WebVTT…): the TV apps draw it themselves instead of having it burned in. */
   readonly IsTextSubtitleStream: boolean | null
 }
 const stream = (o: JSONObject): Stream => ({
   Index: getInt(o, 'Index'), Type: getString(o, 'Type'), Codec: stringOrNull(o, 'Codec'), Language: stringOrNull(o, 'Language'),
   Title: stringOrNull(o, 'Title'), DisplayTitle: stringOrNull(o, 'DisplayTitle'), DisplayLanguage: stringOrNull(o, 'DisplayLanguage'),
-  IsDefault: boolOrNull(o, 'IsDefault'), IsForced: boolOrNull(o, 'IsForced'), IsTextSubtitleStream: boolOrNull(o, 'IsTextSubtitleStream'),
+  IsDefault: boolOrNull(o, 'IsDefault'), IsForced: boolOrNull(o, 'IsForced'), IsHearingImpaired: boolOrNull(o, 'IsHearingImpaired'),
+  IsTextSubtitleStream: boolOrNull(o, 'IsTextSubtitleStream'),
 })
 
 /** java.net.URL(u).host without IPv6 brackets, or null. (WHATWG lowercases it; it only names a server.) */
@@ -448,10 +450,10 @@ export class JellyfinClient extends MediaServer {
     for (const s of first?.MediaStreams ?? []) {
       const kind: MediaTrack.Kind | null = s.Type === 'Audio' ? 'audio' : s.Type === 'Subtitle' ? 'subtitle' : null
       if (kind == null) continue
-      out.push({
+      out.push(MediaTrack.make({
         id: `${s.Index}`, kind, language: s.Language, title: s.DisplayTitle ?? s.Title ?? s.DisplayLanguage ?? s.Codec ?? '',
-        isDefault: s.IsDefault ?? false, isForced: s.IsForced ?? false,
-      })
+        isDefault: s.IsDefault ?? false, isForced: s.IsForced ?? false, isHearingImpaired: s.IsHearingImpaired ?? false,
+      }))
     }
     return out
   }
@@ -532,21 +534,24 @@ export class JellyfinClient extends MediaServer {
     const info = await HTTP.json(this.request(`/Items/${itemID}/PlaybackInfo`, query, 'POST', JSON.stringify(body)), o => {
       const i = asObject(o)
       return {
-        MediaSources: objects(getJSONArray(i, 'MediaSources')).map(s => ({
+        MediaSources: objectsOrNull(i, 'MediaSources')?.map(s => ({
           Id: getString(s, 'Id'), SupportsDirectPlay: boolOrNull(s, 'SupportsDirectPlay'), TranscodingUrl: stringOrNull(s, 'TranscodingUrl'),
           hevc: (objectsOrNull(s, 'MediaStreams') ?? []).some(m => {
             const codec = stringOrNull(m, 'Codec')?.toLowerCase()
             return stringOrNull(m, 'Type') === 'Video' && (codec === 'hevc' || codec === 'h265')
           }),
           SupportsDirectStream: boolOrNull(s, 'SupportsDirectStream'),
-        })),
+        })) ?? null,
         PlaySessionId: stringOrNull(i, 'PlaySessionId'),
+        ErrorCode: stringOrNull(i, 'ErrorCode'),
       }
     })
     const play = info.PlaySessionId
     if (play != null) this.sessions.set(session, play)
     else this.sessions.delete(session)
-    const src = info.MediaSources[0]
+    const why = JellyfinClient.refusal(info.ErrorCode)
+    if (why != null) throw MediaServerError.refused(why)
+    const src = info.MediaSources?.[0]
     if (!src) throw MediaServerError.invalidResponse(`no MediaSources for ${itemID}`)
     // An audio pick turns direct play off, and for a file that needs nothing done (an mp4 with its one AAC track) Emby then
     // answers "direct stream" with no TranscodingUrl: play the file as it is.
@@ -570,6 +575,17 @@ export class JellyfinClient extends MediaServer {
     return { url, startsAtOffset: false, subtitleInPlaylist: subInPlaylist }
   }
 
+  /** The viewer's sentence for PlaybackInfo's ErrorCode (the same three on both servers), or null to go on. It comes
+   *  with no MediaSources, so without it the viewer would only hear that the answer was unexpected. */
+  static refusal(code: string | null): string | null {
+    switch (code) {
+      case 'NotAllowed': return 'The server doesn’t let this account play this program.'
+      case 'RateLimitExceeded': return 'The server is at its stream limit. Try again in a moment.'
+      case 'NoCompatibleStream': return 'The server has no stream this device can play.'
+      default: return null
+    }
+  }
+
   artworkURL(path: string | null | undefined): string | null {
     return path == null ? null : this.url(path, { maxWidth: '600', api_key: this.token })
   }
@@ -589,7 +605,7 @@ export class JellyfinClient extends MediaServer {
     const r = new URLRequest(this.url(path, query), 30)
     r.httpMethod = method
     r.httpBody = body
-    let auth = `MediaBrowser Client="Rerun Guide", Device="${ClientDevice.device}", DeviceId="${this.deviceID}", Version="1.0"`
+    let auth = `MediaBrowser Client="Rerun Guide", Device="${ClientDevice.device}", DeviceId="${this.deviceID}", Version="${ClientDevice.version}"`
     if (this.token !== '') {
       auth += `, Token="${this.token}"`
       r.setValue(this.token, 'X-Emby-Token')

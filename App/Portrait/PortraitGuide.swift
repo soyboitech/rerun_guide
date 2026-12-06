@@ -449,8 +449,8 @@ private struct PortraitCell: View {
         let fill: CGFloat = live && !t.mm ? max(0, min(1, now.timeIntervalSince(l) / r.timeIntervalSince(l))) : 0
         let sc = focused ? t.focusDim : t.dim
         let sub = st == .break ? "Trailers until \(Clock.time(slot.end))"
-            : item.kind == .movie ? (t.mm ? ["MOVIE", item.year.map(String.init)] : [item.year.map(String.init), "\(Int(item.runtime / 60)) min"]).compactMap { $0 }.joined(separator: " · ")
-            : t.mm ? "“\(item.title)”" : item.title
+            : item.withNewTag(item.kind == .movie ? (t.mm ? ["MOVIE", item.year.map(String.init)] : [item.year.map(String.init), "\(Int(item.runtime / 60)) min"]).compactMap { $0 }.joined(separator: " · ")
+                              : t.mm ? "“\(item.title)”" : item.title, at: now)
         let base = focused ? t.focusBg : live ? t.liveCell : t.cell, fillColor = focused ? t.focusFill : t.line
         VStack(alignment: .leading, spacing: 2) {
             Text(item.displayTitle).font(t.pBody(15, t.mm ? .bold : .semibold, .subheadline)).lineLimit(1)

@@ -122,7 +122,7 @@ final class RemoteWalkthroughTests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)                                          // banner auto-hides 6 s after the last press
         press(.menu); Thread.sleep(forTimeInterval: 1.5)                           // one Menu: watch → guide
         openOptions(); press(.down, 7); press(.select); Thread.sleep(forTimeInterval: 1)
-        press(.down, 11)                                                           // theme, crt, auto, idle, attract, saver, tune, breaks, spots, idents, quality, match
+        press(.down, 12)                                                           // theme, crt, auto, idle, attract, saver, tune, breaks, spots, idents, autoOff, quality, match
         XCTAssertTrue(focusDescription(["Match frame rate"]).hasPrefix("Match frame rate and HDR, Off"))
         press(.select); XCTAssertTrue(focusDescription(["Match frame rate"]).hasPrefix("Match frame rate and HDR, On"))
         press(.select)                                                             // back to Off
@@ -195,7 +195,7 @@ final class RemoteWalkthroughTests: XCTestCase {
         app.launch()
         Thread.sleep(forTimeInterval: 6)
         openOptions(); press(.down, 7); press(.select); Thread.sleep(forTimeInterval: 1)   // Guide(1) → Settings(8)
-        press(.down, 19); shot("80-settings-about")                                        // theme … signout, then About
+        press(.down, 20); shot("80-settings-about")                                        // theme … signout, then About
         XCTAssertTrue(focusDescription(["About Rerun Guide"]).contains("Soyboi"))
         XCTAssertEqual(app.state, .runningForeground)
     }
@@ -452,7 +452,7 @@ final class RemoteWalkthroughTests: XCTestCase {
     func testRepickLibrariesFinishes() {
         app.launch(); Thread.sleep(forTimeInterval: 6)
         openOptions(); press(.down, 7); press(.select); Thread.sleep(forTimeInterval: 1)   // Options › Settings
-        press(.down, 16); press(.select); Thread.sleep(forTimeInterval: 3)                    // … › Server → libraries
+        press(.down, 17); press(.select); Thread.sleep(forTimeInterval: 3)                    // … › Server → libraries
         press(.down, 8); press(.select); Thread.sleep(forTimeInterval: 25); shot("122-repick-building")   // Continue → Building
         XCTAssertTrue(focusDescription(["Start flipping"]).contains("Start flipping"), "the Building screen never finished")
         press(.select); Thread.sleep(forTimeInterval: 2); shot("123-repick-guide")

@@ -2,6 +2,7 @@ package com.rerunguide.app
 
 import androidx.compose.ui.Modifier
 import com.rerunguide.core.ServerKind
+import com.rerunguide.core.secondsSince
 import java.time.Instant
 
 /* Phone and tablet input (the AppModel half of Touch.swift). The app has one input model, the remote's seven commands
@@ -15,6 +16,7 @@ fun Modifier.tapSelects(model: AppModel, focus: () -> Unit = {}): Modifier = onT
  *  scroll the channel list even with the editor's fields focused (seven rows that never scroll), where the remote's
  *  Up / Down would move between fields. */
 fun AppModel.scroll(cmd: RemoteCommand) {
+    noteInput()
     if (screen == Screen.watch && overlay == null && trackMenu == null) return   // the track list scrolls
     if (screen == Screen.channels && overlay == null) channelColumn = 0
     press(cmd)
@@ -24,9 +26,13 @@ fun AppModel.scroll(cmd: RemoteCommand) {
  *  (`PictureControls`) come up with it. A break that is running has nothing to pause: there a tap stays the remote's
  *  Select on the stage (the break card's "Watch it now", or a banner with buttons put away) and does nothing held
  *  upright, where Now playing's buttons start the next program. Never skips the spot, running or paused: only its
- *  Skip chip does. A tap beside the track list puts it away. */
+ *  Skip chip does. A tap beside the track list puts it away. In Auto off's warning minute a tap only answers it:
+ *  "anywhere" must not pause the program it keeps on. */
 fun AppModel.watchTap() {
     closeEntry()   // a tap isn't the number box's OK
+    // ponytail: the first tap on the picture in that minute is the answer even when a button already answered it;
+    // count the inputs since the warning if a second tap to pause bothers anyone.
+    autoOffWarnedAt?.let { if (Instant.now().secondsSince(it) < AppModel.sleepWarning) { autoOffWarnedAt = null; noteInput(); return } }
     val pb = playback ?: return
     val info = watchInfo() ?: return
     if (trackMenu != null) { hideBanner(); return }

@@ -73,8 +73,8 @@ fun RootView() {
                     if (!model.pip && !portrait) ToastView()
                     if (!model.pip && !portrait) ChannelEntryView()
                     // The picture's own buttons, in window dp like the other touch buttons, 200 points above the middle
-                    // of the stage: clear of the banner and of a paused subtitle (lifted to the middle). Portrait:
-                    // PortraitWatch's.
+                    // of the stage: clear of the banner and of a lifted subtitle (lifted to the middle while paused or
+                    // under the banner). Portrait: PortraitWatch's.
                     if (!Platform.isTV && !portrait) Box(Modifier.align(Alignment.Center).offset(y = (-200).dp)) {
                         CompositionLocalProvider(LocalDensity provides windowDensity) { PictureControls() }
                     }

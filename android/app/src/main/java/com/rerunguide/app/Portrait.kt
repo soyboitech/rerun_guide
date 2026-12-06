@@ -534,7 +534,7 @@ private fun ProgramInfo(key: ProgramKey) {
         PText("Channel ${ch.number} · ${ch.name}".uppercase(), t.pBody(12, FontWeight.Bold).copy(letterSpacing = 0.1.em), t.accent, Modifier.padding(top = 16.dp))
         PText(t.heading(slot.item.displayTitle), t.pHeading(32).copy(letterSpacing = (if (t.id == ThemeID.MIDNIGHT) 0.0 else -0.035).em), t.ink,
             Modifier.padding(top = 6.dp).semantics { heading() })
-        PText(slot.item.infoLine, t.pBody(15), t.mute, Modifier.padding(top = 8.dp))
+        PText(slot.item.withNewTag(slot.item.infoLine, now), t.pBody(15), t.mute, Modifier.padding(top = 8.dp))
         PText("${Clock.range(slot.start, slot.end)} · $whenText", t.pBody(14), t.dim, Modifier.padding(top = 3.dp))
         slot.item.overview?.takeIf { it.isNotEmpty() }?.let { PText(it, t.pBody(15).copy(lineHeight = 1.45.em), t.mute, Modifier.padding(top = 12.dp)) }
         Column(Modifier.padding(top = 22.dp), Arrangement.spacedBy(10.dp)) {

@@ -143,7 +143,7 @@ function InfoSheet({ ch, slot, now, k }: { ch: Channel; slot: Slot; now: Instant
             </div>
             <Para text={t.heading(slot.item.displayTitle)}
               style={{ ...natural(t.heading(76)), color: t.ink, letterSpacing: t.tracking(t.headingTracking), maxWidth: INFO_TEXT_W }} />
-            <Para text={slot.item.infoLine} style={{ ...natural(t.body(32)), color: t.mute, maxWidth: INFO_TEXT_W }} />
+            <Para text={slot.item.withNewTag(slot.item.infoLine, now)} style={{ ...natural(t.body(32)), color: t.mute, maxWidth: INFO_TEXT_W }} />
             <div style={{ ...natural(t.body(28)), color: t.dim }}>{`${Clock.range(slot.start, slot.end)} · ${statusText(slot, st, now)}`}</div>
             {slot.item.overview != null && <Para text={slot.item.overview} style={{ ...lineSpacing(t.body(30), 8), color: t.mute, maxWidth: INFO_TEXT_W }} />}
           </Column>

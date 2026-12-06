@@ -13,7 +13,7 @@ const decode = (p: Persisted) => Persisted.fromJson(JSON.parse(JSON.stringify(Pe
 test('round trip and missing keys', () => {
   const p = Persisted.make({
     profiles: [new Profile('p1', 'You', '#f0a33a', 'MIDNIGHT', new Set(['genre:Sitcom']), new Set(['series:s1']))],
-    settings: Settings.make({ crtLines: false, subtitleLanguage: 'spa', tuneMode: 'start', matchContent: true }),
+    settings: Settings.make({ crtLines: false, subtitleLanguage: 'spa', tuneMode: 'start', matchContent: true, autoOff: false }),
     channelEdits: new Map([['genre:Horror', ChannelEdit.make({ name: 'Shock', order: 'inOrder', trailerBreaks: false })]]),
     customChannels: [new ChannelDefinition({ id: 'custom:1', number: 50, name: 'Columbo', tag: 'Marathon',
       rule: [RuleChip.series('s1', 'Columbo')], order: 'inOrder', isCustom: true })],
@@ -28,6 +28,7 @@ test('round trip and missing keys', () => {
   // An older build's file has no version (OrderMigration): 1.
   const old = Persisted.fromJson(JSON.parse('{"currentProfileID":"p1","settings":{"crtLines":false,"subtitleMode":"auto"}}'))
   assert.deepEqual(old.settings, Settings.make({ crtLines: false }))   // "auto" was the old name of "forced"
+  assert.equal(old.settings.autoOff, true)   // saved before Auto off: on
   assert.deepEqual(old, Persisted.make({ settings: Settings.make({ crtLines: false }), version: 1 }))
   // A 1.0.4 profile, saved before favorites: none starred, nothing else lost.
   const v104 = '{"profiles":[{"id":"p1","name":"You","colorHex":"#f0a33a","theme":"late","hiddenChannelIDs":[]}],"currentProfileID":"p1"}'
@@ -38,7 +39,8 @@ test('the JSON is the Kotlin toJson shape: same keys in the same order, nulls le
   assert.equal(JSON.stringify(Persisted.toJson(Persisted.make())),
     '{"profiles":[{"id":"p1","name":"You","colorHex":"#f0a33a","theme":"late","hiddenChannelIDs":[],"favoriteChannelIDs":[]}],"currentProfileID":"p1",' +
     '"settings":{"crtLines":true,"autoScroll":true,"idleSeconds":8,"tuneMode":"live","trailerBreaks":true,"maxBitrateKbps":0,' +
-    '"stationIdents":true,"attractMinutes":3,"subtitleMode":"forced","screensaver":"wall","houseSpots":true,"matchContent":false},' +
+    '"stationIdents":true,"attractMinutes":3,"subtitleMode":"forced","screensaver":"wall","houseSpots":true,"matchContent":false,' +
+    '"autoOff":true},' +
     '"channelEdits":{},"customChannels":[],"guideFilter":"all","version":2}')
   assert.equal(new ServerConfig('jellyfin', 'http://h:8096', 'Den', 'u1').link, 'jellyfin|http://h:8096|u1')
 })

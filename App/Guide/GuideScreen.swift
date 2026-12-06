@@ -189,6 +189,7 @@ struct PreviewWindow: View {
         }
         .onReceive(player?.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).eraseToAnyPublisher()
                    ?? Empty<AVPlayer.TimeControlStatus, Never>().eraseToAnyPublisher()) { ready = $0 == .playing }
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.videoAutoplayStatusDidChangeNotification).receive(on: DispatchQueue.main)) { _ in reload() }
         .onDisappear {
             load?.cancel(); player?.pause(); player?.replaceCurrentItem(with: nil)
             Task { await model.server?.stopPlayback(session: "preview") }
@@ -387,6 +388,8 @@ struct PreviewWindow: View {
 
     private func reload() {
         if gi.ch.isScrambled { load?.cancel(); player?.pause(); player?.replaceCurrentItem(with: nil); return }   // nothing to stream
+        // Accessibility › Motion › Auto-Play Video Previews off: no stream starts, the backdrop stays.
+        if !UIAccessibility.isVideoAutoplayEnabled { load?.cancel(); ready = false; player?.pause(); player?.replaceCurrentItem(with: nil); return }
         load?.cancel()
         let gi = gi
         let player = self.player ?? Self.makePlayer()   // made before the wait: its audio disconnect finishes asynchronously
@@ -500,7 +503,7 @@ private struct InfoPanel: View {
             Spacer(minLength: 0)
             ChannelLine(ch: gi.ch)
             Text(gi.title).font(t.heading(titleSize)).tracking(em: -0.025, size: titleSize).padding(.vertical, t.lineHeightTrim(titleSize)).padding(.top, 12)
-            Text(gi.slot.item.infoLine).font(t.body(32)).foregroundStyle(t.mute).padding(.top, 12)
+            Text(gi.slot.item.withNewTag(gi.slot.item.infoLine, at: gi.now)).font(t.body(32)).foregroundStyle(t.mute).padding(.top, 12)
             HStack(spacing: 20) {
                 ZStack(alignment: .leading) {
                     Capsule().fill(t.line)
@@ -536,7 +539,7 @@ private struct InfoPanel: View {
                 .padding(Platform.isTV ? 0 : 12).onTouch { model.openOptions() }.padding(Platform.isTV ? 0 : -12)   // as in Late Show
             }
             Text(gi.title).font(t.heading(titleSize, weight: .bold)).padding(.vertical, t.lineHeightTrim(titleSize, weight: .bold)).padding(.top, 14)
-            Text(gi.slot.item.infoLine).font(t.body(32, weight: .semibold)).foregroundStyle(t.accent).padding(.top, 10)
+            Text(gi.slot.item.withNewTag(gi.slot.item.infoLine, at: gi.now)).font(t.body(32, weight: .semibold)).foregroundStyle(t.accent).padding(.top, 10)
             HStack(spacing: 18) {
                 Text(gi.timeRange)
                 Text(gi.statusLabel).font(t.body(24, weight: .heavy)).tracking(em: 0.1, size: 24).foregroundStyle(t.accentInk)
@@ -839,7 +842,7 @@ private struct GuideCell: View {
         let sidePad: CGFloat = mm ? 50 : 44
         VStack(alignment: .leading, spacing: 2) {
             Text(item.displayTitle).font(t.body(mm ? 34 : 30, weight: mm ? .bold : .semibold)).lineLimit(1)
-            Text(Self.sub(item, mm: mm)).font(t.body(mm ? 26 : 24, weight: .medium)).foregroundStyle(sc).lineLimit(1)
+            Text(item.withNewTag(Self.sub(item, mm: mm), at: now)).font(t.body(mm ? 26 : 24, weight: .medium)).foregroundStyle(sc).lineLimit(1)
         }
         .foregroundStyle(focused ? t.focusInk : t.ink)
         .padding(.leading, contL ? sidePad : 24).padding(.trailing, contR ? sidePad : 24)

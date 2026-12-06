@@ -1,7 +1,9 @@
 import Foundation
+import MediaAccessibility
 import Network
 import Observation
 import RerunGuideCore
+import UIKit
 
 // MARK: - Persisted types
 
@@ -59,6 +61,8 @@ struct Settings: Codable {
     /// Apple TV: hand each program's frame rate and dynamic range to the TV (Settings › Playback › Match frame rate and
     /// HDR). Off: the TV's own mode.
     var matchContent = false
+    /// Auto off: after 4 hours without input the program pauses (`AppModel.autoOffCheck`).
+    var autoOff = true
 
     init() {}
     init(from d: Decoder) throws {
@@ -78,6 +82,7 @@ struct Settings: Codable {
         screensaver = try c.decodeIfPresent(String.self, forKey: .screensaver) ?? screensaver
         houseSpots = try c.decodeIfPresent(Bool.self, forKey: .houseSpots) ?? houseSpots
         matchContent = try c.decodeIfPresent(Bool.self, forKey: .matchContent) ?? matchContent
+        autoOff = try c.decodeIfPresent(Bool.self, forKey: .autoOff) ?? autoOff
     }
 }
 
@@ -104,8 +109,12 @@ struct ServerConfig: Codable {
     /// Which server and account a cached library belongs to (`LibraryCache`): the Plex machine, or the address, plus the user.
     var link: String { "\(kind.rawValue)|\(machineID ?? baseURL.absoluteString)|\(userID ?? "")" }
 
+    /// ponytail: a list saved by an earlier build has no relay flag, so a link already on Plex Relay gets no relay cap
+    /// and reads " · Remote" until a sign-in or an address move saves the list again; fetch it from plex.tv once at
+    /// launch if relay viewers report stalls.
     func makeServer(token: String, deviceID: String, maxBitrateKbps: Int = 0) -> any MediaServer {
-        kind.makeServer(baseURL: baseURL, token: token, userID: userID, deviceID: deviceID, name: name, maxBitrateKbps: maxBitrateKbps)
+        kind.makeServer(baseURL: baseURL, token: token, userID: userID, deviceID: deviceID, name: name, maxBitrateKbps: maxBitrateKbps,
+                        relay: addresses?.first { $0.url == baseURL }?.relay == true)
     }
 }
 
@@ -304,6 +313,10 @@ final class AppModel {
     /// The sleep timer's one-minute toast has gone. Not observed: a change would rebuild the spoken line (RootView reads
     /// `sleep`), and VoiceOver would read it all over the toast.
     @ObservationIgnored var sleepWarned = false
+    /// Auto off (`autoOffCheck`): the last press, tap, click, tune or return to the app (`noteInput`), and when the
+    /// one-minute warning went up since. Not observed: every touch writes it.
+    @ObservationIgnored var lastInput = Date.now
+    @ObservationIgnored var autoOffWarnedAt: Date? = nil
     /// Start over: the VHS rewind on screen, from where the program was (see `tune()`).
     var rewind: Rewind? = nil
     struct Rewind: Equatable { let from: TimeInterval; let started: Date }
@@ -460,7 +473,14 @@ final class AppModel {
     }
     func toggleTheme() { setTheme(profile.theme == .late ? .midnight : .late) }
     var settings: Settings { get { persisted.settings } set { persisted.settings = newValue; save() } }
-    var serverLabel: String { "\(server?.serverName ?? "") · \(server?.kind.displayName ?? "")" }
+    var serverLabel: String { "\(server?.serverName ?? "") · \(server?.kind.displayName ?? "")" + plexRoute }
+    /// " · Local", " · Remote" or " · Relay": the saved Plex address in use, as plex.tv listed it. Empty for another
+    /// server, or an address not in the list.
+    private var plexRoute: String {
+        guard let cfg = persisted.serverConfig, cfg.kind == .plex, server?.kind == .plex,
+              let a = cfg.addresses?.first(where: { $0.url == cfg.baseURL }) else { return "" }
+        return a.relay == true ? " · Relay" : a.local ? " · Local" : " · Remote"
+    }
 
     func isHidden(_ channelID: String) -> Bool { profile.hiddenChannelIDs.contains(channelID) }
     func isFavorite(_ channelID: String) -> Bool { profile.favoriteChannelIDs?.contains(channelID) == true }
@@ -575,8 +595,12 @@ final class AppModel {
     }
     func openInfo(_ key: ProgramKey) { cancelTimer("idle"); cancelTimer("banner"); closeEntry(); overlay = .info(key); focusIndex = 0 }
 
+    /// Someone is there: Auto off starts its 4 hours again (`autoOffCheck`).
+    func noteInput() { lastInput = .now }
+
     /// Dispatch a remote press to whichever overlay/screen owns the remote right now.
     func press(_ cmd: RemoteCommand) {
+        noteInput()
         if overlay == nil, pressEntry(cmd) { return }
         switch overlay {
         case .options: return pressOptions(cmd)
@@ -601,11 +625,14 @@ final class AppModel {
         }
     }
 
-    /// A page up or down (RemoteCaptureView's `onPage`: Up / Down held, or a Page key), after the press's own row. Only
-    /// the held guide and the Channels list page: the player's Up / Down change channels, the editor's fields end at
-    /// Delete, which needs no confirmation, and the rest are short.
-    func page(_ cmd: RemoteCommand) {
+    /// A page up or down (RemoteCaptureView's `onPage`: Up / Down held, or with `key` a Page key, the remote's CH+ / CH-),
+    /// after the press's own row. Only the guide and the Channels list page: on the player a Page key is a channel up or
+    /// down, one per press, as the player's Up / Down are (a held Up / Down there has had its one); the editor's fields
+    /// end at Delete, which needs no confirmation, and the rest are short.
+    func page(_ cmd: RemoteCommand, key: Bool) {
+        noteInput()
         guard overlay == nil, editingField == nil, !portrait, cmd == .up || cmd == .down else { return }
+        if screen == .watch { if key { press(cmd) }; return }
         let d = cmd == .down ? 1 : -1
         if screen == .guide { guidePage(d) }
         else if screen == .channels, channelColumn == 0 { channelMove(7 * d) }   // 8 rows in view, less one
@@ -678,6 +705,7 @@ final class AppModel {
     /// `.start` plays the slot beginning at `programStart` from its beginning.
     func tune(_ channelID: String, mode: Playback.Mode, programStart: Date? = nil, force: Bool = false) {
         guard let ch = channel(channelID) else { return }
+        noteInput()
         let now = Date.now
         let onAir = slotOnAir(ch, at: now)
         var pb: Playback
@@ -718,7 +746,17 @@ final class AppModel {
     func trackSelection(for tracks: [MediaTrack], itemID: String) -> TrackSelection {
         if let t = playback?.tracks, t.itemID == itemID { return t.selection }
         return .preferred(for: tracks, server: server?.kind, audioLanguage: settings.audioLanguage, subtitleMode: settings.subtitleMode,
-                          subtitleLanguage: settings.subtitleLanguage ?? Self.deviceLanguage, deviceLanguage: Self.deviceLanguage)
+                          subtitleLanguage: settings.subtitleLanguage ?? Self.deviceLanguage, deviceLanguage: Self.deviceLanguage,
+                          captions: Self.captionsAlwaysOn, audioDescription: Self.audioDescriptions)
+    }
+
+    /// The device's closed captions are on (Accessibility › Subtitles and Captioning): read as each program loads. Not
+    /// the subtitle display type: a system player sets that to Always On when someone turns subtitles on there.
+    static var captionsAlwaysOn: Bool { UIAccessibility.isClosedCaptioningEnabled }
+    /// The device asks for audio descriptions (Accessibility › Audio Descriptions): read as each program loads.
+    static var audioDescriptions: Bool {
+        (MAAudibleMediaCopyPreferredCharacteristics().takeRetainedValue() as? [String] ?? [])
+            .contains(MAMediaCharacteristicDescribesVideoForAccessibility as String)
     }
 
     /// The device's language as the ISO 639-2 code servers use ("eng", "spa").

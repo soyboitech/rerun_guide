@@ -33,8 +33,9 @@ struct RootView: View {
                     .frame(width: f.width * f.scale, height: 1080 * f.scale, alignment: .topLeading)
                     .position(f.center)
                 if p { PortraitRoot() }
-                // On the stage, 200 points above the middle: clear of the banner and of a paused subtitle (PlayerView
-                // lifts those to the middle). Held upright they are in Now playing's picture box (PortraitWatch).
+                // On the stage, 200 points above the middle: clear of the banner and of a lifted subtitle (PlayerView
+                // lifts those to the middle while paused or under the banner). Held upright they are in Now playing's
+                // picture box (PortraitWatch).
                 if !p { PictureControls().position(x: f.center.x, y: f.center.y - 200 * f.scale) }
             }
             .onChange(of: p, initial: true) { _, v in model.portrait = v }
@@ -56,6 +57,7 @@ struct RootView: View {
             ZStack { background; if model.overlay != nil { model.theme.scrim } }.ignoresSafeArea()
         }
         .modifier(TextEntry())
+        .background(InputWatcher { model.noteInput() })
         .statusBarHidden(!model.portrait)
         .persistentSystemOverlays(model.portrait ? .automatic : .hidden)
         #endif
@@ -95,7 +97,7 @@ struct RootView: View {
             if !portrait {
                 RemoteCaptureView(isActive: model.editingField == nil, passBack: Platform.isTV && model.backExitsApp,
                                   focusDescription: model.accessibilityDescription,
-                                  onCommand: { model.press($0) }, onDigit: { model.pressDigit($0) }, onPage: { model.page($0) },
+                                  onCommand: { model.press($0) }, onDigit: { model.pressDigit($0) }, onPage: { model.page($0, key: $1) },
                                   onScroll: { model.scroll($0) },
                                   playerSwipes: model.screen == .watch && model.overlay == nil, onEdgeSwipe: { model.edgeSwipe() })
             }

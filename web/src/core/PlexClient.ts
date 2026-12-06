@@ -2,7 +2,7 @@
 // `firstAnswering` and `PlexAuth.server`), and `bestAddress` always takes the TV path (ClientDevice.device is never "Android…").
 import {
   JSONObject, asArray, asObject, boolOrNull, getBoolean, getInt, getJSONObject, getString, intOrNull, longOrNull, objects,
-  objectsOrNull, optBoolean, stableSort, stringOrNull,
+  objectsOrNull, optBoolean, putOpt, stableSort, stringOrNull,
 } from './Lang'
 import {
   ClientDevice, HTTP, MediaServer, MediaServerError, URLRequest, isCancellation, percentEncode, queryString, runCatchingNonCancel,
@@ -36,22 +36,27 @@ export interface PlexServer {
 export interface PlexAddress {
   readonly url: string
   readonly local: boolean
+  /** Plex Relay: plex.tv forwards the stream for a server nothing else reaches. Missing in lists saved before it was
+   *  kept. */
+  readonly relay?: boolean
 }
 export namespace PlexAddress {
   export function toJson(a: PlexAddress): JSONObject {
-    return { url: a.url, local: a.local }
+    return putOpt({ url: a.url, local: a.local }, 'relay', a.relay)
   }
   export function fromJson(o: JSONObject): PlexAddress {
-    return { url: getString(o, 'url'), local: optBoolean(o, 'local', false) }
+    const a = { url: getString(o, 'url'), local: optBoolean(o, 'local', false) }
+    const relay = boolOrNull(o, 'relay')
+    return relay == null ? a : { ...a, relay }
   }
 }
 
 // MARK: - Shared request plumbing
 
-/** Read per request, so the device name the app sets at startup is always the one sent. */
+/** Read per request, so the device name and version the app sets at startup are always the ones sent. */
 function plexIdentity() {
   return {
-    'X-Plex-Product': 'Rerun Guide', 'X-Plex-Version': '1.0', 'X-Plex-Platform': ClientDevice.platform,
+    'X-Plex-Product': 'Rerun Guide', 'X-Plex-Version': ClientDevice.version, 'X-Plex-Platform': ClientDevice.platform,
     'X-Plex-Device': ClientDevice.device, 'X-Plex-Device-Name': 'Rerun Guide',
   }
 }
@@ -143,10 +148,10 @@ async function resources(token: string, clientID: string): Promise<Resource[]> {
 function ranked(r: Resource): PlexAddress[] {
   const all: [number, PlexAddress][] = []
   for (const c of r.connections ?? []) {
-    if (parses(c.uri)) all.push([priority(c) * 1000 + all.length, { url: c.uri, local: c.local }])
+    if (parses(c.uri)) all.push([priority(c) * 1000 + all.length, { url: c.uri, local: c.local, relay: c.relay }])
     const a = c.address, p = c.port
     if (c.local && !c.relay && r.httpsRequired !== true && a != null && p != null && parses(`http://${a}:${p}`)) {
-      all.push([1 * 1000 + all.length, { url: `http://${a}:${p}`, local: true }])   // priority of a local http connection
+      all.push([1 * 1000 + all.length, { url: `http://${a}:${p}`, local: true, relay: false }])   // priority of a local http connection
     }
   }
   const seen = new Set<string>()
@@ -453,15 +458,36 @@ interface Stream {
   readonly displayTitle: string | null
   readonly default: boolean | null
   readonly forced: boolean | null
+  /** Plex's "SDH" flag on a subtitle. */
+  readonly hearingImpaired: boolean | null
 }
 const stream = (o: JSONObject): Stream => ({
   id: getInt(o, 'id'), streamType: getInt(o, 'streamType'), codec: stringOrNull(o, 'codec'), language: stringOrNull(o, 'language'),
   languageCode: stringOrNull(o, 'languageCode'), title: stringOrNull(o, 'title'), displayTitle: stringOrNull(o, 'displayTitle'),
-  default: boolOrNull(o, 'default'), forced: boolOrNull(o, 'forced'),
+  default: boolOrNull(o, 'default'), forced: boolOrNull(o, 'forced'), hearingImpaired: boolOrNull(o, 'hearingImpaired'),
 })
 interface Part {
   readonly id: number
   readonly Stream: Stream[] | null
+}
+
+/** /decision's MediaContainer, as much as `PlexClient.refusal` reads. */
+interface Decision {
+  readonly generalDecisionCode: number | null
+  readonly generalDecisionText: string | null
+  readonly transcodeDecisionCode: number | null
+}
+/** null for an answer that doesn't read as a decision. */
+function decisionOf(text: string): Decision | null {
+  try {
+    const c = getJSONObject(asObject(JSON.parse(text)), 'MediaContainer')
+    return {
+      generalDecisionCode: intOrNull(c, 'generalDecisionCode'), generalDecisionText: stringOrNull(c, 'generalDecisionText'),
+      transcodeDecisionCode: intOrNull(c, 'transcodeDecisionCode'),
+    }
+  } catch {
+    return null
+  }
 }
 
 /** Runs `f` over `xs` with at most `slots` in flight; results in input order. The first failure stops new starts. */
@@ -490,6 +516,8 @@ export class PlexClient extends MediaServer {
     readonly serverName: string = 'Plex',
     /** Streaming cap in kbit/s, 0 = original. Applied to transcode/direct-stream requests. */
     readonly maxBitrateKbps: number = 0,
+    /** `baseURL` is a Plex Relay address (`PlexAddress.relay`): streams get the relay's cap (`capQuery`). */
+    readonly relay: boolean = false,
   ) {
     super()
   }
@@ -648,7 +676,10 @@ export class PlexClient extends MediaServer {
         const lang = MediaTrack.languageName(s.languageCode)
         title = has(t, d) || (lang != null && has(t, lang)) ? t : has(d, t) ? d : `${t} · ${d}`
       }
-      out.push({ id: `${s.id}`, kind, language: s.languageCode, title, isDefault: s.default ?? false, isForced: s.forced ?? false })
+      out.push(MediaTrack.make({
+        id: `${s.id}`, kind, language: s.languageCode, title, isDefault: s.default ?? false, isForced: s.forced ?? false,
+        isHearingImpaired: s.hearingImpaired ?? false,
+      }))
     }
     return out
   }
@@ -657,8 +688,8 @@ export class PlexClient extends MediaServer {
     // Server defaults (guide preview, trailers): no metadata round trip.
     if (!tracks.isDefault) {
       // The transcoder follows the part's *selected* streams, and the only way to pick them is the PUT every official
-      // client makes (python-plexapi setSelectedAudioStream/setSelectedSubtitleStream). Side effect: it changes the part's
-      // default audio/subtitle for this account server-wide, exactly as choosing a track in Plex Web does.
+      // client makes. Side effect: it changes the part's default audio/subtitle for this account server-wide, exactly
+      // as choosing a track in Plex's own clients does.
       // subtitleStreamID=0 clears the subtitle. A failed PUT just means server defaults; playback still starts.
       const partID = (await this.streams(item.id)).id
       const query: [string, string][] = [['allParts', '1']]
@@ -710,8 +741,9 @@ export class PlexClient extends MediaServer {
    * transcode there (about 0.5 s, measured on the user's PMS 1.43).
    * The session id is stable per device + purpose, so a reload replaces the old transcode instead of adding one.
    * Subtitles: `track` → `subtitles=burn` (the HLS transcoder burns the part's selected text/PGS sub into the picture, so
-   * `subtitleInPlaylist` is always false); `off` → `skipSubtitles=1`; `auto` → nothing. Both values are what
-   * plex-for-kodi's buildTranscodeHls/buildTranscodeMkv send; `subtitles=none` is not seen anywhere, so it isn't used.
+   * `subtitleInPlaylist` is always false); `off` → `skipSubtitles=1`; `auto` → nothing. Both values are what other
+   * Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
+   * Throws `refused` when /decision says the server won't stream it at all (`refusal`).
    */
   private async transcodeSource(ratingKey: string, session: string,
                                 subtitle: TrackSelection.Subtitle = TrackSelection.Subtitle.auto): Promise<PlaybackSource> {
@@ -719,11 +751,6 @@ export class PlexClient extends MediaServer {
     // needs fMP4 per Apple's spec. Profile-Extra grammar as in Plex's own clients.
     const profile = 'add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4' +
       `&videoCodec=${ClientDevice.videoCodecs}&audioCodec=${ClientDevice.audioCodecs})`
-    // The guide preview is a muted ~800 px window: cap it at 720p / 4 Mbps (or lower if Settings says so) so browsing the
-    // guide never spins up a full-rate transcode. Otherwise the Settings cap, 0 = original. directStream=1 stays, so only
-    // sources above the cap transcode. ponytail: an h264 source above the cap transcodes rather than direct-streams, as intended.
-    let cap = this.maxBitrateKbps
-    if (session === 'preview') cap = cap > 0 ? Math.min(cap, 4000) : 4000
     const identity = plexIdentity()
     const query: [string, string][] = [
       ['path', `/library/metadata/${ratingKey}`], ['mediaIndex', '0'], ['partIndex', '0'],
@@ -732,19 +759,57 @@ export class PlexClient extends MediaServer {
       ['X-Plex-Client-Identifier', this.clientID], ['X-Plex-Token', this.token],
       ['X-Plex-Platform', identity['X-Plex-Platform']], ['X-Plex-Product', identity['X-Plex-Product']],
       ['X-Plex-Version', identity['X-Plex-Version']], ['X-Plex-Client-Profile-Extra', profile],
+      ...PlexClient.capQuery(this.maxBitrateKbps, session, this.relay),
     ]
-    if (cap > 0) query.push(['maxVideoBitrate', `${cap}`], ['videoResolution', cap <= 4000 ? '1280x720' : '1920x1080'])
     if (subtitle.kind === 'track') query.push(['subtitles', 'burn'])
     else if (subtitle.kind === 'off') query.push(['skipSubtitles', '1'])
     // PMS 1.43 can answer start.m3u8 with 400 unless this client first asked for a decision on the same item, as every
-    // official client does: a best-effort GET of the same query on /decision. If it fails, start still gets its try.
-    // Web: no `no-cors` needed. It's a simple GET (no custom headers, token in the query), so PMS acts on it whether or not
-    // the browser may read the answer, and nothing reads it.
-    await runCatchingNonCancel(() => HTTP.data(new URLRequest(plexURL(this.baseURL, '/video/:/transcode/universal/decision', query), 10)))
+    // official client does: a GET of the same query on /decision. A refusal there is the viewer's answer (it can come
+    // with an error status); anything else, a failed or unreadable decision included, still gives start its try.
+    // Web: no `no-cors` needed. Accept is a header any page may send, so it stays a simple GET (the token rides in the
+    // query): PMS acts on it whether or not the browser may read the answer, and an answer it hides is an unreadable
+    // one.
+    const decision = new URLRequest(plexURL(this.baseURL, '/video/:/transcode/universal/decision', query), 10)
+    decision.setValue('application/json', 'Accept')
+    const answer = await HTTP.data(decision).catch((e: unknown) => {
+      if (isCancellation(e)) throw e
+      return e instanceof MediaServerError && e.kind === 'http' ? e.body : null
+    })
+    const d = answer == null ? null : decisionOf(answer)
+    const why = d == null ? null : PlexClient.refusal(d.generalDecisionCode, d.transcodeDecisionCode)
+    if (d != null && why != null) {
+      console.log(`PlexClient.transcodeSource: /decision for ${ratingKey}: ${d.generalDecisionCode ?? 0} ${d.generalDecisionText ?? ''}`)
+      throw MediaServerError.refused(why)
+    }
     return {
       url: plexURL(this.baseURL, '/video/:/transcode/universal/start.m3u8', query),
       startsAtOffset: false, subtitleInPlaylist: false,
     }
+  }
+
+  /**
+   * maxVideoBitrate and the videoResolution that goes with it for a `session` stream under the Settings cap `setting`
+   * (kbit/s; 0 = original, and neither is sent). The guide preview is a muted ~800 px window: at most 720p / 4 Mbps
+   * (or lower if Settings says so), so browsing the guide never spins up a full-rate transcode. directStream=1 stays,
+   * so only sources above the cap transcode. ponytail: an h264 source above the cap transcodes rather than
+   * direct-streams, which is intended.
+   */
+  static capQuery(setting: number, session: string, relay: boolean): [string, string][] {
+    let cap = setting
+    if (session === 'preview') cap = cap > 0 ? Math.min(cap, 4000) : 4000
+    // Plex Relay carries only about 1 to 2 Mbps, so anything more buffers whatever Settings asks for.
+    if (relay) cap = cap > 0 ? Math.min(cap, 1500) : 1500
+    if (cap <= 0) return []
+    return [['maxVideoBitrate', `${cap}`], ['videoResolution', cap <= 1500 ? '720x480' : cap <= 4000 ? '1280x720' : '1920x1080']]
+  }
+
+  /** The viewer's sentence for a /decision that means no stream will come, or null to go ahead. General 2013: the
+   *  server doesn't stream to this account from outside its own network. General 2000 (neither direct play nor
+   *  conversion) or transcode 4005: nothing this device can play. */
+  static refusal(general: number | null, transcode: number | null): string | null {
+    if (general === 2013) return 'This Plex server won’t stream to this account away from home.'
+    if (general === 2000 || transcode === 4005) return 'The server can’t play or convert this program for this device.'
+    return null
   }
 
   artworkURL(path: string | null | undefined): string | null {

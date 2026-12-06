@@ -536,7 +536,7 @@ function InfoLate(props: { gi: GuideInfo; style: JSX.CSSProperties }) {
       <Para text={gi.title} style={{
         ...t.heading(titleSize), ...lineHeightTrim(titleSize), letterSpacing: '-0.025em', color: t.ink, paddingTop: 12, maxWidth: 1096,
       }} />
-      <Txt s={gi.slot.item.infoLine} style={{ ...t.body(32), marginTop: 12 }} color={t.mute} />
+      <Txt s={gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now)} style={{ ...t.body(32), marginTop: 12 }} color={t.mute} />
       <Row gap={20} style={{ alignItems: 'center', marginTop: 20 }}>
         <div style={{ width: 300, height: 6, borderRadius: 999, background: t.line }}>
           <div style={{ width: 300 * gi.progress, height: 6, borderRadius: 999, background: t.accent }} />
@@ -573,7 +573,7 @@ function InfoMidnight(props: { gi: GuideInfo; style: JSX.CSSProperties }) {
         </Row>
       </div>
       <Para text={gi.title} style={{ ...t.heading(titleSize, 700), ...lineHeightTrim(titleSize), color: t.ink, paddingTop: 14, maxWidth: 858 }} />
-      <Txt s={gi.slot.item.infoLine} style={{ ...t.body(32, 600), marginTop: 10 }} color={t.accent} />
+      <Txt s={gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now)} style={{ ...t.body(32, 600), marginTop: 10 }} color={t.accent} />
       <Row gap={18} style={{ alignItems: 'center', marginTop: 20 }}>
         <Txt s={gi.timeRange} style={s} color={t.ink} />
         <Txt s={gi.statusLabel} style={{ ...t.body(24, 800), letterSpacing: '0.1em', background: badge, padding: '4px 12px 3px' }} color={t.accentInk} />
@@ -1051,7 +1051,7 @@ function GuideCell(props: {
         {contR && arrowAt(true)}
         <div class="ellipsis" style={{ ...natural(title), position: 'relative', color: ink, transition: `color ${ease}` }}>{item.displayTitle}</div>
         <div class="ellipsis" style={{ ...natural(sub), position: 'relative', marginTop: 2, color: sc, transition: `color ${ease}` }}>
-          {guideCellSub(item, mm)}
+          {item.withNewTag(guideCellSub(item, mm), now)}
         </div>
       </div>
     </div>

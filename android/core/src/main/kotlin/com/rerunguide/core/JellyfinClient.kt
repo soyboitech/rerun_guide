@@ -54,6 +54,15 @@ class JellyfinClient(
     data class QuickConnectSession(val code: String, val secret: String, val baseURL: String)
 
     companion object {
+        /** The viewer's sentence for PlaybackInfo's ErrorCode (the same three on both servers), or null to go on. It comes
+         *  with no MediaSources, so without it the viewer would only hear that the answer was unexpected. */
+        internal fun refusal(code: String?): String? = when (code) {
+            "NotAllowed" -> "The server doesn’t let this account play this program."
+            "RateLimitExceeded" -> "The server is at its stream limit. Try again in a moment."
+            "NoCompatibleStream" -> "The server has no stream this device can play."
+            else -> null
+        }
+
         /**
          * Emby (verified on 4.10) restarts the encoder of an fMP4 HLS stream mid-play with segments whose tfdt starts over at 0
          * and no EXT-X-DISCONTINUITY; ExoPlayer (and AVPlayer) freeze on the jump back, burn-in or remux alike. Its TS segments
@@ -344,6 +353,7 @@ class JellyfinClient(
         val DisplayLanguage: String? = o.stringOrNull("DisplayLanguage")
         val IsDefault: Boolean? = o.boolOrNull("IsDefault")
         val IsForced: Boolean? = o.boolOrNull("IsForced")
+        val IsHearingImpaired: Boolean? = o.boolOrNull("IsHearingImpaired")
     }
     private class StreamSource(val Id: String?, val MediaStreams: List<Stream>?)
 
@@ -357,7 +367,7 @@ class JellyfinClient(
             val kind = when (s.Type) { "Audio" -> MediaTrack.Kind.audio; "Subtitle" -> MediaTrack.Kind.subtitle; else -> return@mapNotNull null }
             MediaTrack(id = s.Index.toString(), kind = kind, language = s.Language,
                        title = s.DisplayTitle ?: s.Title ?: s.DisplayLanguage ?: s.Codec ?: "",
-                       isDefault = s.IsDefault ?: false, isForced = s.IsForced ?: false)
+                       isDefault = s.IsDefault ?: false, isForced = s.IsForced ?: false, hearingImpaired = s.IsHearingImpaired ?: false)
         }
     }
 
@@ -388,7 +398,7 @@ class JellyfinClient(
 
     private suspend fun playbackSource(itemID: String, startingAt: Double, session: String, tracks: TrackSelection = TrackSelection()): PlaybackSource {
         class Source(val Id: String, val SupportsDirectPlay: Boolean?, val TranscodingUrl: String?, val hevc: Boolean, val SupportsDirectStream: Boolean? = null)
-        class Info(val MediaSources: List<Source>, val PlaySessionId: String?)
+        class Info(val MediaSources: List<Source>?, val PlaySessionId: String?, val ErrorCode: String?)
         stopPlayback(session)   // a reload replaces this session's transcode instead of adding one
         // 0 = original, sent as 120 Mbps (no real cap). ponytail: the muted 788-px guide preview is capped at 4 Mbps
         // regardless, so sources above that transcode instead of remuxing; drop the cap if a software-only server can't keep up.
@@ -435,15 +445,16 @@ class JellyfinClient(
         }
         val info = HTTP.json(request("/Items/$itemID/PlaybackInfo", query = query, method = "POST", body = body.toByteArray(Charsets.UTF_8))) { o ->
             (o as JSONObject).let { i ->
-                Info(i.getJSONArray("MediaSources").objects().map { Source(it.getString("Id"), it.boolOrNull("SupportsDirectPlay"), it.stringOrNull("TranscodingUrl"),
+                Info(i.objectsOrNull("MediaSources")?.map { Source(it.getString("Id"), it.boolOrNull("SupportsDirectPlay"), it.stringOrNull("TranscodingUrl"),
                     it.objectsOrNull("MediaStreams").orEmpty().any { m -> m.stringOrNull("Type") == "Video" && m.stringOrNull("Codec")?.lowercase() in setOf("hevc", "h265") },
                     it.boolOrNull("SupportsDirectStream")) },
-                     i.stringOrNull("PlaySessionId"))
+                     i.stringOrNull("PlaySessionId"), i.stringOrNull("ErrorCode"))
             }
         }
         val play = info.PlaySessionId
         if (play != null) sessions[session] = play else sessions.remove(session)
-        val src = info.MediaSources.firstOrNull() ?: throw MediaServerError.invalidResponse("no MediaSources for $itemID")
+        refusal(info.ErrorCode)?.let { throw MediaServerError.refused(it) }
+        val src = info.MediaSources?.firstOrNull() ?: throw MediaServerError.invalidResponse("no MediaSources for $itemID")
         // An audio pick turns direct play off, and for a file that needs nothing done (an mp4 with its one AAC track) Emby
         // then answers "direct stream" with no TranscodingUrl: play the file as it is.
         // ponytail: a non-default audio pick on such a file plays its default audio; send it to HLS if that ever matters.
@@ -480,7 +491,7 @@ class JellyfinClient(
         val r = URLRequest(url(path, query), timeoutInterval = 30.0)
         r.httpMethod = method
         r.httpBody = body
-        var auth = "MediaBrowser Client=\"Rerun Guide\", Device=\"${ClientDevice.device}\", DeviceId=\"$deviceID\", Version=\"1.0\""
+        var auth = "MediaBrowser Client=\"Rerun Guide\", Device=\"${ClientDevice.device}\", DeviceId=\"$deviceID\", Version=\"${ClientDevice.version}\""
         if (token.isNotEmpty()) { auth += ", Token=\"$token\""; r.setValue(token, forHTTPHeaderField = "X-Emby-Token") }
         r.setValue(auth, forHTTPHeaderField = "Authorization")
         r.setValue(auth, forHTTPHeaderField = "X-Emby-Authorization")

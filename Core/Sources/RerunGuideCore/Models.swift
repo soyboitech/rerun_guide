@@ -104,6 +104,21 @@ public struct MediaItem: Identifiable, Hashable, Codable, Sendable {
             return ([year.map(String.init), contentRating, "\(Int(runtime / 60)) min"].compactMap { $0 }).joined(separator: " · ")
         }
     }
+
+    /// How many days after the server added it an unwatched item still counts as new.
+    public static let newDays = 14
+
+    /// Added in the last `newDays` days and not watched yet: the guide tags it NEW.
+    public func isNew(at now: Date = .now) -> Bool {
+        !watched && (addedAt.map { $0 >= now.addingTimeInterval(-Double(Self.newDays) * 86_400) } ?? false)
+    }
+
+    /// `line` (a guide cell's second line, an info line) with "NEW · " in front when the item `isNew`. For display only:
+    /// the scheduler never sees it.
+    public func withNewTag(_ line: String, at now: Date = .now) -> String {
+        guard isNew(at: now) else { return line }
+        return line.isEmpty ? "NEW" : "NEW · " + line
+    }
 }
 
 /// What "tune in" means: join the program in progress (real TV) or start it from the beginning.
@@ -238,10 +253,19 @@ public struct MediaTrack: Identifiable, Hashable, Sendable {
     public let title: String
     public let isDefault: Bool
     public let isForced: Bool
+    /// SDH (subtitles for the deaf and hard of hearing): the server's flag, or "SDH" as a word in a subtitle's title.
+    public let isHearingImpaired: Bool
 
-    public init(id: String, kind: Kind, language: String?, title: String, isDefault: Bool = false, isForced: Bool = false) {
+    public init(id: String, kind: Kind, language: String?, title: String, isDefault: Bool = false, isForced: Bool = false,
+                isHearingImpaired: Bool = false) {
         self.id = id; self.kind = kind; self.language = language; self.title = title; self.isDefault = isDefault; self.isForced = isForced
+        self.isHearingImpaired = isHearingImpaired
+            || kind == .subtitle && title.range(of: #"\bSDH\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
+
+    /// An audio description track, going by its title ("Descriptive Audio", "English (DVS)"): no server flags one.
+    var isDescription: Bool { ["description", "descriptive", "DVS"].contains { title.localizedCaseInsensitiveContains($0) } }
+    var isCommentary: Bool { title.localizedCaseInsensitiveContains("commentary") }
 
     /// "Spanish" for "spa"; falls back to the code. Handles the bibliographic ISO 639-2/B codes Emby and Plex emit.
     public static func languageName(_ code: String?) -> String? {
@@ -279,19 +303,31 @@ public struct TrackSelection: Hashable, Sendable {
     /// only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice), Emby/Jellyfin get
     /// the forced track asked for by index, or none, so the server account's subtitle preference never decides. A forced
     /// track counts only in `subtitleLanguage`, else `deviceLanguage`, else the language of the audio that will play
-    /// (picked, else the item's default); a foreign forced track is never shown. An unmatched audio language, or "on"
-    /// without subtitle tracks, = server default.
+    /// (picked, else the item's default); a foreign forced track is never shown. `captions` (the device's closed
+    /// captions are always on) makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without subtitle
+    /// tracks = server default.
+    /// Audio in `audioLanguage` is a main track, the server's default first, never a commentary or a description; none
+    /// = server default. `audioDescription` (the device asks for audio descriptions) takes a description track first, in
+    /// `audioLanguage` or else the language of the item's default track.
     public static func preferred(for tracks: [MediaTrack], server: ServerKind?, audioLanguage: String?,
-                                 subtitleMode: String, subtitleLanguage: String, deviceLanguage: String? = nil) -> TrackSelection {
+                                 subtitleMode: String, subtitleLanguage: String, deviceLanguage: String? = nil,
+                                 captions: Bool = false, audioDescription: Bool = false) -> TrackSelection {
         var sel = TrackSelection()
         let audio = tracks.filter { $0.kind == .audio }
-        if let a = audio.first(where: { MediaTrack.sameLanguage($0.language, audioLanguage) }) { sel.audioID = a.id }
+        let spoken = audio.filter { MediaTrack.sameLanguage($0.language, audioLanguage ?? (audio.first(where: \.isDefault) ?? audio.first)?.language) }
+        if audioDescription, let d = spoken.first(where: \.isDescription) { sel.audioID = d.id }
+        else if audioLanguage != nil {
+            let main = spoken.filter { !$0.isCommentary && !$0.isDescription }
+            sel.audioID = (main.first(where: \.isDefault) ?? main.first)?.id
+        }
         let subs = tracks.filter { $0.kind == .subtitle }
-        switch subtitleMode {
+        switch captions ? "on" : subtitleMode {
         case "off": sel.subtitle = .off
         case "on":
-            // The chosen language if the program has it, else any full subtitle track; forced-only tracks last.
-            let pick = subs.first { MediaTrack.sameLanguage($0.language, subtitleLanguage) && !$0.isForced } ?? subs.first { !$0.isForced } ?? subs.first
+            // The chosen language if the program has it (its SDH track first for captions), else any full subtitle track;
+            // forced-only tracks last.
+            let full = subs.filter { MediaTrack.sameLanguage($0.language, subtitleLanguage) && !$0.isForced }
+            let pick = (captions ? full.first(where: \.isHearingImpaired) : nil) ?? full.first ?? subs.first { !$0.isForced } ?? subs.first
             if let pick { sel.subtitle = .track(pick.id) }
         default:
             guard server == .emby || server == .jellyfin else { break }

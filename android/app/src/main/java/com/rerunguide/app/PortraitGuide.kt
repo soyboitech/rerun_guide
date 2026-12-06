@@ -460,10 +460,12 @@ private fun PortraitCell(ch: Channel, slot: Slot, l: Instant, r: Instant, contL:
     val sc = if (focused) t.focusDim else t.dim
     val sub = when {
         st == ProgramStatus.`break` -> "Trailers until ${Clock.time(slot.end)}"
-        item.kind == MediaItem.Kind.movie -> (if (t.mm) listOf("MOVIE", item.year?.toString()) else listOf(item.year?.toString(), "${(item.runtime / 60).toInt()} min"))
-            .filterNotNull().joinToString(" · ")
-        t.mm -> "“${item.title}”"
-        else -> item.title
+        else -> item.withNewTag(when {
+            item.kind == MediaItem.Kind.movie -> (if (t.mm) listOf("MOVIE", item.year?.toString()) else listOf(item.year?.toString(), "${(item.runtime / 60).toInt()} min"))
+                .filterNotNull().joinToString(" · ")
+            t.mm -> "“${item.title}”"
+            else -> item.title
+        }, now)
     }
     val base = if (focused) t.focusBg else if (live) t.liveCell else t.cell
     val fillColor = if (focused) t.focusFill else t.line

@@ -1,0 +1,65 @@
+import XCTest
+@testable import RerunGuideCore
+
+/// A server's "no" to a stream reaches the viewer as one plain sentence (Plex's /decision codes, Emby and Jellyfin's
+/// PlaybackInfo ErrorCode), and a Plex Relay link asks for a stream the relay can carry. The servers are stubbed
+/// (`PlexAddressTests.Stub`).
+final class RefusalTests: XCTestCase {
+    typealias Stub = PlexAddressTests.Stub
+    override func setUp() { URLProtocol.registerClass(Stub.self); Stub.seen = []; Stub.routes = [:] }
+    override func tearDown() { URLProtocol.unregisterClass(Stub.self) }
+
+    private let item = MediaItem(id: "7", kind: .movie, title: "Night Shift", runtime: 5400)
+
+    func testPlexDecisionCodes() {
+        XCTAssertEqual(PlexClient.refusal(general: 2013, transcode: nil), "This Plex server won’t stream to this account away from home.")
+        XCTAssertEqual(PlexClient.refusal(general: 2000, transcode: nil), "The server can’t play or convert this program for this device.")
+        XCTAssertEqual(PlexClient.refusal(general: 1001, transcode: 4005), "The server can’t play or convert this program for this device.")
+        // Anything else goes ahead to start.m3u8: direct play or conversion OK, another trouble, no decision read.
+        XCTAssertNil(PlexClient.refusal(general: 1000, transcode: 1000))
+        XCTAssertNil(PlexClient.refusal(general: 1001, transcode: 1001))
+        XCTAssertNil(PlexClient.refusal(general: 2001, transcode: nil))
+        XCTAssertNil(PlexClient.refusal(general: nil, transcode: nil))
+    }
+
+    func testEmbyAndJellyfinErrorCodes() {
+        XCTAssertEqual(JellyfinClient.refusal("NotAllowed"), "The server doesn’t let this account play this program.")
+        XCTAssertEqual(JellyfinClient.refusal("RateLimitExceeded"), "The server is at its stream limit. Try again in a moment.")
+        XCTAssertEqual(JellyfinClient.refusal("NoCompatibleStream"), "The server has no stream this device can play.")
+        XCTAssertNil(JellyfinClient.refusal(nil))
+        XCTAssertNil(JellyfinClient.refusal("SomethingNew"))
+    }
+
+    /// The load ends with the sentence alone, its whole error text; a decision that refuses nothing still plays.
+    func testPlexLoadStopsAtARefusal() async throws {
+        let plex = PlexClient(baseURL: URL(string: "https://den.invalid:32400")!, token: "t", clientID: "test")
+        Stub.routes["den.invalid/video/:/transcode/universal/decision"] = #"{"MediaContainer":{"generalDecisionCode":2013,"generalDecisionText":"No."}}"#
+        do { _ = try await plex.playbackSource(for: item, startingAt: 0, session: "watch"); XCTFail("played") }
+        catch { XCTAssertEqual(error.localizedDescription, "This Plex server won’t stream to this account away from home.") }
+        XCTAssertEqual(Stub.seen.last?.value(forHTTPHeaderField: "Accept"), "application/json")
+        Stub.routes["den.invalid/video/:/transcode/universal/decision"] = #"{"MediaContainer":{"generalDecisionCode":1001}}"#
+        let src = try await plex.playbackSource(for: item, startingAt: 0, session: "watch")
+        XCTAssertEqual(src.url.path, "/video/:/transcode/universal/start.m3u8")
+    }
+
+    func testJellyfinLoadStopsAtARefusal() async {
+        let jf = JellyfinClient(baseURL: URL(string: "https://jf.invalid")!, token: "t", userID: "u", deviceID: "d", kind: .jellyfin)
+        Stub.routes["jf.invalid/Items/7/PlaybackInfo"] = #"{"ErrorCode":"RateLimitExceeded"}"#   // no MediaSources: it still decodes
+        do { _ = try await jf.playbackSource(for: item, startingAt: 0, session: "watch"); XCTFail("played") }
+        catch { XCTAssertEqual(error.localizedDescription, "The server is at its stream limit. Try again in a moment.") }
+    }
+
+    /// Plex Relay: at most 1.5 Mbps at 480p whatever Settings says, the preview included. Off the relay, as before.
+    func testRelayCapsTheStream() {
+        func cap(_ kbps: Int, _ session: String = "watch", relay: Bool) -> String {
+            PlexClient.capQuery(kbps, session: session, relay: relay).map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
+        }
+        XCTAssertEqual(cap(0, relay: true), "maxVideoBitrate=1500&videoResolution=720x480")
+        XCTAssertEqual(cap(20000, relay: true), "maxVideoBitrate=1500&videoResolution=720x480")
+        XCTAssertEqual(cap(0, "preview", relay: true), "maxVideoBitrate=1500&videoResolution=720x480")
+        XCTAssertEqual(cap(0, relay: false), "")
+        XCTAssertEqual(cap(8000, relay: false), "maxVideoBitrate=8000&videoResolution=1920x1080")
+        XCTAssertEqual(cap(2000, relay: false), "maxVideoBitrate=2000&videoResolution=1280x720")
+        XCTAssertEqual(cap(0, "preview", relay: false), "maxVideoBitrate=4000&videoResolution=1280x720")
+    }
+}

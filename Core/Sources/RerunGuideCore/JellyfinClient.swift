@@ -287,7 +287,7 @@ public final class JellyfinClient: MediaServer, Sendable {
     /// Audio/subtitle streams of the item's first MediaSource (same DTO on Emby and Jellyfin); id = the stream Index.
     public func tracks(for item: MediaItem) async throws -> [MediaTrack] {
         struct Stream: Decodable { let Index: Int, `Type`: String, Codec: String?, Language: String?, Title: String?
-            let DisplayTitle: String?, DisplayLanguage: String?, IsDefault: Bool?, IsForced: Bool? }
+            let DisplayTitle: String?, DisplayLanguage: String?, IsDefault: Bool?, IsForced: Bool?, IsHearingImpaired: Bool? }
         struct Source: Decodable { let Id: String?; let MediaStreams: [Stream]? }
         struct Detail: Decodable { let MediaSources: [Source]? }
         let d: Detail = try await HTTP.json(request("/Users/\(userID)/Items/\(item.id)", query: ["Fields": "MediaStreams"]))
@@ -297,7 +297,7 @@ public final class JellyfinClient: MediaServer, Sendable {
             switch s.`Type` { case "Audio": kind = .audio; case "Subtitle": kind = .subtitle; default: return nil }
             return MediaTrack(id: String(s.Index), kind: kind, language: s.Language,
                               title: s.DisplayTitle ?? s.Title ?? s.DisplayLanguage ?? s.Codec ?? "",
-                              isDefault: s.IsDefault ?? false, isForced: s.IsForced ?? false)
+                              isDefault: s.IsDefault ?? false, isForced: s.IsForced ?? false, isHearingImpaired: s.IsHearingImpaired ?? false)
         }
     }
 
@@ -326,7 +326,7 @@ public final class JellyfinClient: MediaServer, Sendable {
     private func playbackSource(itemID: String, startingAt offset: TimeInterval, session: String, tracks: TrackSelection = TrackSelection()) async throws -> PlaybackSource {
         struct Stream: Decodable { let `Type`: String?; let Codec: String? }
         struct Source: Decodable { let Id: String; let SupportsDirectPlay: Bool?; let SupportsDirectStream: Bool?; let TranscodingUrl: String?; let MediaStreams: [Stream]? }
-        struct Info: Decodable { let MediaSources: [Source]; let PlaySessionId: String? }
+        struct Info: Decodable { let MediaSources: [Source]?; let PlaySessionId: String?; let ErrorCode: String? }
         await stopPlayback(session: session)   // a reload replaces this purpose's transcode instead of adding one
         // 0 = original, sent as 120 Mbps (no real cap). ponytail: the muted 788-px guide preview is capped at 4 Mbps
         // regardless, so sources above that transcode instead of remuxing; drop the cap if a software-only server can't keep up.
@@ -370,7 +370,8 @@ public final class JellyfinClient: MediaServer, Sendable {
         let info: Info = try await HTTP.json(request("/Items/\(itemID)/PlaybackInfo", query: query, method: "POST", body: Data(body.utf8)))
         let play = info.PlaySessionId
         sessions.withLock { $0[session] = play }
-        guard let src = info.MediaSources.first else { throw MediaServerError.invalidResponse("no MediaSources for \(itemID)") }
+        if let why = Self.refusal(info.ErrorCode) { throw MediaServerError.refused(why) }
+        guard let src = info.MediaSources?.first else { throw MediaServerError.invalidResponse("no MediaSources for \(itemID)") }
         // An audio pick turns direct play off, and for a file that needs nothing done (an mp4 with its one AAC track) Emby
         // then answers "direct stream" with no TranscodingUrl: play the file as it is.
         // ponytail: a non-default audio pick on such a file plays its default audio; send it to HLS if that ever matters.
@@ -389,6 +390,17 @@ public final class JellyfinClient: MediaServer, Sendable {
         }
         guard let url = URL(string: baseURL.absoluteString + path) else { throw MediaServerError.invalidResponse("bad TranscodingUrl \(path)") }
         return PlaybackSource(url: url, startsAtOffset: false, subtitleInPlaylist: hlsSubs)
+    }
+
+    /// The viewer's sentence for PlaybackInfo's ErrorCode (the same three on both servers), or nil to go on. It comes
+    /// with no MediaSources, so without it the viewer would only hear that the answer was unexpected.
+    static func refusal(_ code: String?) -> String? {
+        switch code {
+        case "NotAllowed": "The server doesn’t let this account play this program."
+        case "RateLimitExceeded": "The server is at its stream limit. Try again in a moment."
+        case "NoCompatibleStream": "The server has no stream this device can play."
+        default: nil
+        }
     }
 
     /// Emby (verified on 4.10) restarts the encoder of an fMP4 HLS stream mid-play with segments whose tfdt starts over at 0
@@ -427,7 +439,7 @@ public final class JellyfinClient: MediaServer, Sendable {
         var r = URLRequest(url: url(path, query: query), timeoutInterval: 30)
         r.httpMethod = method
         r.httpBody = body
-        var auth = "MediaBrowser Client=\"Rerun Guide\", Device=\"\(clientDevice.device)\", DeviceId=\"\(deviceID)\", Version=\"1.0\""
+        var auth = "MediaBrowser Client=\"Rerun Guide\", Device=\"\(clientDevice.device)\", DeviceId=\"\(deviceID)\", Version=\"\(clientVersion)\""
         if !token.isEmpty { auth += ", Token=\"\(token)\""; r.setValue(token, forHTTPHeaderField: "X-Emby-Token") }
         r.setValue(auth, forHTTPHeaderField: "Authorization")
         r.setValue(auth, forHTTPHeaderField: "X-Emby-Authorization")

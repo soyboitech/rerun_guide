@@ -1,6 +1,7 @@
 /// <reference types="node" />
-// Web only: the names PlexClient.tracks gives a part's streams (Swift and Kotlin share the rule). A node:http stand-in on
-// 127.0.0.1 answers with streams shaped like The Replacements' (40 subtitle tracks, custom titles over Plex's summaries).
+// Web only: the names PlexClient.tracks gives a part's streams (Swift and Kotlin share the rule), and which are SDH. A
+// node:http stand-in on 127.0.0.1 answers with streams shaped like The Replacements' (40 subtitle tracks, custom titles
+// over Plex's summaries).
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { AddressInfo } from 'node:net'
@@ -14,7 +15,7 @@ test('a custom title, without the summary or language it already names', async (
     { id: 2, streamType: 3, languageCode: 'eng', title: 'English (SDH)', displayTitle: 'English' },
     { id: 3, streamType: 3, languageCode: 'spa', title: 'Spanish (Castilian) | SRT', displayTitle: 'Español' },
     { id: 4, streamType: 3, languageCode: 'eng', title: 'SDH', displayTitle: 'English (SDH SRT)' },
-    { id: 5, streamType: 3, languageCode: 'fra', displayTitle: 'Français' },
+    { id: 5, streamType: 3, languageCode: 'fra', displayTitle: 'Français', hearingImpaired: true },
     { id: 6, streamType: 1, languageCode: 'eng', displayTitle: '1080p (H.264)' },
   ]
   const body = JSON.stringify({ MediaContainer: { Metadata: [{ Media: [{ Part: [{ id: 9, Stream: streams }] }] }] } })
@@ -25,6 +26,7 @@ test('a custom title, without the summary or language it already names', async (
     const tracks = await plex.tracks({ id: '42' } as MediaItem)
     assert.deepEqual(tracks.map(t => t.title),
       ['Commentary · English (AAC Stereo)', 'English (SDH)', 'Spanish (Castilian) | SRT', 'English (SDH SRT)', 'Français'])
+    assert.deepEqual(tracks.map(t => t.isHearingImpaired), [false, true, false, true, true])   // "SDH" in the title, or Plex's flag
   } finally {
     s.close(); s.closeAllConnections()
   }

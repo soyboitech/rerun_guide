@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         Keychain.init(applicationContext)
         if (BuildConfig.DEBUG) importTestSeed()
         ClientDevice.device = if (Platform.isTV) Platform.device else "Android ${Platform.device}"
+        ClientDevice.version = BuildConfig.VERSION_NAME
         decoderCodecs()
         model = sharedModel ?: AppModel(applicationContext, if (BuildConfig.DEBUG) intent.extras else null).also { sharedModel = it }
         if (Platform.isTV) getSystemService(AudioManager::class.java).registerAudioDeviceCallback(hdmi, null)   // null: main thread
@@ -108,7 +109,11 @@ class MainActivity : ComponentActivity() {
         // here); older versions ask in onUserLeaveHint. The activity stays started in the window, so onStop (and the
         // stream's stop) comes only when the window is closed. Activity skips devices without the feature itself; the
         // runCatching is for those that declare it with picture-in-picture off (low-RAM builds), where the calls throw.
-        addOnPictureInPictureModeChangedListener { model.pip = it.isInPictureInPictureMode }
+        // The window's end (back to full screen, or closed) counts as input for Auto off, as the return to the app does.
+        addOnPictureInPictureModeChangedListener {
+            if (model.pip && !it.isInPictureInPictureMode) model.noteInput()
+            model.pip = it.isInPictureInPictureMode
+        }
         if (Build.VERSION.SDK_INT >= 31 && !Platform.isTV)
             lifecycleScope.launch { snapshotFlow { watching }.collect { runCatching { setPictureInPictureParams(pipParams().setAutoEnterEnabled(it).build()) } } }
 
@@ -171,10 +176,15 @@ class MainActivity : ComponentActivity() {
     // Portrait's screens are touch only, as on iPhone: keys would move the hidden TV guide's focus. Back still arrives
     // through RemoteCapture.install's callback; a headset's Play/Pause still pauses Now playing, and elsewhere is
     // swallowed rather than starting another app's media.
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = when {
-        !model.portrait -> remote.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
-        event.keyCode in playKeys -> model.screen != Screen.watch || remote.dispatchKeyEvent(event)
-        else -> super.dispatchKeyEvent(event)
+    // Every key is input for Auto off (`AppModel.noteInput`), one the remote takes without a command too (a separate
+    // Play key while the program plays): `press` never hears of those.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        model.noteInput()
+        return when {
+            !model.portrait -> remote.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+            event.keyCode in playKeys -> model.screen != Screen.watch || remote.dispatchKeyEvent(event)
+            else -> super.dispatchKeyEvent(event)
+        }
     }
     private val playKeys = setOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE)
 
@@ -185,6 +195,10 @@ class MainActivity : ComponentActivity() {
         isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false   // both themes are dark
         if (model.portrait) show(WindowInsetsCompat.Type.systemBars()) else hide(WindowInsetsCompat.Type.systemBars())
     }
+
+    /** Every touch or click in the window, wherever it lands, is input for Auto off (`AppModel.noteInput`); keys note it
+     *  in `dispatchKeyEvent`, the ones the remote takes too. */
+    override fun onUserInteraction() { super.onUserInteraction(); model.noteInput() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideSystemBars() else remote.endHold() }
     override fun onResume() { super.onResume(); hideSystemBars() }

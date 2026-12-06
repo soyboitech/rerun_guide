@@ -144,6 +144,22 @@ final class PlexAddressTests: XCTestCase {
         XCTAssertEqual(typed.owner, "nana")
     }
 
+    /// plex.tv's relay flag is kept with each address (a relay link gets the relay's stream cap); the plain LAN address
+    /// added for a local connection is never a relay. A list saved before the flag was kept still reads.
+    func testRelayFlagIsKept() async throws {
+        Stub.routes["plex.tv/api/v2/resources"] = #"""
+            [{"name":"Barn","clientIdentifier":"m10","provides":"server","accessToken":"barn-token","owned":true,"publicAddressMatches":true,
+              "connections":[{"uri":"https://barn.invalid:32400","protocol":"https","local":true,"relay":false,"address":"192.168.1.20","port":32400},
+                             {"uri":"https://relay.invalid:8443","protocol":"https","local":false,"relay":true}]}]
+            """#
+        Stub.routes["192.168.1.20/identity"] = #"{"MediaContainer":{"machineIdentifier":"m10"}}"#
+        let barn = try await PlexAuth.servers(token: "account-token", clientID: "test", only: "m10").first
+        XCTAssertEqual(barn?.addresses.map(\.url.absoluteString), ["https://barn.invalid:32400", "http://192.168.1.20:32400", "https://relay.invalid:8443"])
+        XCTAssertEqual(barn?.addresses.map(\.relay), [false, false, true])
+        let saved = try JSONDecoder().decode(PlexAddress.self, from: Data(#"{"url":"https://barn.invalid:32400","local":true}"#.utf8))
+        XCTAssertNil(saved.relay)
+    }
+
     /// `onServerNetwork` is true only when plex.tv says so for that machine; anything else is false.
     func testOnServerNetworkFailsClosed() async {
         func ask(_ id: String, token: String? = "account-token") async -> Bool {

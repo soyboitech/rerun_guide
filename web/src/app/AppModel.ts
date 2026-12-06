@@ -147,6 +147,8 @@ export interface Settings {
   readonly houseSpots: boolean
   /** Apple TV's Match frame rate and HDR; kept here in lock step (no row on these TVs). */
   readonly matchContent: boolean
+  /** Auto off: after 4 hours without input the program pauses (AppModelWatch `autoOffCheck`). */
+  readonly autoOff: boolean
 }
 export const Settings = {
   /** Kotlin `Settings(…)` with its defaults: `Settings.make({ crtLines: false })`. */
@@ -154,7 +156,7 @@ export const Settings = {
     return {
       crtLines: true, autoScroll: true, idleSeconds: 8, tuneMode: 'live', trailerBreaks: true, maxBitrateKbps: 0,
       audioLanguage: null, stationIdents: true, attractMinutes: 3, subtitleMode: 'forced', subtitleLanguage: null,
-      screensaver: 'wall', houseSpots: true, matchContent: false, ...init,
+      screensaver: 'wall', houseSpots: true, matchContent: false, autoOff: true, ...init,
     }
   },
 
@@ -169,6 +171,7 @@ export const Settings = {
     o.screensaver = s.screensaver
     o.houseSpots = s.houseSpots
     o.matchContent = s.matchContent
+    o.autoOff = s.autoOff
     return o
   },
 
@@ -191,6 +194,7 @@ export const Settings = {
       screensaver: stringOrNull(o, 'screensaver') ?? d.screensaver,
       houseSpots: boolOrNull(o, 'houseSpots') ?? d.houseSpots,
       matchContent: boolOrNull(o, 'matchContent') ?? d.matchContent,
+      autoOff: boolOrNull(o, 'autoOff') ?? d.autoOff,
     }
   },
 }
@@ -254,9 +258,13 @@ export class ServerConfig {
     return new ServerConfig(c.kind, c.baseURL, c.name, c.userID, c.addresses, c.machineID)
   }
 
+  /** ponytail: a list saved by an earlier build has no relay flag, so a link already on Plex Relay gets no relay cap
+   *  and reads " · Remote" until a sign-in or an address move saves the list again; fetch it from plex.tv once at
+   *  launch if relay viewers report stalls. */
   makeServer(token: string, deviceID: string, maxBitrateKbps = 0): MediaServer {
     switch (this.kind) {
-      case 'plex': return new PlexClient(this.baseURL, token, deviceID, this.name, maxBitrateKbps)
+      case 'plex':
+        return new PlexClient(this.baseURL, token, deviceID, this.name, maxBitrateKbps, this.addresses?.find(a => a.url === this.baseURL)?.relay === true)
       case 'emby':
       case 'jellyfin': return new JellyfinClient(this.baseURL, token, this.userID ?? '', deviceID, this.kind, this.name, maxBitrateKbps)
       case 'demo': return new DemoMediaServer()
@@ -561,6 +569,11 @@ export class AppModel {
   /** The banner's Sleep chip: the whole second the program pauses on, the choice (0 = End of program) and whether the
    *  one-minute toast has gone. Not saved: leaving the player ends it. */
   sleep: { readonly at: Instant; readonly minutes: number; readonly warned: boolean } | null = null
+  /** Auto off (`autoOffCheck`): the last key, click, tune or return to the app (`noteInput`), and when the one-minute
+   *  warning went up since. Observed like every field: main.tsx's key and click listeners write it at most once a
+   *  second, since a held key repeats back to back and each write is a render. */
+  lastInput: Instant = Time.now()
+  autoOffWarnedAt: Instant | null = null
   /** Start over: the VHS rewind on screen, from where the program was (see `tune()`). */
   rewind: { readonly from: number; readonly started: Instant } | null = null
   /** Attract mode is on screen (the guide has been drifting untouched for `settings.attractMinutes`). */
@@ -633,6 +646,8 @@ export class AppModel {
   spotOverride = false
   /** Debug-only `attractMinutesOverride`: the attract delay for this run, never saved into settings. */
   attractOverride: number | null = null
+  /** Debug-only `autoOffMinutesOverride`: Auto off's wait for this run, never saved into settings. */
+  autoOffOverride: number | null = null
 
   /** Web only: the LG Magic Remote's pointer is showing (main.tsx sets it from `Platform.onPointerChange`); the touch
    *  chrome shows while it is. */
@@ -725,14 +740,16 @@ export class AppModel {
   }
 
   /** Test hooks, browser build only (`?tuneOverride=N`), the Swift launch arguments: `attractMinutesOverride N` shortens
-   *  the attract-mode delay for a run (never persisted); `tuneOverride N` tunes to channel N as soon as the lineup is
-   *  built; `spotOverride 1` opens with the spot; `themeOverride midnight` starts every profile in that theme (persisted
-   *  on the next save); `serversOverride N` opens the Plex server list with N stand-in servers (never persisted).
+   *  the attract-mode delay for a run (never persisted); `autoOffMinutesOverride N` does the same for Auto off's 4
+   *  hours (`autoOffAfter`); `tuneOverride N` tunes to channel N as soon as the lineup is built; `spotOverride 1` opens
+   *  with the spot; `themeOverride midnight` starts every profile in that theme (persisted on the next save);
+   *  `serversOverride N` opens the Plex server list with N stand-in servers (never persisted).
    *  Returns true when it did, so the saved link is not started. */
   private applyLaunchArgs(args: URLSearchParams | null): boolean {
     if (!__DEV__ || args == null) return false
     const int = (k: string) => toIntOrNull(args.get(k)) ?? 0   // Bundle.getInt: 0 when it isn't an int
     if (args.has('attractMinutesOverride')) this.attractOverride = int('attractMinutesOverride')
+    if (args.has('autoOffMinutesOverride')) this.autoOffOverride = int('autoOffMinutesOverride')
     if (args.has('tuneOverride')) this.tuneOverride = int('tuneOverride')
     this.spotOverride = args.get('spotOverride') === 'true' || args.get('spotOverride') === '1'
     const raw = args.get('themeOverride')
@@ -786,7 +803,14 @@ export class AppModel {
   updateSettings(change: (s: Settings) => Settings): void { this.settings = change(this.settings) }
 
   get serverLabel(): string {
-    return `${this.server?.serverName ?? ''} · ${this.server ? ServerKind.displayName(this.server.kind) : ''}`
+    return `${this.server?.serverName ?? ''} · ${this.server ? ServerKind.displayName(this.server.kind) : ''}` + this.plexRoute
+  }
+  /** " · Local", " · Remote" or " · Relay": the saved Plex address in use, as plex.tv listed it. Empty for another
+   *  server, or an address not in the list. */
+  private get plexRoute(): string {
+    const cfg = this.persisted.serverConfig
+    const a = cfg?.kind === 'plex' && this.server?.kind === 'plex' ? cfg.addresses?.find(it => it.url === cfg.baseURL) : undefined
+    return a == null ? '' : a.relay === true ? ' · Relay' : a.local ? ' · Local' : ' · Remote'
   }
 
   isHidden(channelID: string): boolean { return this.profile.hiddenChannelIDs.has(channelID) }
@@ -901,8 +925,12 @@ export class AppModel {
   openOptions(): void { this.cancelTimer('idle'); this.closeEntry(); this.overlay = Overlay.options; this.focusIndex = 1 }
   openInfo(key: ProgramKey): void { this.cancelTimer('idle'); this.cancelTimer('banner'); this.closeEntry(); this.overlay = Overlay.info(key); this.focusIndex = 0 }
 
+  /** Someone is there: Auto off starts its 4 hours again (`autoOffCheck`). */
+  noteInput(): void { this.lastInput = Time.now() }
+
   /** Dispatch a remote press to whichever overlay/screen owns the remote right now. */
   press(cmd: RemoteCommand): void {
+    this.noteInput()
     // Stop (Samsung's remote; Remote.ts sends it only in the player with nothing over it): one press back to the guide.
     if (cmd === 'stop') { if (this.screen === 'watch' && this.playback != null) this.toGuide(this.playback.channelID); return }
     if (this.overlay == null && this.pressEntry(cmd)) return
@@ -932,6 +960,7 @@ export class AppModel {
    *  the Channels list page: the player's Up / Down change channels, the editor's fields end at Delete, which needs no
    *  confirmation, and the rest are short. */
   page(cmd: RemoteCommand): void {
+    this.noteInput()
     if (this.overlay != null || this.editingField != null || (cmd !== 'up' && cmd !== 'down')) return
     const d = cmd === 'down' ? 1 : -1
     if (this.screen === 'guide') this.guidePage(d)
@@ -1014,6 +1043,7 @@ export class AppModel {
   tune(channelID: string, mode: Playback.Mode, programStart: Instant | null = null, force = false): void {
     const ch = this.channel(channelID)
     if (ch == null) return
+    this.noteInput()
     const t = Time.now()
     const onAir = this.slotOnAir(ch, t)
     let pb: Playback
@@ -1063,6 +1093,9 @@ export class AppModel {
     const o = this.playback?.tracks
     if (o != null && o.itemID === itemID) return o.selection
     const s = this.settings
+    // ponytail: the TV's own closed caption and audio description settings are not read (`captions` and
+    // `audioDescription` stay false), so Settings' Subtitles alone decides. Read webOS's and Tizen's accessibility
+    // settings here if viewers ask.
     return TrackSelection.preferred(tracks, this.server?.kind ?? null, s.audioLanguage, s.subtitleMode,
       s.subtitleLanguage ?? AppModel.deviceLanguage, AppModel.deviceLanguage)
   }

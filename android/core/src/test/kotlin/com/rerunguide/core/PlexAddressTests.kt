@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.json.JSONObject
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.util.Collections
@@ -110,6 +111,21 @@ class PlexAddressTests {
             assertEquals(loft, server(loft).baseURL)
             assertEquals(shed, server(shed).baseURL)
         } finally { ClientDevice.device = phone }
+    }
+
+    /** plex.tv's relay flag is kept with each address (a relay link gets the relay's stream cap); the plain LAN address
+     *  added for a local connection is never a relay. A list saved before the flag was kept still reads. */
+    @Test fun testRelayFlagIsKept() {
+        val barn = serve(identity("m10"))
+        PlexAuth.resourcesURL = serve(mapOf("/resources" to {
+            """[{"name":"Barn","clientIdentifier":"m10","provides":"server","accessToken":"barn-token","owned":true,"publicAddressMatches":true,
+                 "connections":[{"uri":"https://barn.invalid:32400","protocol":"https","local":true,"relay":false,"address":"127.0.0.1","port":${barn.substringAfterLast(":")}},
+                                {"uri":"https://relay.invalid:8443","protocol":"https","local":false,"relay":true}]}]"""
+        })) + "/resources"
+        val s = runBlocking { PlexAuth.servers("account-token", "test", only = "m10") }.single()
+        assertEquals(listOf("https://barn.invalid:32400", barn, "https://relay.invalid:8443"), s.addresses.map { it.url })
+        assertEquals(listOf(false, false, true), s.addresses.map { it.relay })
+        assertNull(PlexAddress.fromJson(JSONObject("""{"url":"https://barn.invalid:32400","local":true}""")).relay)
     }
 
     /** Only a plain yes from plex.tv counts; no, no answer, no token or an error is "not on its network". */

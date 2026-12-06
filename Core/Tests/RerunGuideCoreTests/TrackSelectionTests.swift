@@ -56,6 +56,51 @@ final class TrackSelectionTests: XCTestCase {
         XCTAssertEqual(pick(Array(tracks.prefix(1)), .emby, "on"), .auto)
         XCTAssertEqual(TrackSelection.preferred(for: tracks, server: .emby, audioLanguage: "eng", subtitleMode: "off", subtitleLanguage: "eng").audioID, "1")
     }
+
+    /// The device's closed captions on: subtitles on whatever the mode, Plex too, with an SDH track first in the
+    /// subtitle language (the server's flag, or "SDH" as a word in its title).
+    func testCaptionsTurnSubtitlesOnWithSDHFirst() {
+        let sdh = MediaTrack(id: "5", kind: .subtitle, language: "eng", title: "English (SDH SUBRIP)")
+        let flagged = MediaTrack(id: "6", kind: .subtitle, language: "eng", title: "English CC", isHearingImpaired: true)
+        func pick(_ t: [MediaTrack], _ server: ServerKind, _ mode: String, captions: Bool) -> TrackSelection.Subtitle {
+            TrackSelection.preferred(for: t, server: server, audioLanguage: nil, subtitleMode: mode, subtitleLanguage: "eng", captions: captions).subtitle
+        }
+        XCTAssertEqual(pick(tracks + [sdh, flagged], .emby, "off", captions: true), .track("5"))
+        XCTAssertEqual(pick(tracks + [sdh, flagged], .plex, "forced", captions: true), .track("5"))
+        XCTAssertEqual(pick(tracks + [flagged], .emby, "off", captions: true), .track("6"))
+        XCTAssertEqual(pick(tracks, .emby, "off", captions: true), .track("4"))   // no SDH track: the first full one
+        XCTAssertEqual(pick(tracks + [sdh], .emby, "on", captions: false), .track("4"))   // without captions, as before
+        XCTAssertEqual(pick(tracks + [sdh], .emby, "off", captions: false), .off)
+        XCTAssertTrue(sdh.isHearingImpaired)
+        XCTAssertFalse(MediaTrack(id: "7", kind: .subtitle, language: "eng", title: "English (SDHC rip)").isHearingImpaired)
+    }
+
+    /// Audio in the chosen language is a main track, the server's default first, never a commentary or a description.
+    /// The device asking for audio descriptions takes a description track first, in the chosen language or else the
+    /// language of the program's default track.
+    func testAudioSkipsCommentaryAndTakesDescriptionsWhenAsked() {
+        let a = [MediaTrack(id: "1", kind: .audio, language: "eng", title: "Commentary with the director"),
+                 MediaTrack(id: "2", kind: .audio, language: "eng", title: "English (AC3 5.1)", isDefault: true),
+                 MediaTrack(id: "3", kind: .audio, language: "eng", title: "English Descriptive Audio"),
+                 MediaTrack(id: "4", kind: .audio, language: "spa", title: "Spanish"),
+                 MediaTrack(id: "5", kind: .audio, language: "spa", title: "Spanish (DVS)")]
+        func audio(_ t: [MediaTrack], _ lang: String?, description: Bool = false) -> String? {
+            TrackSelection.preferred(for: t, server: .plex, audioLanguage: lang, subtitleMode: "off", subtitleLanguage: "eng",
+                                     audioDescription: description).audioID
+        }
+        XCTAssertEqual(audio(a, "eng"), "2")
+        XCTAssertEqual(audio(a, "spa"), "4")
+        let twoMain = [MediaTrack(id: "8", kind: .audio, language: "eng", title: "English (AAC Stereo)"),
+                       MediaTrack(id: "9", kind: .audio, language: "eng", title: "English (AC3 5.1)", isDefault: true)]
+        XCTAssertEqual(audio(twoMain, "eng"), "9")                  // two main tracks: the server's default, not the first
+        XCTAssertNil(audio(a, nil))                                 // no language chosen: the server's default
+        XCTAssertNil(audio([a[0], a[2], a[3]], "eng"))              // only a commentary and a description: the server's default
+        XCTAssertEqual(audio(a, "eng", description: true), "3")
+        XCTAssertEqual(audio(a, "spa", description: true), "5")
+        XCTAssertEqual(audio(a, nil, description: true), "3")       // the default track's language
+        XCTAssertEqual(audio(Array(a.prefix(2)), "eng", description: true), "2")   // none: the main track
+        XCTAssertNil(audio(a, "ger", description: true))
+    }
 }
 
 final class SegmentsTests: XCTestCase {

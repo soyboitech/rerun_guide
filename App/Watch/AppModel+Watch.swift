@@ -136,6 +136,7 @@ extension AppModel {
     /// A number key on the guide or the player with nothing over them: the box in the top-right corner collects up to
     /// three digits and tunes 2 s after the last one, at the third, or on OK. Digits do nothing anywhere else.
     func pressDigit(_ d: Int) {
+        noteInput()
         guard overlay == nil, editingField == nil, trackMenu == nil, screen == .guide || screen == .watch else { return }
         if attracting { attractReset() }   // the box wakes the screen instead of sitting on the screensaver
         let digits = (channelEntry.flatMap { $0.missing ? nil : $0.digits } ?? "") + String(d)
@@ -237,6 +238,7 @@ extension AppModel {
             return
         }
         guard was else { return }
+        noteInput()
         if UIApplication.shared.applicationState == .background { enteredBackground() }
         else if paused || plainHTTPLink { backgrounded = true; returnedToForeground() }   // its stream isn't stopped: the reload replaces it
     }
@@ -246,6 +248,7 @@ extension AppModel {
     func returnedToForeground() {
         guard backgrounded else { return }
         backgrounded = false
+        noteInput()
         if Platform.isTV, overlay == .options, optionsTopLevel { closeOverlay() }   // left from Options: back on the drifting guide
         if resumeAfterBackground, var pb = playback { pb.paused = false; pb.startedAt = .now; playback = pb; followEndOfProgram() }
         // The reload below, or the address pick's, fetches a fresh stream: Play needs no second one. Stamped here as well as
@@ -555,6 +558,54 @@ extension AppModel {
         toast("Couldn’t show subtitles for this one.")
     }
 
+    /// The sleep timer's pause, Auto off's too, for a deadline `due`. Paused by hand already: the pause stands, the
+    /// caller's toast says why nothing follows. Held for a call: a plain pause from here on, or the call's end would
+    /// play on after the good night. Late for a started-over program that is over, live on another program by now
+    /// (End of program armed in its last second, a tick that came late): its own break holds, not the program live has
+    /// moved on to. Only for one that ended with the deadline, within 2 s: ended long before, it is not what the viewer
+    /// has been looking at. In a break the pause is the ordinary one, and that break holds.
+    private func sleepPause(_ pb: Playback, _ info: WatchInfo, due: Date, at now: Date) {
+        if pb.paused { playback?.held = false }
+        else if pb.mode == .start, info.live, !info.isBreak, let kept = pb.slot,
+                due.timeIntervalSince(pb.startedAt) <= min(kept.item.runtime, kept.duration) - pb.offset + 2 {
+            playback?.offset += now.timeIntervalSince(pb.startedAt); playback?.startedAt = now; playback?.paused = true
+        }
+        else { togglePause(at: now) }
+        if overlay != nil { hideBanner() }   // Program info is up: the pause's banner would be stranded under it
+    }
+
+    /// Auto off: after 4 hours (`autoOffAfter`) with no input (`noteInput`) the program pauses, as the sleep timer pauses
+    /// it, the way a TV turns itself off, so a stream isn't left running all night. A toast a minute before asks whether
+    /// anyone is watching, and always comes first: a program that plays again with no input past the 4 hours (a call's
+    /// hold ending) gets its minute too. Only while it plays on screen: not paused or held, not away or in picture in
+    /// picture, whose ends count as input. A house spot plays out first. The server's stream isn't stopped: Play goes
+    /// on from there. True when it paused.
+    private func autoOffCheck(_ pb: Playback, _ info: WatchInfo, at now: Date) -> Bool {
+        guard settings.autoOff, !pb.paused, !backgrounded, !pip,
+              lastInput.addingTimeInterval(autoOffAfter).timeIntervalSince(now) <= Self.sleepWarning else { return false }
+        guard let warned = autoOffWarnedAt, warned >= lastInput else {
+            autoOffWarnedAt = now
+            toast(Platform.isTV ? "Still watching? Press any button to keep the channel on."
+                                : "Still watching? \(Platform.verb) anywhere to keep the channel on.")
+            return false
+        }
+        guard now.timeIntervalSince(warned) >= Self.sleepWarning, SpotOnAir.shared.started == nil else { return false }
+        autoOffWarnedAt = nil   // a tap from here is Play again (`watchTap`)
+        sleepPause(pb, info, due: now, at: now)
+        toast("Auto off. Good night.")
+        return true
+    }
+
+    /// Auto off's wait for input: 4 hours.
+    var autoOffAfter: TimeInterval {
+        var mins = 240
+        #if DEBUG
+        // Debug-build launch argument `-autoOffMinutesOverride N` (UI tests): this run only, never written to settings.
+        if UserDefaults.standard.object(forKey: "autoOffMinutesOverride") != nil { mins = UserDefaults.standard.integer(forKey: "autoOffMinutesOverride") }
+        #endif
+        return TimeInterval(mins * 60)
+    }
+
     /// The prototype's onTick: a started-over program that has caught up (`watchInfo`) goes back to live. Also marks a
     /// program started from its beginning watched on the server once it has played to 90%.
     func watchTick(at now: Date = .now) {
@@ -568,24 +619,13 @@ extension AppModel {
             } else if SpotOnAir.shared.started == nil {   // a spot on screen plays out first; the next tick after it stops
                 sleep = nil   // first, so no tick fires it twice
                 if left > -Self.sleepWarning {   // passed while not ticking (Home, picture in picture): a minute late is still honest
-                    // Paused by hand already: the pause stands, the toast says why nothing follows. Held for a call: a
-                    // plain pause from here on, or the call's end would play on after the good night. Late for a
-                    // started-over program that is over, live on another program by now (End of program armed in its
-                    // last second, a tick that came late): its own break holds, not the program live has moved on to.
-                    // Only for one that ended with the deadline, within 2 s: ended long before, it is not what the
-                    // viewer has been looking at. In a break the pause is the ordinary one, and that break holds.
-                    if pb.paused { playback?.held = false }
-                    else if pb.mode == .start, info.live, !info.isBreak, let kept = pb.slot,
-                            due.timeIntervalSince(pb.startedAt) <= min(kept.item.runtime, kept.duration) - pb.offset + 2 {
-                        playback?.offset += now.timeIntervalSince(pb.startedAt); playback?.startedAt = now; playback?.paused = true
-                    }
-                    else { togglePause(at: now) }
-                    if overlay != nil { hideBanner() }   // Program info is up: the pause's banner would be stranded under it
+                    sleepPause(pb, info, due: due, at: now)
                     toast("Sleep timer. Good night.")
                     return
                 }
             }
         }
+        if autoOffCheck(pb, info, at: now) { return }
         // Caught up (`watchInfo`) and a program is on: live from here, joined as a tune to what is on would (a kept
         // slot left behind must not come back when the clock gets to it), before the mark below reads the playback.
         // A break is left as it is: it reads live already, a mark still owed is reported in it, and the toast comes

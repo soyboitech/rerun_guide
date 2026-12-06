@@ -249,7 +249,7 @@ function connectPlex(m: AppModel, s: PlexServer, account: string | null = null) 
   const a = account ?? m.pendingToken
   if (a != null) Keychain.set(a, 'plexAccount')
   const addresses = s.addresses != null && s.addresses.length > 0 ? s.addresses : null
-  m.connect(new PlexClient(s.baseURL, s.accessToken, AppModel.deviceID, s.name),
+  m.connect(new PlexClient(s.baseURL, s.accessToken, AppModel.deviceID, s.name, 0, s.addresses?.find(x => x.url === s.baseURL)?.relay === true),
     new ServerConfig('plex', s.baseURL, s.name, null, addresses, s.id), s.accessToken)
   m.go('libraries')
 }

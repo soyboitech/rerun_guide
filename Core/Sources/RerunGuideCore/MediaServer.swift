@@ -14,6 +14,10 @@ let clientDevice: (platform: String, device: String) = {
     #endif
 }()
 
+/// The app's version for X-Plex-Version and the MediaBrowser `Version`, so a server's device list shows the build that
+/// is really talking to it. "1.0" covers a host with no version; under `swift test` it is the test runner's.
+let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+
 /// Every backend (Plex, Emby, Jellyfin, demo) implements this. The guide and player only ever see this protocol.
 public protocol MediaServer: Sendable {
     var kind: ServerKind { get }
@@ -64,6 +68,9 @@ public enum MediaServerError: Error, LocalizedError, Sendable {
     case http(Int, String)
     case invalidResponse(String)
     case notFound(String)
+    /// The server answered and said no (an account's limits, no stream for this device). The sentence is written for the
+    /// viewer and is the whole message.
+    case refused(String)
 
     public var errorDescription: String? {
         switch self {
@@ -71,6 +78,7 @@ public enum MediaServerError: Error, LocalizedError, Sendable {
         case .http(let code, _): return "Server returned \(code)"
         case .invalidResponse(let why): return "Unexpected response: \(why)"
         case .notFound(let what): return "Not found: \(what)"
+        case .refused(let why): return why
         }
     }
 }

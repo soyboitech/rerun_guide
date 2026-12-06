@@ -2,8 +2,11 @@ package com.rerunguide.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.CaptioningManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -114,12 +117,15 @@ data class Settings(
     val houseSpots: Boolean = true,
     /** Apple TV's Match frame rate and HDR; kept here in lock step (no Android row yet). */
     val matchContent: Boolean = false,
+    /** Auto off: after 4 hours without input the program pauses (`AppModel.autoOffCheck`). */
+    val autoOff: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject().put("crtLines", crtLines).put("autoScroll", autoScroll)
         .put("idleSeconds", idleSeconds).put("tuneMode", tuneMode.name).put("trailerBreaks", trailerBreaks)
         .put("maxBitrateKbps", maxBitrateKbps).putOpt("audioLanguage", audioLanguage).put("stationIdents", stationIdents)
         .put("attractMinutes", attractMinutes).put("subtitleMode", subtitleMode).putOpt("subtitleLanguage", subtitleLanguage)
         .put("screensaver", screensaver).put("houseSpots", houseSpots).put("matchContent", matchContent)
+        .put("autoOff", autoOff)
 
     companion object {
         fun fromJson(o: JSONObject): Settings {
@@ -140,6 +146,7 @@ data class Settings(
                 screensaver = o.stringOrNull("screensaver") ?: d.screensaver,
                 houseSpots = o.boolOrNull("houseSpots") ?: d.houseSpots,
                 matchContent = o.boolOrNull("matchContent") ?: d.matchContent,
+                autoOff = o.boolOrNull("autoOff") ?: d.autoOff,
             )
         }
     }
@@ -178,8 +185,12 @@ data class ServerConfig(
     /** Which server and account a cached library belongs to (`LibraryCache`): the Plex machine, or the address, plus the user. */
     val link: String get() = "${kind.rawValue}|${machineID ?: baseURL}|${userID ?: ""}"
 
+    /** ponytail: a list saved by an earlier build has no relay flag, so a link already on Plex Relay gets no relay cap
+     *  and reads " · Remote" until a sign-in or an address move saves the list again; fetch it from plex.tv once at
+     *  launch if relay viewers report stalls. */
     fun makeServer(token: String, deviceID: String, maxBitrateKbps: Int = 0): MediaServer = when (kind) {
-        ServerKind.plex -> PlexClient(baseURL, token, clientID = deviceID, serverName = name, maxBitrateKbps = maxBitrateKbps)
+        ServerKind.plex -> PlexClient(baseURL, token, clientID = deviceID, serverName = name, maxBitrateKbps = maxBitrateKbps,
+                                      relay = addresses?.firstOrNull { it.url == baseURL }?.relay == true)
         ServerKind.emby, ServerKind.jellyfin -> JellyfinClient(baseURL, token, userID = userID ?: "", deviceID = deviceID, kind = kind, serverName = name, maxBitrateKbps = maxBitrateKbps)
         ServerKind.demo -> DemoMediaServer()
     }
@@ -428,6 +439,10 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  that would rebuild the stage's spoken line (a live region), and TalkBack would read it all over the toast. */
     var sleep by mutableStateOf<Sleep?>(null)
     data class Sleep(val at: Instant, val minutes: Int, var warned: Boolean = false)
+    /** Auto off (`autoOffCheck`): the last press, tap, click, tune or return to the app (`noteInput`), and when the
+     *  one-minute warning went up since. Not Compose state: every touch writes it. */
+    var lastInput: Instant = Instant.now()
+    var autoOffWarnedAt: Instant? = null
     /** Start over: the VHS rewind on screen, from where the program was (see `tune()`). */
     var rewind by mutableStateOf<Rewind?>(null)
     /** `length`: how long the rewind plays (its counter runs back for 1.1 s, holds, and fades out by then). */
@@ -504,6 +519,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     var spotOverride = false
     /** Debug-only `attractMinutesOverride`: the attract delay for this run, never saved into settings. */
     var attractOverride: Int? = null
+    /** Debug-only `autoOffMinutesOverride`: Auto off's wait for this run (`autoOffAfter`), never saved into settings. */
+    var autoOffOverride: Int? = null
 
     /** Options menu rows (AppModel+Overlays' `OptionRow`; nested here because Kotlin extensions can't add types). */
     enum class OptionRow { profile, guide, movies, tv, favorites, search, goTo, channels, settings, theme }
@@ -534,6 +551,15 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         const val windowSpan: Double = 90 * 60.0
         /** How many 30-min pages Right can move the window ahead: the last one ends 24 hours past the current half hour. */
         const val maxWindowOffset = 45
+
+        /** The system's caption settings and accessibility requests (`captionsAlwaysOn`, `audioDescriptions`). */
+        private var captioning: CaptioningManager? = null
+        private var accessibility: AccessibilityManager? = null
+        /** The device's captions are on (its Accessibility settings, Captions): read as each program loads. */
+        val captionsAlwaysOn: Boolean get() = captioning?.isEnabled == true
+        /** The device asks for audio descriptions (Accessibility › Audio description, Android 13 and later): read as each
+         *  program loads. */
+        val audioDescriptions: Boolean get() = Build.VERSION.SDK_INT >= 33 && accessibility?.isAudioDescriptionRequested == true
 
         /** The device's language as the ISO 639-2 code servers use ("eng", "spa"). */
         val deviceLanguage: String
@@ -594,18 +620,22 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         defaults = context.getSharedPreferences("defaults", Context.MODE_PRIVATE)
         cacheDir = context.cacheDir
         noBackupDir = context.noBackupFilesDir
+        captioning = context.getSystemService(CaptioningManager::class.java)
+        accessibility = context.getSystemService(AccessibilityManager::class.java)
         persisted = Persisted.load()
         if (!applyLaunchArgs(launchArgs)) startFromSavedLink()
     }
 
     /** Test hooks, debug builds only (`adb shell am start … --ei tuneOverride N`), the Swift launch arguments:
-     *  `attractMinutesOverride N` shortens the attract-mode delay for a run (never persisted); `tuneOverride N` tunes to
-     *  channel N as soon as the lineup is built; `spotOverride true` opens with the spot; `themeOverride midnight` starts
-     *  every profile in that theme (persisted on the next save); `serversOverride N` opens the Plex server list with N
-     *  stand-in servers (never persisted). Returns true when it did, so the saved link is not started. */
+     *  `attractMinutesOverride N` shortens the attract-mode delay for a run (never persisted), `autoOffMinutesOverride N`
+     *  Auto off's wait (the same); `tuneOverride N` tunes to channel N as soon as the lineup is built; `spotOverride
+     *  true` opens with the spot; `themeOverride midnight` starts every profile in that theme (persisted on the next
+     *  save); `serversOverride N` opens the Plex server list with N stand-in servers (never persisted). Returns true
+     *  when it did, so the saved link is not started. */
     private fun applyLaunchArgs(args: Bundle?): Boolean {
         if (args == null) return false
         if (args.containsKey("attractMinutesOverride")) attractOverride = args.getInt("attractMinutesOverride")
+        if (args.containsKey("autoOffMinutesOverride")) autoOffOverride = args.getInt("autoOffMinutesOverride")
         if (args.containsKey("tuneOverride")) tuneOverride = args.getInt("tuneOverride")
         spotOverride = args.getBoolean("spotOverride")
         args.getString("themeOverride")?.let { raw ->
@@ -662,7 +692,16 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         set(v) { persisted = persisted.copy(settings = v); save() }
     fun updateSettings(change: (Settings) -> Settings) { settings = change(settings) }
 
-    val serverLabel: String get() = "${server?.serverName ?: ""} · ${server?.kind?.displayName ?: ""}"
+    val serverLabel: String get() = "${server?.serverName ?: ""} · ${server?.kind?.displayName ?: ""}" + plexRoute
+    /** " · Local", " · Remote" or " · Relay": the saved Plex address in use, as plex.tv listed it. Empty for another
+     *  server, or an address not in the list. */
+    private val plexRoute: String
+        get() {
+            val cfg = persisted.serverConfig
+            if (cfg == null || cfg.kind != ServerKind.plex || server?.kind != ServerKind.plex) return ""
+            val a = cfg.addresses?.firstOrNull { it.url == cfg.baseURL } ?: return ""
+            return if (a.relay == true) " · Relay" else if (a.local) " · Local" else " · Remote"
+        }
 
     fun isHidden(channelID: String): Boolean = profile.hiddenChannelIDs.contains(channelID)
     fun isFavorite(channelID: String): Boolean = profile.favoriteChannelIDs.contains(channelID)
@@ -770,8 +809,12 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     fun openOptions() { cancelTimer("idle"); closeEntry(); overlay = Overlay.options; focusIndex = 1 }
     fun openInfo(key: ProgramKey) { cancelTimer("idle"); cancelTimer("banner"); closeEntry(); overlay = Overlay.info(key); focusIndex = 0 }
 
+    /** Someone is there: Auto off starts its 4 hours again (`autoOffCheck`). */
+    fun noteInput() { lastInput = Instant.now() }
+
     /** Dispatch a remote press to whichever overlay/screen owns the remote right now. */
     fun press(cmd: RemoteCommand) {
+        noteInput()
         if (overlay == null && pressEntry(cmd)) return
         when (overlay) {
             Overlay.options -> return pressOptions(cmd)
@@ -800,6 +843,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  the Channels list page: the player's Up / Down change channels, the editor's fields end at Delete, which needs no
      *  confirmation, and the rest are short. */
     fun page(cmd: RemoteCommand) {
+        noteInput()
         if (overlay != null || editingField != null || portrait || (cmd != RemoteCommand.up && cmd != RemoteCommand.down)) return
         val d = if (cmd == RemoteCommand.down) 1 else -1
         if (screen == Screen.guide) guidePage(d)
@@ -878,6 +922,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  `.start` plays the slot beginning at `programStart` from its beginning. */
     fun tune(channelID: String, mode: Playback.Mode, programStart: Instant? = null, force: Boolean = false) {
         val ch = channel(channelID) ?: return
+        noteInput()
         val now = Instant.now()
         val onAir = slotOnAir(ch, now)
         val pb = if (mode == Playback.Mode.start && programStart != null) {
@@ -923,7 +968,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     fun trackSelection(tracks: List<MediaTrack>, itemID: String): TrackSelection {
         playback?.tracks?.takeIf { it.itemID == itemID }?.let { return it.selection }
         return TrackSelection.preferred(tracks, server?.kind, settings.audioLanguage, settings.subtitleMode,
-                                        settings.subtitleLanguage ?: deviceLanguage, deviceLanguage)
+                                        settings.subtitleLanguage ?: deviceLanguage, deviceLanguage,
+                                        captions = captionsAlwaysOn, audioDescription = audioDescriptions)
     }
 
     val lastChannel: Channel?

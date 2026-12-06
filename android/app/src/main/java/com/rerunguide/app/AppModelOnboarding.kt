@@ -186,7 +186,8 @@ private suspend fun AppModel.plexServer(url: String, account: String, serial: In
 /** `account`: the plex.tv account token, kept so a server that moves (new LAN or public address) can be found again. */
 private fun AppModel.connectPlex(s: PlexServer, account: String? = null) {
     (account ?: pendingToken)?.let { Keychain.set(it, "plexAccount") }
-    connect(PlexClient(s.baseURL, s.accessToken, clientID = AppModel.deviceID, serverName = s.name),
+    connect(PlexClient(s.baseURL, s.accessToken, clientID = AppModel.deviceID, serverName = s.name,
+                       relay = s.addresses.firstOrNull { it.url == s.baseURL }?.relay == true),
         ServerConfig(ServerKind.plex, s.baseURL, s.name, addresses = s.addresses.ifEmpty { null }, machineID = s.id), s.accessToken)
     go(Screen.libraries)
 }

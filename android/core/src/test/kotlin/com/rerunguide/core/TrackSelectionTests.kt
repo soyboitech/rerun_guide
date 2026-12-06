@@ -2,6 +2,7 @@ package com.rerunguide.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +70,47 @@ class TrackSelectionTests {
         assertEquals(TrackSelection.Subtitle.off, pick(tracks, ServerKind.emby, "off"))
         assertEquals(TrackSelection.Subtitle.auto, pick(tracks.take(1), ServerKind.emby, "on"))
         assertEquals("1", TrackSelection.preferred(tracks, ServerKind.emby, "eng", "off", "eng").audioID)
+    }
+
+    /** The device's closed captions on: subtitles on whatever the mode, Plex too, with an SDH track first in the
+     *  subtitle language (the server's flag, or "SDH" as a word in its title). */
+    @Test fun testCaptionsTurnSubtitlesOnWithSDHFirst() {
+        val sdh = MediaTrack("5", MediaTrack.Kind.subtitle, "eng", "English (SDH SUBRIP)")
+        val flagged = MediaTrack("6", MediaTrack.Kind.subtitle, "eng", "English CC", hearingImpaired = true)
+        fun captioned(t: List<MediaTrack>, server: ServerKind, mode: String, captions: Boolean) =
+            TrackSelection.preferred(t, server, null, mode, "eng", captions = captions).subtitle
+        assertEquals(track("5"), captioned(tracks + sdh + flagged, ServerKind.emby, "off", captions = true))
+        assertEquals(track("5"), captioned(tracks + sdh + flagged, ServerKind.plex, "forced", captions = true))
+        assertEquals(track("6"), captioned(tracks + flagged, ServerKind.emby, "off", captions = true))
+        assertEquals(track("4"), captioned(tracks, ServerKind.emby, "off", captions = true))   // no SDH track: the first full one
+        assertEquals(track("4"), captioned(tracks + sdh, ServerKind.emby, "on", captions = false))   // without captions, as before
+        assertEquals(TrackSelection.Subtitle.off, captioned(tracks + sdh, ServerKind.emby, "off", captions = false))
+        assertTrue(sdh.isHearingImpaired)
+        assertFalse(MediaTrack("7", MediaTrack.Kind.subtitle, "eng", "English (SDHC rip)").isHearingImpaired)
+    }
+
+    /** Audio in the chosen language is a main track, the server's default first, never a commentary or a description.
+     *  The device asking for audio descriptions takes a description track first, in the chosen language or else the
+     *  language of the program's default track. */
+    @Test fun testAudioSkipsCommentaryAndTakesDescriptionsWhenAsked() {
+        val a = listOf(MediaTrack("1", MediaTrack.Kind.audio, "eng", "Commentary with the director"),
+                       MediaTrack("2", MediaTrack.Kind.audio, "eng", "English (AC3 5.1)", isDefault = true),
+                       MediaTrack("3", MediaTrack.Kind.audio, "eng", "English Descriptive Audio"),
+                       MediaTrack("4", MediaTrack.Kind.audio, "spa", "Spanish"),
+                       MediaTrack("5", MediaTrack.Kind.audio, "spa", "Spanish (DVS)"))
+        fun audio(t: List<MediaTrack>, lang: String?, description: Boolean = false) =
+            TrackSelection.preferred(t, ServerKind.plex, lang, "off", "eng", audioDescription = description).audioID
+        assertEquals("2", audio(a, "eng"))
+        assertEquals("4", audio(a, "spa"))
+        val twoMain = listOf(MediaTrack("8", MediaTrack.Kind.audio, "eng", "English (AAC Stereo)"),
+                             MediaTrack("9", MediaTrack.Kind.audio, "eng", "English (AC3 5.1)", isDefault = true))
+        assertEquals("9", audio(twoMain, "eng"))                  // two main tracks: the server's default, not the first
+        assertNull(audio(a, null))                                // no language chosen: the server's default
+        assertNull(audio(listOf(a[0], a[2], a[3]), "eng"))        // only a commentary and a description: the server's default
+        assertEquals("3", audio(a, "eng", description = true))
+        assertEquals("5", audio(a, "spa", description = true))
+        assertEquals("3", audio(a, null, description = true))     // the default track's language
+        assertEquals("2", audio(a.take(2), "eng", description = true))   // none: the main track
+        assertNull(audio(a, "ger", description = true))
     }
 }

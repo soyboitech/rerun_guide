@@ -152,6 +152,7 @@ val AppModel.entryChannel: Channel? get() = channelEntry?.digits?.toIntOrNull()?
 /** A number key on the guide or the player with nothing over them: the box in the top-right corner collects up to
  *  three digits and tunes 2 s after the last one, at the third, or on OK. Digits do nothing anywhere else. */
 fun AppModel.pressDigit(d: Int) {
+    noteInput()
     if (overlay != null || editingField != null || trackMenu != null || (screen != Screen.guide && screen != Screen.watch)) return
     if (attracting) attractReset()   // the box wakes the screen instead of sitting on the screensaver
     val digits = (channelEntry?.takeIf { !it.missing }?.digits ?: "") + d
@@ -236,6 +237,7 @@ fun AppModel.enteredBackground() {
 fun AppModel.returnedToForeground() {
     if (!backgrounded) return
     backgrounded = false
+    noteInput()
     val pb = playback
     if (resumeAfterBackground && pb != null) { playback = pb.copy(paused = false, startedAt = Instant.now()); followEndOfProgram() }
     playback?.let { if (it.paused) playback = it.copy(startedAt = Instant.now()) }   // the reload below, or the address pick's, fetches a fresh stream, so Play needs no second one
@@ -570,6 +572,48 @@ fun AppModel.dropSubtitles(itemID: String) {
     toast("Couldn’t show subtitles for this one.")
 }
 
+/** The sleep timer's pause, Auto off's too, for a deadline `due`. Paused by hand already: the pause stands, the
+ *  caller's toast says why nothing follows. Held for a call: a plain pause from here on, or the call's end would
+ *  play on after the good night. Late for a started-over program that is over, live on another program by now
+ *  (End of program armed in its last second, a tick that came late): its own break holds, not the program live has
+ *  moved on to. Only for one that ended with the deadline, within 2 s: ended long before, it is not what the viewer
+ *  has been looking at. In a break the pause is the ordinary one, and that break holds. */
+private fun AppModel.sleepPause(pb: Playback, info: WatchInfo, due: Instant, now: Instant) {
+    val kept = pb.slot
+    if (pb.paused) playback = pb.copy(held = false)
+    else if (pb.mode == Playback.Mode.start && info.live && !info.isBreak && kept != null &&
+        due.secondsSince(pb.startedAt) <= minOf(kept.item.runtime, kept.duration) - pb.offset + 2)
+        playback = pb.copy(offset = pb.offset + now.secondsSince(pb.startedAt), startedAt = now, paused = true)
+    else togglePause(now)
+    if (overlay != null) hideBanner()   // Program info is up: the pause's banner would be stranded under it
+}
+
+/** Auto off: after 4 hours (`autoOffAfter`) with no input (`noteInput`) the program pauses, as the sleep timer pauses
+ *  it, the way a TV turns itself off, so a stream isn't left running all night. A toast a minute before asks whether
+ *  anyone is watching, and always comes first: a program that plays again with no input past the 4 hours (a call's
+ *  hold ending) gets its minute too. Only while it plays on screen: not paused or held, not away or in picture in
+ *  picture, whose ends count as input. A house spot plays out first. The server's stream isn't stopped: Play goes
+ *  on from there. True when it paused. */
+private fun AppModel.autoOffCheck(pb: Playback, info: WatchInfo, now: Instant): Boolean {
+    if (!settings.autoOff || pb.paused || backgrounded || pip ||
+        lastInput.plusSeconds(autoOffAfter).secondsSince(now) > AppModel.sleepWarning) return false
+    val warned = autoOffWarnedAt
+    if (warned == null || warned < lastInput) {
+        autoOffWarnedAt = now
+        toast(if (Platform.isTV) "Still watching? Press any button to keep the channel on."
+              else "Still watching? ${Platform.verb} anywhere to keep the channel on.")
+        return false
+    }
+    if (now.secondsSince(warned) < AppModel.sleepWarning || SpotOnAir.started != null) return false
+    autoOffWarnedAt = null   // a tap from here is Play again (`watchTap`)
+    sleepPause(pb, info, due = now, now = now)
+    toast("Auto off. Good night.")
+    return true
+}
+
+/** Auto off's wait for input: 4 hours, or the debug build's `autoOffMinutesOverride` for this run. */
+val AppModel.autoOffAfter: Double get() = (autoOffOverride ?: 240) * 60.0
+
 /** The prototype's onTick: a started-over program that has caught up (`watchInfo`) goes back to live. Also marks a
  *  program started from its beginning watched on the server once it has played to 90%. */
 fun AppModel.watchTick(at: Instant = Instant.now()) {
@@ -588,24 +632,13 @@ fun AppModel.watchTick(at: Instant = Instant.now()) {
         } else if (SpotOnAir.started == null) {   // a spot on screen plays out first; the next tick after it stops
             sleep = null   // first, so no tick fires it twice
             if (left > -AppModel.sleepWarning) {   // passed while not ticking: a minute late is still honest, later is dropped
-                // Paused by hand already: the pause stands, the toast says why nothing follows. Held for a call: a plain
-                // pause from here on, or the call's end would play on after the good night. Late for a started-over
-                // program that is over, live on another program by now (End of program armed in its last second, a
-                // tick that came late): its own break holds, not the program live has moved on to. Only for one that
-                // ended with the deadline, within 2 s: ended long before, it is not what the viewer has been looking
-                // at. In a break the pause is the ordinary one, and that break holds.
-                val kept = pb.slot
-                if (pb.paused) playback = pb.copy(held = false)
-                else if (pb.mode == Playback.Mode.start && info.live && !info.isBreak && kept != null &&
-                    due.secondsSince(pb.startedAt) <= minOf(kept.item.runtime, kept.duration) - pb.offset + 2)
-                    playback = pb.copy(offset = pb.offset + at.secondsSince(pb.startedAt), startedAt = at, paused = true)
-                else togglePause(at)
-                if (overlay != null) hideBanner()   // Program info is up: the pause's banner would be stranded under it
+                sleepPause(pb, info, due, at)
                 toast("Sleep timer. Good night.")
                 return
             }
         }
     }
+    if (autoOffCheck(pb, info, at)) return
     // Caught up (`watchInfo`) and a program is on: live from here, joined as a tune to what is on would (a kept
     // slot left behind must not come back when the clock gets to it), before the mark below reads the playback.
     // A break is left as it is: it reads live already, a mark still owed is reported in it, and the toast comes
