@@ -308,7 +308,7 @@ struct WatchScreen: View {
     }
 
     /// Fetch the stream for `key`: the program at the clock's offset, or for a break the first trailer the server has
-    /// (deterministic candidate, then up to 3 other movies on the channel); none → station card (url nil). A trailer
+    /// (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url nil). A trailer
     /// that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them.
     private func load(_ key: LoadKey?, skipSpot: Bool = false, tries: TrailerTries = TrailerTries()) async {
         guard let key, let ch = model.channel(key.channelID) else { return }
@@ -328,9 +328,7 @@ struct WatchScreen: View {
         if key.isBreak {
             model.playbackTracks = []
             if model.settings.trailerBreaks && ch.trailerBreaks {
-                let first = model.breakTrailerCandidate(ch, slot: key.slot)
-                let others = model.breakFilms(ch, slot: key.slot).filter { $0.id != first?.id }.prefix(3)
-                let candidates = [first].compactMap { $0 } + others
+                let candidates = model.breakTrailerCandidates(ch, slot: key.slot)
                 var tries = tries
                 while let m = tries.next(candidates) {
                     tries = tries.adding(m)

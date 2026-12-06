@@ -209,18 +209,20 @@ private fun PortraitTabs(modifier: Modifier) {
 @Composable
 internal fun OnNowRow(ch: Channel, slot: Slot, now: Instant, modifier: Modifier = Modifier, selected: Boolean = false, next: Slot? = null, onTap: () -> Unit) {
     val t = LocalTheme.current
-    val fav = LocalModel.current.isFavorite(ch.id)
+    val model = LocalModel.current
+    val fav = model.isFavorite(ch.id)
     val into = now.secondsSince(slot.start)
     val brk = into >= slot.item.runtime
     val minutes = (into / 60).toInt()
-    val line = "${t.heading(ch.name)} · " + if (brk) "Trailers until ${Clock.time(slot.end)}" else "$minutes min in"
+    val until = if (brk) "${if (model.breakTrails(ch, slot)) "Trailers" else "Station break"} until ${Clock.time(slot.end)}" else ""
+    val line = "${t.heading(ch.name)} · " + if (brk) until else "$minutes min in"
     val sub = if (selected) t.focusDim else t.dim
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).background(if (selected) t.focusBg else t.panel, t.pCell)
         .onTouch(onTap)
         .clearAndSetSemantics {
             role = Role.Button; this.selected = selected
             contentDescription = "Channel ${ch.number}, ${ch.name}${if (fav) ", favorite" else ""}. ${slot.item.displayTitle}. " +
-                (if (brk) "Trailers until ${Clock.time(slot.end)}" else "$minutes minutes in, of ${span(slot.duration)}") +
+                (if (brk) until else "$minutes minutes in, of ${span(slot.duration)}") +
                 (next?.let { ". Next at ${Clock.time(it.start)}, ${it.item.displayTitle}" } ?: "")
         }
         .padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -520,7 +522,7 @@ private fun ProgramInfo(key: ProgramKey) {
     val chip = when (st) { ProgramStatus.later -> "Later · ${Clock.time(slot.start)}"; ProgramStatus.past -> "Earlier"; else -> "On now" }
     val whenText = when (st) {
         ProgramStatus.live -> "${(now.secondsSince(slot.start) / 60).toInt()} min in"
-        ProgramStatus.`break` -> "Trailers until ${Clock.time(slot.end)}"
+        ProgramStatus.`break` -> "${if (model.breakTrails(ch, slot)) "Trailers" else "Station break"} until ${Clock.time(slot.end)}"
         ProgramStatus.later -> Clock.startsIn(slot.start.secondsSince(now))
         else -> "Aired earlier tonight"
     }

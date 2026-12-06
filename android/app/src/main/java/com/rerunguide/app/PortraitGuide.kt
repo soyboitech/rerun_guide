@@ -183,7 +183,7 @@ fun AppModel.tapPortrait(k: ProgramKey) {
 fun AppModel.portraitLabel(ch: Channel, s: Slot, now: Instant): String {
     val whenText = when (status(s, now)) {
         ProgramStatus.live -> "On now, ${(now.secondsSince(s.start) / 60).toInt()} minutes in"
-        ProgramStatus.`break` -> "On now, trailers until ${Clock.time(s.end)}"
+        ProgramStatus.`break` -> "On now, ${if (breakTrails(ch, s)) "trailers" else "station break"} until ${Clock.time(s.end)}"
         ProgramStatus.later -> "Later"
         else -> "Earlier"
     }
@@ -459,7 +459,7 @@ private fun PortraitCell(ch: Channel, slot: Slot, l: Instant, r: Instant, contL:
     val fill = if (live && !t.mm) (now.secondsSince(l) / r.secondsSince(l)).coerceIn(0.0, 1.0).toFloat() else 0f
     val sc = if (focused) t.focusDim else t.dim
     val sub = when {
-        st == ProgramStatus.`break` -> "Trailers until ${Clock.time(slot.end)}"
+        st == ProgramStatus.`break` -> "${if (model.breakTrails(ch, slot)) "Trailers" else "Break"} until ${Clock.time(slot.end)}"   // "Station break until 10:30" would lose its time
         else -> item.withNewTag(when {
             item.kind == MediaItem.Kind.movie -> (if (t.mm) listOf("MOVIE", item.year?.toString()) else listOf(item.year?.toString(), "${(item.runtime / 60).toInt()} min"))
                 .filterNotNull().joinToString(" · ")

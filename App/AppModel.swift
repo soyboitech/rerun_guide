@@ -219,9 +219,11 @@ final class AppModel {
     // server + library
     var server: (any MediaServer)? = nil
     var persisted = Persisted()
-    var library: [MediaItem] = [] { didSet { movies = library.filter { $0.kind == .movie }; searchIndex = nil } }
+    var library: [MediaItem] = [] { didSet { movies = library.filter { $0.kind == .movie }; kidsMovies = movies.filter(Self.isKidsFilm); searchIndex = nil } }
     /// The library's films, for trailer breaks on a channel without its own (`breakTrailerCandidate` runs per tick).
     @ObservationIgnored private var movies: [MediaItem] = []
+    /// Those made for children (`isKidsFilm`): after a kids' program such a break trails only these.
+    @ObservationIgnored private var kidsMovies: [MediaItem] = []
     var librarySections: [LibrarySection] = []
     /// Every channel, sorted by number, hidden ones included.
     var channels: [Channel] = [] { didSet { dayCache = [:] } }
@@ -916,12 +918,51 @@ final class AppModel {
     }
     /// The movie whose trailer fills a break on `channel` after `slot`. Deterministic (channel + slot start) so the guide's
     /// preview window and the player agree. Whether the server actually has a trailer for it is only known at playback.
-    func breakTrailerCandidate(_ channel: Channel, slot: Slot) -> MediaItem? {
-        var pool = breakFilms(channel, slot: slot)
-        if pool.isEmpty { pool = movies.filter { $0.id != slot.item.id } }
-        guard !pool.isEmpty else { return nil }
-        let h = StableHash.fnv1a("\(channel.id)|\(Int(slot.start.timeIntervalSince1970))")
-        return pool[Int(h % UInt64(pool.count))]
+    func breakTrailerCandidate(_ channel: Channel, slot: Slot) -> MediaItem? { breakTrailerCandidates(channel, slot: slot).first }
+
+    /// Whether a break after `slot` on `channel` tries trailers: trailer breaks on, and a film to try. If not it is the
+    /// station card, and the guide says Station break (or Break, short of room) where it would say Trailers.
+    func breakTrails(_ channel: Channel, slot: Slot) -> Bool {
+        settings.trailerBreaks && channel.trailerBreaks && breakTrailerCandidate(channel, slot: slot) != nil
+    }
+
+    /// The films a break tries in turn when a trailer is missing or won't start: that one, then up to three more. On a
+    /// film channel they follow it among the channel's films. A channel without films draws on the library, spread over
+    /// it (neighbours often share a library section, and its lack of trailers), and after a kids' program on its films
+    /// for kids: none if it has none, so the station card.
+    func breakTrailerCandidates(_ channel: Channel, slot: Slot) -> [MediaItem] {
+        var pool = breakFilms(channel, slot: slot), step = 1
+        if pool.isEmpty {
+            pool = (Self.isKidsProgram(slot.item) ? kidsMovies : movies).filter { $0.id != slot.item.id }
+            step = max(1, pool.count / 4)   // the four a quarter apart (the library holds each film once)
+        }
+        guard !pool.isEmpty else { return [] }
+        let start = Int(StableHash.fnv1a("\(channel.id)|\(Int(slot.start.timeIntervalSince1970))") % UInt64(pool.count))
+        var out: [MediaItem] = []
+        for k in 0..<pool.count {
+            let m = pool[(start + k * step) % pool.count]
+            if !out.contains(where: { $0.id == m.id }) { out.append(m) }   // the holiday channel can air a film twice a day
+            if out.count == 4 { break }
+        }
+        return out
+    }
+
+    /// Made for children, as a break after it counts a program: tagged Children or Kids, or rated TV-Y or TV-Y7.
+    /// (`ChannelBuilder.isForKids` also takes Family, TV-G and PG cartoons, so grown-up sitcoms.)
+    private static func isKidsProgram(_ item: MediaItem) -> Bool {
+        item.genres.contains { ["children", "kids"].contains($0.lowercased()) }
+            || ["TV-Y", "TV-Y7", "TV-Y7-FV"].contains(item.contentRating?.uppercased() ?? "")
+    }
+
+    /// A film whose trailer may follow a kids' program: tagged Children, Kids or Family, rated G, TV-G, TV-Y or TV-Y7, or a
+    /// cartoon rated PG or TV-PG. Never one rated R or TV-MA, or for ages 12 and up (PG-13, TV-14, gb/15, FSK-16); and a
+    /// cartoon with no rating, or another country's, needs one of those tags.
+    private static func isKidsFilm(_ m: MediaItem) -> Bool {
+        let r = m.contentRating?.uppercased() ?? "", g = Set(m.genres.map { $0.lowercased() })
+        let ages = r.split(whereSeparator: { !$0.isASCII || !$0.isNumber }).map { Int($0) ?? .max }
+        if r == "R" || r == "TV-MA" || ages.contains(where: { $0 >= 12 }) { return false }
+        return !g.isDisjoint(with: ["children", "kids", "family"]) || ["G", "TV-G", "TV-Y", "TV-Y7", "TV-Y7-FV"].contains(r)
+            || (g.contains("animation") && ["PG", "TV-PG"].contains(r))
     }
 
     /// The films a break on `channel` after `slot` can trail: the channel's own, but not the one that just played. On the

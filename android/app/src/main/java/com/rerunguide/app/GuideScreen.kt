@@ -235,7 +235,7 @@ internal class GuideInfo(model: AppModel, val key: ProgramKey, pr: ChannelSlot, 
     val desc get() = slot.item.overview ?: ""
     val statusText: String get() = when (st) {
         ProgramStatus.live -> "${(elapsed / 60).toInt()} min in"
-        ProgramStatus.`break` -> (if (bOn) "Trailers until " else "Station break until ") + Clock.time(slot.end)
+        ProgramStatus.`break` -> (if (trailer != null) "Trailers until " else "Station break until ") + Clock.time(slot.end)
         ProgramStatus.later -> Clock.startsIn(-elapsed)
         ProgramStatus.past -> "Aired earlier"
     }
@@ -243,11 +243,11 @@ internal class GuideInfo(model: AppModel, val key: ProgramKey, pr: ChannelSlot, 
         ProgramStatus.live -> "ON NOW"; ProgramStatus.`break` -> "BREAK"; ProgramStatus.later -> "LATER"; ProgramStatus.past -> "ENDED"
     }
     val pvKind get() = if (brk) "BREAK" else "LIVE"
-    val pvKicker get() = if (brk) (if (bOn) "Coming attractions" else "Station break") else "Now playing"
+    val pvKicker get() = if (brk) (if (trailer != null) "Coming attractions" else "Station break") else "Now playing"
     val pvTitle: String get() = if (brk) (if (bOn) trailer?.title ?: ch.name else ch.name) else cur.item.displayTitle
     val pvSub: String get() {
         if (brk) {
-            val what = if (bOn) "Trailer" + (trailer?.year?.let { ", $it" } ?: "") else "Channel ${ch.number}"
+            val what = if (trailer != null) "Trailer" + (trailer.year?.let { ", $it" } ?: "") else "Channel ${ch.number}"
             return what + (next?.let { " · ${it.item.displayTitle} at ${Clock.time(it.start)}" } ?: "")
         }
         return if (cur.item.kind == MediaItem.Kind.movie) cur.item.year?.toString() ?: "" else "“${cur.item.title}”"

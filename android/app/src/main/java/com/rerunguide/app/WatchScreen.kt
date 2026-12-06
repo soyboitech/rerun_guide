@@ -433,7 +433,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
 private val MediaItem.titleYear get() = title + (year?.let { " ($it)" } ?: "")
 
 /** Fetch the stream for `key`: the program at the clock's offset, or for a break the first trailer the server has
- *  (deterministic candidate, then up to 3 other movies on the channel); none → station card (url null). A trailer
+ *  (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url null). A trailer
  *  that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them. */
 private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: LoadKey?, skipSpot: Boolean = false, tries: TrailerTries = TrailerTries()) {
     if (key == null) return
@@ -454,9 +454,7 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
     if (key.isBreak) {
         model.playbackTracks = emptyList()
         if (model.settings.trailerBreaks && ch.trailerBreaks) {
-            val first = model.breakTrailerCandidate(ch, key.slot)
-            val others = model.breakFilms(ch, key.slot).filter { it.id != first?.id }.take(3)
-            val candidates = listOfNotNull(first) + others
+            val candidates = model.breakTrailerCandidates(ch, key.slot)
             var t = tries
             while (true) {
                 val m = t.next(candidates) ?: break

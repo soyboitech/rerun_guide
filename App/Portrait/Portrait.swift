@@ -118,7 +118,8 @@ struct OnNowRow: View {
 
     var body: some View {
         let into = now.timeIntervalSince(slot.start), brk = into >= slot.item.runtime
-        let line = "\(t.heading(ch.name)) · " + (brk ? "Trailers until \(Clock.time(slot.end))" : "\(Int(into / 60)) min in")
+        let until = brk ? "\(model.breakTrails(ch, slot: slot) ? "Trailers" : "Station break") until \(Clock.time(slot.end))" : ""
+        let line = "\(t.heading(ch.name)) · " + (brk ? until : "\(Int(into / 60)) min in")
         HStack(spacing: 12) {
             Text(String(ch.number)).font(t.pBody(15, .heavy, .subheadline)).monospacedDigit().foregroundStyle(selected ? t.focusInk : t.accent)
                 .frame(minWidth: 24, alignment: .trailing)
@@ -143,7 +144,7 @@ struct OnNowRow: View {
         .background(RoundedRectangle(cornerRadius: t.id == .midnight ? 0 : 12).fill(selected ? t.focusBg : t.panel))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Channel \(ch.number), \(ch.name)\(model.isFavorite(ch.id) ? ", favorite" : ""). \(slot.item.displayTitle). " + (brk ? "Trailers until \(Clock.time(slot.end))" : "\(Int(into / 60)) minutes in, of \(Self.span(slot.duration))")
+        .accessibilityLabel("Channel \(ch.number), \(ch.name)\(model.isFavorite(ch.id) ? ", favorite" : ""). \(slot.item.displayTitle). " + (brk ? until : "\(Int(into / 60)) minutes in, of \(Self.span(slot.duration))")
                             + (next.map { ". Next at \(Clock.time($0.start)), \($0.item.displayTitle)" } ?? ""))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
@@ -500,7 +501,7 @@ private struct ProgramInfo: View {
             let chip: String = switch st { case .live, .break: "On now"; case .later: "Later · \(Clock.time(slot.start))"; case .past: "Earlier" }
             let when: String = switch st {
             case .live: "\(Int(now.timeIntervalSince(slot.start) / 60)) min in"
-            case .break: "Trailers until \(Clock.time(slot.end))"
+            case .break: "\(model.breakTrails(ch, slot: slot) ? "Trailers" : "Station break") until \(Clock.time(slot.end))"
             case .later: Clock.startsIn(slot.start.timeIntervalSince(now))
             case .past: "Aired earlier tonight"
             }

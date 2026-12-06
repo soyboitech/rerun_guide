@@ -348,7 +348,7 @@ interface Job { active: boolean }
 
 /**
  * Fetch the stream for `key`: the program at the clock's offset, or for a break the first trailer the server has
- * (deterministic candidate, then up to 3 other movies on the channel); none → station card (url null). A trailer that
+ * (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url null). A trailer that
  * fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them. Its result is
  * dropped once `job` is inactive (the Kotlin coroutine's cancellation).
  */
@@ -371,9 +371,7 @@ async function load(model: AppModel, loaded: MutableState<Loaded | null>, key: L
   if (key.isBreak) {
     model.playbackTracks = []
     if (model.settings.trailerBreaks && ch.trailerBreaks) {
-      const first = model.breakTrailerCandidate(ch, key.slot)
-      const others = model.breakFilms(ch, key.slot).filter(it => it.id !== first?.id).slice(0, 3)
-      const candidates = (first != null ? [first] : []).concat(others)
+      const candidates = model.breakTrailerCandidates(ch, key.slot)
       let t = tries
       for (;;) {
         const m = t.next(candidates)

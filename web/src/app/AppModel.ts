@@ -491,6 +491,8 @@ export class AppModel {
   private libraryState: readonly MediaItem[] = []
   /** The library's films, kept with it: trailer breaks on a channel with none of its own pick from these. */
   private movies: readonly MediaItem[] = []
+  /** Those made for children (`isKidsFilm`): after a kids' program such a break trails only these. */
+  private kidsMovies: readonly MediaItem[] = []
   librarySections: readonly LibrarySection[] = []
   private channelsState: readonly Channel[] = []
   /** Lineup days by the day's start: a channel's day depends on the channels scheduled before it (nothing airs on two at
@@ -837,7 +839,12 @@ export class AppModel {
   }
 
   get library(): readonly MediaItem[] { return this.libraryState }
-  set library(v: readonly MediaItem[]) { this.libraryState = v; this.movies = v.filter(it => it.kind === 'movie'); this.searchIndex = null }
+  set library(v: readonly MediaItem[]) {
+    this.libraryState = v
+    this.movies = v.filter(it => it.kind === 'movie')
+    this.kidsMovies = this.movies.filter(AppModel.isKidsFilm)
+    this.searchIndex = null
+  }
   /** Every channel, sorted by number, hidden ones included. */
   get channels(): readonly Channel[] { return this.channelsState }
   set channels(v: readonly Channel[]) { this.channelsState = v; this.dayCache = new Map() }
@@ -1231,12 +1238,45 @@ export class AppModel {
   }
   /** The movie whose trailer fills a break on `channel` after `slot`. Deterministic (channel + slot start) so the guide's
    *  preview window and the player agree. Whether the server actually has a trailer for it is only known at playback. */
-  breakTrailerCandidate(channel: Channel, slot: Slot): MediaItem | null {
+  breakTrailerCandidate(channel: Channel, slot: Slot): MediaItem | null { return this.breakTrailerCandidates(channel, slot)[0] ?? null }
+
+  /** The films a break tries in turn when a trailer is missing or won't start: that one, then up to three more. On a
+   *  film channel they follow it among the channel's films. A channel without films draws on the library, spread over
+   *  it (neighbours often share a library section, and its lack of trailers), and after a kids' program on its films
+   *  for kids: none if it has none, so the station card. */
+  breakTrailerCandidates(channel: Channel, slot: Slot): MediaItem[] {
     let pool = this.breakFilms(channel, slot)
-    if (pool.length === 0) pool = this.movies.filter(it => it.id !== slot.item.id)
-    if (pool.length === 0) return null
-    const h = StableHash.fnv1a(`${channel.id}|${Math.floor(slot.start)}`)
-    return pool[Number(h % BigInt(pool.length))]
+    let step = 1
+    if (pool.length === 0) {
+      pool = (AppModel.isKidsProgram(slot.item) ? this.kidsMovies : this.movies).filter(it => it.id !== slot.item.id)
+      step = Math.max(1, Math.floor(pool.length / 4))   // the four a quarter apart (the library holds each film once)
+    }
+    if (pool.length === 0) return []
+    const start = Number(StableHash.fnv1a(`${channel.id}|${Math.floor(slot.start)}`) % BigInt(pool.length))
+    const out: MediaItem[] = []
+    for (let k = 0; k < pool.length && out.length < 4; k++) {
+      const m = pool[(start + k * step) % pool.length]
+      if (!out.some(it => it.id === m.id)) out.push(m)   // the holiday channel can air a film twice a day
+    }
+    return out
+  }
+
+  /** Made for children, as a break after it counts a program: tagged Children or Kids, or rated TV-Y or TV-Y7.
+   *  (`ChannelBuilder.isForKids` also takes Family, TV-G and PG cartoons, so grown-up sitcoms.) */
+  private static isKidsProgram(item: MediaItem): boolean {
+    return item.genres.some(g => g.toLowerCase() === 'children' || g.toLowerCase() === 'kids')
+      || ['TV-Y', 'TV-Y7', 'TV-Y7-FV'].indexOf(item.contentRating?.toUpperCase() ?? '') >= 0
+  }
+
+  /** A film whose trailer may follow a kids' program: tagged Children, Kids or Family, rated G, TV-G, TV-Y or TV-Y7, or a
+   *  cartoon rated PG or TV-PG. Never one rated R or TV-MA, or for ages 12 and up (PG-13, TV-14, gb/15, FSK-16); and a
+   *  cartoon with no rating, or another country's, needs one of those tags. */
+  private static isKidsFilm(m: MediaItem): boolean {
+    const r = m.contentRating?.toUpperCase() ?? ''
+    const g = m.genres.map(it => it.toLowerCase())
+    if (r === 'R' || r === 'TV-MA' || (r.match(/[0-9]+/g) ?? []).some(n => Number(n) >= 12)) return false
+    return g.some(it => it === 'children' || it === 'kids' || it === 'family') || ['G', 'TV-G', 'TV-Y', 'TV-Y7', 'TV-Y7-FV'].indexOf(r) >= 0
+      || (g.indexOf('animation') >= 0 && (r === 'PG' || r === 'TV-PG'))
   }
 
   /** The films a break on `channel` after `slot` can trail: the channel's own, but not the one that just played. On the

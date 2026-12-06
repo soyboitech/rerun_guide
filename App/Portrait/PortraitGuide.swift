@@ -111,7 +111,7 @@ extension AppModel {
     func portraitLabel(_ ch: Channel, _ s: Slot, at now: Date) -> String {
         let when: String = switch status(s, at: now) {
         case .live: "On now, \(Int(now.timeIntervalSince(s.start) / 60)) minutes in"
-        case .break: "On now, trailers until \(Clock.time(s.end))"
+        case .break: "On now, \(breakTrails(ch, slot: s) ? "trailers" : "station break") until \(Clock.time(s.end))"
         case .later: "Later"
         case .past: "Earlier"
         }
@@ -411,7 +411,7 @@ private struct TrackRows: View, Equatable {
                             let l = max(s.start, ws), r = min(s.end, we)
                             let x = CGFloat(l.timeIntervalSince(ws) / block) * slotW, w = CGFloat(r.timeIntervalSince(l) / block) * slotW
                             let k = ProgramKey(channelID: ch.id, start: s.start)
-                            PortraitCell(slot: s, l: l, r: r, contL: s.start < ws, now: now, focused: gf == k, width: max(0, w - 6))
+                            PortraitCell(ch: ch, slot: s, l: l, r: r, contL: s.start < ws, now: now, focused: gf == k, width: max(0, w - 6))
                                 .frame(width: max(0, w - 6), height: rowH - 4)
                                 .onTapGesture { tap(k) }
                                 .accessibilityLabel(model.portraitLabel(ch, s, at: now))
@@ -440,15 +440,16 @@ private struct TrackRows: View, Equatable {
 /// One program: title and sub, elapsed fill while it's on (Late Show), the focus colors on the selected channel's.
 /// A cell that starts left of the view keeps its title at the view's edge until the cell is too narrow to hold it.
 private struct PortraitCell: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.theme) private var t
-    let slot: Slot, l: Date, r: Date, contL: Bool, now: Date, focused: Bool, width: CGFloat
+    let ch: Channel, slot: Slot, l: Date, r: Date, contL: Bool, now: Date, focused: Bool, width: CGFloat
 
     var body: some View {
         let lead: CGFloat = contL ? 24 : 10, room = width - lead - 10
         let st = GuideGenerator.status(of: slot, at: now), live = st == .live || st == .break, item = slot.item
         let fill: CGFloat = live && !t.mm ? max(0, min(1, now.timeIntervalSince(l) / r.timeIntervalSince(l))) : 0
         let sc = focused ? t.focusDim : t.dim
-        let sub = st == .break ? "Trailers until \(Clock.time(slot.end))"
+        let sub = st == .break ? "\(model.breakTrails(ch, slot: slot) ? "Trailers" : "Break") until \(Clock.time(slot.end))"   // "Station break until 10:30" would lose its time
             : item.withNewTag(item.kind == .movie ? (t.mm ? ["MOVIE", item.year.map(String.init)] : [item.year.map(String.init), "\(Int(item.runtime / 60)) min"]).compactMap { $0 }.joined(separator: " · ")
                               : t.mm ? "“\(item.title)”" : item.title, at: now)
         let base = focused ? t.focusBg : live ? t.liveCell : t.cell, fillColor = focused ? t.focusFill : t.line

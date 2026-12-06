@@ -104,7 +104,8 @@ function GuideContent(props: { now: Instant }) {
 
 // MARK: - View model (port of the prototype vGuide's `gi`)
 
-class GuideInfo {
+/** Kotlin `internal`: exported for the tests. */
+export class GuideInfo {
   readonly ch: Channel
   readonly slot: Slot
   readonly st: ProgramStatus
@@ -141,7 +142,7 @@ class GuideInfo {
   get statusText(): string {
     switch (this.st) {
       case 'live': return `${Math.trunc(this.elapsed / 60)} min in`
-      case 'break': return (this.bOn ? 'Trailers until ' : 'Station break until ') + Clock.time(this.slot.end)
+      case 'break': return (this.trailer != null ? 'Trailers until ' : 'Station break until ') + Clock.time(this.slot.end)
       case 'later': return Clock.startsIn(-this.elapsed)
       case 'past': return 'Aired earlier'
     }
@@ -155,14 +156,14 @@ class GuideInfo {
     }
   }
   get pvKind(): string { return this.brk ? 'BREAK' : 'LIVE' }
-  get pvKicker(): string { return this.brk ? (this.bOn ? 'Coming attractions' : 'Station break') : 'Now playing' }
+  get pvKicker(): string { return this.brk ? (this.trailer != null ? 'Coming attractions' : 'Station break') : 'Now playing' }
   get pvTitle(): string {
     return this.brk ? (this.bOn ? this.trailer?.title ?? this.ch.name : this.ch.name) : this.cur.item.displayTitle
   }
   get pvSub(): string {
     if (this.brk) {
       const year = this.trailer?.year
-      const what = this.bOn ? 'Trailer' + (year != null ? `, ${year}` : '') : `Channel ${this.ch.number}`
+      const what = this.trailer != null ? 'Trailer' + (year != null ? `, ${year}` : '') : `Channel ${this.ch.number}`
       return what + (this.next != null ? ` · ${this.next.item.displayTitle} at ${Clock.time(this.next.start)}` : '')
     }
     return this.cur.item.kind === 'movie' ? (this.cur.item.year != null ? String(this.cur.item.year) : '') : `“${this.cur.item.title}”`

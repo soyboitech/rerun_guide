@@ -110,7 +110,7 @@ private struct GuideContent: View {
     var statusText: String {
         switch st {
         case .live: "\(Int(elapsed / 60)) min in"
-        case .break: (bOn ? "Trailers until " : "Station break until ") + Clock.time(slot.end)
+        case .break: (trailer != nil ? "Trailers until " : "Station break until ") + Clock.time(slot.end)
         case .later: Clock.startsIn(-elapsed)
         case .past: "Aired earlier"
         }
@@ -119,11 +119,11 @@ private struct GuideContent: View {
         switch st { case .live: "ON NOW"; case .break: "BREAK"; case .later: "LATER"; case .past: "ENDED" }
     }
     var pvKind: String { brk ? "BREAK" : "LIVE" }
-    var pvKicker: String { brk ? (bOn ? "Coming attractions" : "Station break") : "Now playing" }
+    var pvKicker: String { brk ? (trailer != nil ? "Coming attractions" : "Station break") : "Now playing" }
     var pvTitle: String { brk ? (bOn ? trailer?.title ?? ch.name : ch.name) : cur.item.displayTitle }
     var pvSub: String {
         if brk {
-            let what = bOn ? "Trailer" + (trailer?.year.map { ", \($0)" } ?? "") : "Channel \(ch.number)"
+            let what = trailer != nil ? "Trailer" + (trailer?.year.map { ", \($0)" } ?? "") : "Channel \(ch.number)"
             return what + (next.map { " · \($0.item.displayTitle) at \(Clock.time($0.start))" } ?? "")
         }
         return cur.item.kind == .movie ? cur.item.year.map(String.init) ?? "" : "“\(cur.item.title)”"

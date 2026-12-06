@@ -85,6 +85,9 @@ data class Profile(
     }
 }
 
+/** The numbers in a content rating, such as the 15 in gb/15: a film for kids has none of 12 or more. */
+private val ratingNumber = Regex("[0-9]+")
+
 /** Which channels the guide shows. */
 enum class GuideFilter { all, movies, tv, favorites }
 /** The guide's title after "Rerun Guide · "; null for every channel. */
@@ -347,9 +350,11 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     private var libraryState by mutableStateOf<List<MediaItem>>(emptyList())
     var library: List<MediaItem>
         get() = libraryState
-        set(v) { libraryState = v; movies = v.filter { it.kind == MediaItem.Kind.movie }; searchIndex = null }
+        set(v) { libraryState = v; movies = v.filter { it.kind == MediaItem.Kind.movie }; kidsMovies = movies.filter { isKidsFilm(it) }; searchIndex = null }
     /** The library's films, kept with it: trailer breaks on a channel with none of its own pick from these. */
     private var movies: List<MediaItem> = emptyList()
+    /** Those made for children (`isKidsFilm`): after a kids' program such a break trails only these. */
+    private var kidsMovies: List<MediaItem> = emptyList()
     var librarySections by mutableStateOf<List<LibrarySection>>(emptyList())
     private var channelsState by mutableStateOf<List<Channel>>(emptyList())
     /** Every channel, sorted by number, hidden ones included. */
@@ -1087,12 +1092,49 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     }
     /** The movie whose trailer fills a break on `channel` after `slot`. Deterministic (channel + slot start) so the guide's
      *  preview window and the player agree. Whether the server actually has a trailer for it is only known at playback. */
-    fun breakTrailerCandidate(channel: Channel, slot: Slot): MediaItem? {
+    fun breakTrailerCandidate(channel: Channel, slot: Slot): MediaItem? = breakTrailerCandidates(channel, slot).firstOrNull()
+
+    /** Whether a break after `slot` on `channel` tries trailers: trailer breaks on, and a film to try. If not it is the
+     *  station card, and the guide says Station break (or Break, short of room) where it would say Trailers. */
+    fun breakTrails(channel: Channel, slot: Slot): Boolean =
+        settings.trailerBreaks && channel.trailerBreaks && breakTrailerCandidate(channel, slot) != null
+
+    /** The films a break tries in turn when a trailer is missing or won't start: that one, then up to three more. On a
+     *  film channel they follow it among the channel's films. A channel without films draws on the library, spread over
+     *  it (neighbours often share a library section, and its lack of trailers), and after a kids' program on its films
+     *  for kids: none if it has none, so the station card. */
+    fun breakTrailerCandidates(channel: Channel, slot: Slot): List<MediaItem> {
         var pool = breakFilms(channel, slot)
-        if (pool.isEmpty()) pool = movies.filter { it.id != slot.item.id }
-        if (pool.isEmpty()) return null
-        val h = StableHash.fnv1a("${channel.id}|${slot.start.epochSecond}")
-        return pool[(h % pool.size.toULong()).toInt()]
+        var step = 1
+        if (pool.isEmpty()) {
+            pool = (if (isKidsProgram(slot.item)) kidsMovies else movies).filter { it.id != slot.item.id }
+            step = maxOf(1, pool.size / 4)   // the four a quarter apart (the library holds each film once)
+        }
+        if (pool.isEmpty()) return emptyList()
+        val start = (StableHash.fnv1a("${channel.id}|${slot.start.epochSecond}") % pool.size.toULong()).toInt()
+        val out = mutableListOf<MediaItem>()
+        for (k in pool.indices) {
+            val m = pool[(start + k * step) % pool.size]
+            if (out.none { it.id == m.id }) out += m   // the holiday channel can air a film twice a day
+            if (out.size == 4) break
+        }
+        return out
+    }
+
+    /** Made for children, as a break after it counts a program: tagged Children or Kids, or rated TV-Y or TV-Y7.
+     *  (`ChannelBuilder.isForKids` also takes Family, TV-G and PG cartoons, so grown-up sitcoms.) */
+    private fun isKidsProgram(item: MediaItem): Boolean =
+        item.genres.any { it.lowercase() in setOf("children", "kids") } || item.contentRating?.uppercase() in setOf("TV-Y", "TV-Y7", "TV-Y7-FV")
+
+    /** A film whose trailer may follow a kids' program: tagged Children, Kids or Family, rated G, TV-G, TV-Y or TV-Y7, or a
+     *  cartoon rated PG or TV-PG. Never one rated R or TV-MA, or for ages 12 and up (PG-13, TV-14, gb/15, FSK-16); and a
+     *  cartoon with no rating, or another country's, needs one of those tags. */
+    private fun isKidsFilm(m: MediaItem): Boolean {
+        val r = m.contentRating?.uppercase() ?: ""
+        val g = m.genres.map { it.lowercase() }.toSet()
+        if (r == "R" || r == "TV-MA" || ratingNumber.findAll(r).any { (it.value.toIntOrNull() ?: Int.MAX_VALUE) >= 12 }) return false
+        return g.any { it in setOf("children", "kids", "family") } || r in setOf("G", "TV-G", "TV-Y", "TV-Y7", "TV-Y7-FV")
+            || ("animation" in g && r in setOf("PG", "TV-PG"))
     }
 
     /** The films a break on `channel` after `slot` can trail: the channel's own, but not the one that just played. On the
