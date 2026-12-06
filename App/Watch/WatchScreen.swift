@@ -114,6 +114,18 @@ struct WatchScreen: View {
             // Nor for a stream a skip's reload is replacing: asking the server for the next one is what ended it.
             guard !model.backgrounded, model.server != nil, let l = loaded, l.url != nil, l.key == key, l.url == url,
                   seek == nil || seek != replacing else { return }
+            // HDR the TV can't show just now, though the device says it can: Plex tone-maps from here on, and the program
+            // loads once more (a trailer goes on to the next one below). Refused again, or another server: on below like any
+            // failure, so a picked subtitle is dropped for one more try before the error card. ponytail: Jellyfin and Emby
+            // copy HDR as they are; their profiles would need a range condition.
+            if err == PlayerUIView.hdrRefusal, model.server?.kind == .plex, !PlexClient.hdrRefused {
+                PlexClient.hdrRefused = true
+                if l.trailer == nil, !l.spot {
+                    loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
+                    handOff = Task { await load(l.key, skipSpot: true) }
+                    return
+                }
+            }
             // A program with a subtitle that never showed a first frame: once more without (the retry asks for .off, so it
             // can't come back here). Once the picture has started, or with no subtitle to blame, it's a plain failure.
             if !started, l.subtitleRisk, l.trailer == nil, !l.spot {
@@ -529,6 +541,12 @@ private final class PlayerUIView: UIView {
     /// From picture in picture's will start to its did stop: the window's own play/pause rules the player meanwhile.
     private var inPiP = false
     private var observers = Set<AnyCancellable>()
+    /// What `onFail` says for an item's error. An HDR stream the screen turned down (AVPlayer gives up before any
+    /// segment loads) has a sentence of its own, which WatchScreen answers with a tone-mapped reload.
+    static let hdrRefusal = "This TV can’t show HDR right now."
+    static func failure(_ error: Error?) -> String {
+        (error as? AVError)?.code == .noCompatibleAlternatesForExternalDisplay ? hdrRefusal : error?.localizedDescription ?? "unknown error"
+    }
     private func report() {
         onStatus?(PlayerStatus(key: key, url: url, started: started, stalled: played && player?.timeControlStatus == .waitingToPlayAtSpecifiedRate))
     }
@@ -554,7 +572,7 @@ private final class PlayerUIView: UIView {
             .sink { [weak self] s in   // this load's items only: a late .failed of the last load finds nothing here
                 guard s == .failed, let self, !reported, let item = loadItems.first(where: { $0.status == .failed }) else { return }
                 reported = true
-                onFail?(item.error?.localizedDescription ?? "unknown error", started, key, url, loadSeek)
+                onFail?(Self.failure(item.error), started, key, url, loadSeek)
             }
             .store(in: &observers)
         // App-wide too (the guide preview's items post it), so only this load's items.
@@ -666,7 +684,7 @@ private final class PlayerUIView: UIView {
                     looperStatus = lp.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak lp] s in
                         guard s == .failed, let self, !reported, let lp, lp === looper else { return }
                         reported = true
-                        onFail?(lp.error?.localizedDescription ?? "unknown error", started, key, self.url, loadSeek)
+                        onFail?(Self.failure(lp.error), started, key, self.url, loadSeek)
                     }
                 }
                 else {

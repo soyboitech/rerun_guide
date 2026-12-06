@@ -251,6 +251,9 @@ public final class PlexClient: MediaServer, Sendable {
     public let maxBitrateKbps: Int
     /// `baseURL` is a Plex Relay address (`PlexAddress.relay`): streams get the relay's cap (`capQuery`).
     public let relay: Bool
+    /// The screen turned an HDR stream down although `AVPlayer.eligibleForHDRPlayback` said it could show HDR. Set by the
+    /// player, cleared when the app comes back to the foreground; meanwhile Plex tone-maps HDR (`transcodeSource`).
+    @MainActor public static var hdrRefused = false
 
     public init(baseURL: URL, token: String, clientID: String, serverName: String = "Plex", maxBitrateKbps: Int = 0, relay: Bool = false) {
         self.serverName = serverName; self.maxBitrateKbps = maxBitrateKbps; self.relay = relay
@@ -540,10 +543,12 @@ public final class PlexClient: MediaServer, Sendable {
         var profile = "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4"
             + "&videoCodec=h264,hevc&audioCodec=aac,ac3,eac3)"
         // Copied HDR10 / Dolby Vision 8 HEVC is a lone VIDEO-RANGE=PQ variant, which AVPlayer refuses on a screen that can't
-        // show HDR ("Cannot open", CoreMedia -17223; SDR TVs, the simulator). There Plex must tone-map: HEVC whose transfer
+        // show HDR ("Cannot open", CoreMedia -17223; SDR TVs, the simulator). So does an Apple TV whose TV can't take HDR
+        // just then, though `eligibleForHDRPlayback` says yes (AVError -11868, `hdrRefused`; seen on two Apple TVs on
+        // 2026-12-06, while the same stream played on one of them later). There Plex must tone-map: HEVC whose transfer
         // is tagged anything but SDR transcodes to BT.709 (measured: a bare notMatch on PQ transcodes but stays PQ), while
         // untagged files, most SDR rips, still copy.
-        if !AVPlayer.eligibleForHDRPlayback {
+        if await MainActor.run(body: { PlexClient.hdrRefused }) || !AVPlayer.eligibleForHDRPlayback {
             profile += "+add-limitation(scope=videoCodec&scopeName=hevc&type=match&name=video.colorTrc&list=bt709|smpte170m|bt470bg&isRequired=false)"
         }
         var query = [

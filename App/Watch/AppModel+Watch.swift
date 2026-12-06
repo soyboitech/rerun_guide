@@ -248,6 +248,7 @@ extension AppModel {
     func returnedToForeground() {
         guard backgrounded else { return }
         backgrounded = false
+        PlexClient.hdrRefused = false   // a TV that couldn't take HDR (off, another input) may take it now
         noteInput()
         if Platform.isTV, overlay == .options, optionsTopLevel { closeOverlay() }   // left from Options: back on the drifting guide
         if resumeAfterBackground, var pb = playback { pb.paused = false; pb.startedAt = .now; playback = pb; followEndOfProgram() }

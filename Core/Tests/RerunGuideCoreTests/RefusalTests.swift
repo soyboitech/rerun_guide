@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import RerunGuideCore
 
@@ -40,6 +41,24 @@ final class RefusalTests: XCTestCase {
         Stub.routes["den.invalid/video/:/transcode/universal/decision"] = #"{"MediaContainer":{"generalDecisionCode":1001}}"#
         let src = try await plex.playbackSource(for: item, startingAt: 0, session: "watch")
         XCTAssertEqual(src.url.path, "/video/:/transcode/universal/start.m3u8")
+    }
+
+    /// HDR is tone-mapped where the device can't show it, and everywhere once a screen turned an HDR stream down.
+    func testPlexToneMapsHDRTheScreenRefused() async throws {
+        let plex = PlexClient(baseURL: URL(string: "https://den.invalid:32400")!, token: "t", clientID: "test")
+        Stub.routes["den.invalid/video/:/transcode/universal/decision"] = #"{"MediaContainer":{"generalDecisionCode":1001}}"#
+        func toneMaps() async throws -> Bool {
+            let src = try await plex.playbackSource(for: item, startingAt: 0, session: "watch")
+            let profile = URLComponents(url: src.url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "X-Plex-Client-Profile-Extra" }?.value ?? ""
+            return profile.contains("name=video.colorTrc&list=bt709|smpte170m|bt470bg")
+        }
+        let before = try await toneMaps()
+        XCTAssertEqual(before, !AVPlayer.eligibleForHDRPlayback)
+        await MainActor.run { PlexClient.hdrRefused = true }
+        let after = try? await toneMaps()
+        await MainActor.run { PlexClient.hdrRefused = false }
+        XCTAssertEqual(after, true)
     }
 
     func testJellyfinLoadStopsAtARefusal() async {

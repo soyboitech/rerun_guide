@@ -35,6 +35,7 @@ targets:
     dependencies:
       - package: RerunGuideCore
       - target: RerunGuideTopShelf
+      - sdk: AVKit.framework   # avDisplayManager is an AVKit category no symbol links in: unlinked, Match frame rate and HDR crashes
     # The App Group holds the Top Shelf's listings (Core Shelf.swift).
     entitlements:
       path: Entitlements/RerunGuide.entitlements
