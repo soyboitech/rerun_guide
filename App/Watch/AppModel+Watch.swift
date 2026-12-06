@@ -50,7 +50,7 @@ extension AppModel {
     }
 
     func pressWatch(_ cmd: RemoteCommand) {
-        guard let pb = playback else { return }
+        guard let pb = playback, !answersAutoOff() else { return }
         if pb.paused {   // any press puts the program's art away for another 15 s; Back with it up does only that
             let artUp = pauseArtShown()
             armPauseArt()
@@ -414,6 +414,7 @@ extension AppModel {
             guard resume else { playback?.held = false; return }
             guard !backgrounded else { return }   // away: it stays held, and the way back asks the player again
             togglePause()
+            autoOffWarnedAt = nil   // a warning from before the hold is spent: Auto off warns again before it pauses
             if bannerFocus < 0 { hideBanner() }   // it plays on as it was: no banner for that, unless the viewer is in it
         }
     }
@@ -593,6 +594,17 @@ extension AppModel {
         autoOffWarnedAt = nil   // a tap from here is Play again (`watchTap`)
         sleepPause(pb, info, due: now, at: now)
         toast("Auto off. Good night.")
+        return true
+    }
+
+    /// In Auto off's warning minute the first press or tap on the player only answers it (pressWatch, `page`,
+    /// `watchTap`): "any button" and "anywhere" must not pause, skip or change the channel it keeps on. True when it
+    /// answered.
+    /// ponytail: input that comes another way (a number key, a tap on the banner's buttons) answers nothing, so the next
+    /// press or tap in that minute is still taken as the answer; count the inputs since the warning if that bothers anyone.
+    func answersAutoOff() -> Bool {
+        guard let w = autoOffWarnedAt, Date.now.timeIntervalSince(w) < Self.sleepWarning else { return false }
+        autoOffWarnedAt = nil; noteInput()
         return true
     }
 

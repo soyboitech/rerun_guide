@@ -114,9 +114,7 @@ extension AppModel {
     /// only answers it: "anywhere" must not pause the program it keeps on.
     func watchTap() {
         closeEntry()   // a tap isn't the number box's OK
-        // ponytail: the first tap on the picture in that minute is the answer even when a button already answered it;
-        // count the inputs since the warning if a second tap to pause bothers anyone.
-        if let w = autoOffWarnedAt, Date.now.timeIntervalSince(w) < Self.sleepWarning { autoOffWarnedAt = nil; noteInput(); return }
+        if answersAutoOff() { return }
         guard let pb = playback, let info = watchInfo() else { return }
         if trackMenu != nil { hideBanner(); return }
         let spot = SpotOnAir.shared.started != nil

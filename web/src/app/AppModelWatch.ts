@@ -209,7 +209,7 @@ AppModel.prototype.watchInfo = function (this: AppModel, at: Instant = now()): W
 
 AppModel.prototype.pressWatch = function (this: AppModel, cmd: RemoteCommand) {
   const pb = this.playback
-  if (pb == null) return
+  if (pb == null || answersAutoOff(this)) return
   if (pb.paused) {   // any press puts the program's art away for another 15 s; Back with it up does only that
     const artUp = this.pauseArtShown()
     this.armPauseArt()
@@ -688,6 +688,15 @@ function autoOffCheck(m: AppModel, pb: Playback, info: WatchInfo, at: Instant): 
   m.autoOffWarnedAt = null
   sleepPause(m, pb, info, at, at)
   m.toast('Auto off. Good night.')
+  return true
+}
+
+/** In Auto off's warning minute the first press on the player only answers it: "any button" must not pause, skip or
+ *  change the channel it keeps on. True when it answered. */
+function answersAutoOff(m: AppModel): boolean {
+  const w = m.autoOffWarnedAt
+  if (w == null || now() - w >= AppModel.sleepWarning) return false
+  m.autoOffWarnedAt = null; m.noteInput()
   return true
 }
 

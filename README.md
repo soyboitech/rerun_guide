@@ -112,7 +112,7 @@ Bricolage Grotesque 500–700 + Hanken Grotesk (Late Show) and Barlow Condensed 
 - **Attract mode**: leave the guide alone and it settles into a slow storefront wall: enlarged preview, big clock, listings drifting at half speed; the first press wakes it (Settings › Guide › Attract mode after).
 - **Favorites**: Program info's Add to favorites stars a channel for the profile; Options › Favorites shows only the starred ones, and channel up and down surf them.
 - **Sleep timer**: the banner's last chip (Off, End of program, 30, 60 or 90 minutes) pauses the program at the deadline, with a toast a minute before, so the device's own screen saver and sleep take over.
-- **Auto off**: after 4 hours without a press, tap or click, the program pauses the way the sleep timer pauses it, with a toast a minute before (Settings › Playback › Auto off).
+- **Auto off**: after 4 hours without a press, tap or click, the program pauses the way the sleep timer pauses it, with a toast a minute before; the first press, tap or click in that minute only answers it (Settings › Playback › Auto off).
 - **Top Shelf and widget**: on its way to the Home screen the app leaves a week of listings in its App Group (`Shelf`); the Apple TV Top Shelf shows what is on now, the iPhone and iPad widget the first channels' programs, and a tap tunes in (`rerunguide://tune?channel=<id>`).
 - **Match frame rate and HDR** (Apple TV, Settings › Playback): each program's frame rate and dynamic range go to the TV before its stream starts, when Match Content is on in the Apple TV's settings.
 - **Link by QR code**: the Plex link screen shows plex.tv's picture of the PIN; a phone camera opens plex.tv/link with the code filled in.

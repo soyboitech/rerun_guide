@@ -317,7 +317,7 @@ test('Auto off warns a minute before, then pauses, unless someone is there', () 
   tick(m, due + 2); assert.equal(toastOf(m)!.n, 2)
 
   const w = watching(), due2 = w.t + 4 * 3600
-  tick(w.m, due2 - 60); setClock(due2 - 30); w.m.press('select')   // a press answers the warning
+  tick(w.m, due2 - 60); setClock(due2 - 30); w.m.press('play')   // a press answers the warning, and only that: no pause
   tick(w.m, due2 + 60); assert.equal(w.m.playback!.paused, false)
   tick(w.m, due2 - 30 + 4 * 3600 - 60); assert.equal(toastOf(w.m)?.message, 'Still watching? Press any button to keep the channel on.')
   assert.equal(toastOf(w.m)!.n, 2)   // a new warning: with no timers the first one is still up

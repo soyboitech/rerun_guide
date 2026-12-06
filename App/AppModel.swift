@@ -627,12 +627,16 @@ final class AppModel {
 
     /// A page up or down (RemoteCaptureView's `onPage`: Up / Down held, or with `key` a Page key, the remote's CH+ / CH-),
     /// after the press's own row. Only the guide and the Channels list page: on the player a Page key is a channel up or
-    /// down, one per press, as the player's Up / Down are (a held Up / Down there has had its one); the editor's fields
-    /// end at Delete, which needs no confirmation, and the rest are short.
+    /// down, one per press, from the banner's buttons too, where Up / Down move to its progress bar and back (a held Up /
+    /// Down there has had its one); an open Audio / Subtitles menu takes it as Up / Down. The editor's fields end at
+    /// Delete, which needs no confirmation, and the rest are short.
     func page(_ cmd: RemoteCommand, key: Bool) {
         noteInput()
         guard overlay == nil, editingField == nil, !portrait, cmd == .up || cmd == .down else { return }
-        if screen == .watch { if key { press(cmd) }; return }
+        if screen == .watch {
+            if key, !answersAutoOff() { if trackMenu == nil { flip(cmd == .up ? 1 : -1) } else { press(cmd) } }
+            return
+        }
         let d = cmd == .down ? 1 : -1
         if screen == .guide { guidePage(d) }
         else if screen == .channels, channelColumn == 0 { channelMove(7 * d) }   // 8 rows in view, less one
