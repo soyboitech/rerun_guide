@@ -117,6 +117,7 @@ private val AppModel.focusDescription: String
                 var s = describe(info.channel, info.slot)
                 if (playback?.paused == true) s += ". Paused"
                 sleepText(spoken = true)?.let { s += ", Sleep timer, $it" }
+                if (info.isBreak) trailerOnAir?.let { s += ". Trailer for ${it.title}" + (it.year?.let { y -> ", $y" } ?: "") }
                 if (info.isBreak && Platform.isTV) {   // touch: the card's own buttons
                     info.next?.let { s += ". ${Platform.select} watches ${it.item.displayTitle} now" }
                     s += if (playback?.paused == true) ". Play Pause goes back to live" else ". Play Pause watches ${info.slot.item.displayTitle} again"

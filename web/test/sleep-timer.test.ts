@@ -131,7 +131,7 @@ test('End of program waits through a pause and moves with a skip or a held retur
 })
 
 test('End of program in a time-shifted break ends what live picks up after it, also after Home', () => {
-  /** "Watch it now" from a break, `early` seconds before its slot: the next program plays ahead of the clock, so its own
+  /** "Watch <next> now" from a break, `early` seconds before its slot: the next program plays ahead of the clock, so its own
    *  break is time-shifted (one behind the clock is live, `caught-up.test`). In that break, End of program armed. */
   const ahead = (early: number | null) => {
     const m = new AppModel()

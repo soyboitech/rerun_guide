@@ -142,7 +142,7 @@ test('further behind than the break is long: no break left, it joins what is on'
 
 test('started before it airs: its break is the channel\'s own once the clock gets to the program\'s end', () => {
   const { m, ch, s, b } = setup()
-  const t0 = b.start - 120   // "Watch it now", 2 min before its slot
+  const t0 = b.start - 120   // "Watch <next> now", 2 min before its slot
   setClock(t0); m.tune(ch.id, 'live'); m.startNextFromBreak()
   assert.deepEqual(on(m, t0), [false, false, b.start])
   const ended = t0 + Math.ceil(b.item.runtime)   // on screen; on the clock it runs 2 min more

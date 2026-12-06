@@ -461,6 +461,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     var pip by mutableStateOf(false)
     /** Tracks of the program on screen, loaded by WatchScreen; drives the banner's Audio / Subtitles actions. */
     var playbackTracks by mutableStateOf<List<MediaTrack>>(emptyList())
+    /** The break trailer on screen, kept by WatchScreen from its load for the key on screen; TalkBack names its film. */
+    var trailerOnAir by mutableStateOf<MediaItem?>(null)
     var flips by mutableIntStateOf(0)
     /** Bumped by every `tune()`: the player reloads on it, so Play/Pause (which only changes `playback.mode`) does not. */
     var tunes by mutableIntStateOf(0)
@@ -953,6 +955,9 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         if (prev != null && prev != channelID) { persisted = persisted.copy(lastChannelID = prev); save() }
         screen = Screen.watch; overlay = null; focusIndex = 0
         playback = pb
+        // Now, not when WatchScreen next runs: TalkBack's line is built a frame before that, and a flip from one break
+        // to another would name the last channel's trailer.
+        trailerOnAir = null
         followEndOfProgram()
         tunes += 1
         // The banner shows on a change of channel in the player (a typed number: `commitEntry`). Picked in the guide, Search

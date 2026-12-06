@@ -63,6 +63,8 @@ struct WatchScreen: View {
             .onChange(of: !Platform.isTV && info.map { ($0.isBreak || $0.channel.isScrambled) && model.playback?.paused != true } == true, initial: true) { _, on in
                 UIApplication.shared.isIdleTimerDisabled = on
             }
+            // VoiceOver names the trailer's film: this key's load only, never one the last channel or break left behind.
+            .onChange(of: current?.trailer, initial: true) { _, film in model.trailerOnAir = film }
             .onChange(of: loaded) { _, l in   // the spot on screen or gone: the remote can skip it, VoiceOver says it's an ad
                 guard let l, l.spot else { model.spotChanged(end: nil); return }
                 // Ended or skipped: off the air now (station / title card), not frozen on its last frame while the next one loads.
@@ -75,7 +77,7 @@ struct WatchScreen: View {
         }
         .frame(width: 1920, height: 1080)
         .onDisappear {
-            handOff?.cancel(); model.cancelTimer("banner"); model.spotChanged(end: nil); loaded = nil; Task { await model.server?.stopPlayback(session: "watch") }
+            handOff?.cancel(); model.cancelTimer("banner"); model.spotChanged(end: nil); loaded = nil; model.trailerOnAir = nil; Task { await model.server?.stopPlayback(session: "watch") }
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
@@ -172,8 +174,8 @@ struct WatchScreen: View {
             VStack(spacing: 14) {
                 Text((info.isBreak ? "Trailer" : "Playing from \(model.server?.serverName ?? "")").uppercased())
                     .font(t.body(24, weight: .semibold)).tracking(em: 0.2, size: 24).foregroundStyle(.white.opacity(0.78))
-                Text(info.isBreak ? "\(tr?.title ?? "") (\(tr?.year.map(String.init) ?? ""))"
-                                  : item.displayTitle + (item.kind == .movie ? " (\(item.year.map(String.init) ?? ""))" : ": “\(item.title)”"))
+                Text(info.isBreak ? tr?.titleYear ?? ""
+                                  : item.kind == .movie ? item.titleYear : item.displayTitle + ": “\(item.title)”")
                     .font(t.heading(56, weight: .semibold)).lineSpacing(4).foregroundStyle(.white).multilineTextAlignment(.center).frame(maxWidth: 1200)
                 if let e = current?.error {
                     Text(e).font(t.body(28)).foregroundStyle(t.accent).multilineTextAlignment(.center).frame(maxWidth: 1200)
@@ -212,21 +214,6 @@ struct WatchScreen: View {
             .scaleEffect(model.portrait ? 1.6 : 1)
             .foregroundStyle(t.ink).frame(maxWidth: .infinity, maxHeight: .infinity).background(t.bg)
         }
-        if info.isBreak, current?.trailer != nil, let next {   // trailers only: the spot draws its own UI in that corner
-            VStack(alignment: .trailing, spacing: 6) {
-                Text("Coming attractions".uppercased()).font(t.body(24, weight: .bold)).tracking(em: 0.16, size: 24).foregroundStyle(t.accent)
-                Text("Back at \(Clock.time(next.start)) with \(next.item.displayTitle)").font(t.body(30)).foregroundStyle(.white)
-                if !model.portrait {   // portrait: Now playing's buttons do this
-                    KeyHint(symbol: "button.programmable", touch: "play.fill", label: "Watch it now") { model.startNextFromBreak() }
-                        .padding(.top, 10)
-                }
-            }
-            .multilineTextAlignment(model.portrait ? .trailing : .leading)
-            .padding(.vertical, 18).padding(.horizontal, 26).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: t.radius))
-            .scaleEffect(model.portrait ? 2 : 1, anchor: .topTrailing)   // portrait draws the stage a fifth of its size
-            .padding(.leading, model.portrait ? 924 : 0)                 // so doubled, it still fits the picture
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.trailing, 72).padding(.top, 64)
-        }
         // Portrait: Now playing's status chip says Ad and its first button skips (App/Portrait/PortraitWatch).
         if current?.spot == true, !model.portrait, let started = SpotOnAir.shared.started { spotChips(started: started, now: now) }
         // A stream attached with no first frame yet (the title card covers the fetch before it), or one that stalled.
@@ -240,6 +227,25 @@ struct WatchScreen: View {
             let slow = tuning && now.timeIntervalSince(current?.attached ?? now) >= Self.slowTune
             RerunLoader(width: 320, captions: [slow ? "Still waiting on the server…" : tuning && !same ? "Tuning in…" : "Buffering…"], delay: 1)
                 .position(x: 960, y: 400)   // clear of the banner
+        }
+        // Over the loader: a tall card covers its antenna instead of the antenna drawing over the card's lines.
+        if info.isBreak, let film = current?.trailer, let next {   // trailers only: the spot draws its own UI in that corner
+            VStack(alignment: .trailing, spacing: 6) {
+                Text("Coming attractions".uppercased()).font(t.body(24, weight: .bold)).tracking(em: 0.16, size: 24).foregroundStyle(t.accent)
+                // What's playing. A long title wraps rather than widening the card over the picture.
+                MaxWidth(width: 900) { Text(film.titleYear).font(t.body(30, weight: .semibold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.trailing) }
+                if !model.portrait {   // portrait: Now playing says when and what's next, and its buttons do this
+                    Text("Back at \(Clock.time(next.start)) with \(next.item.displayTitle)").font(t.body(30)).foregroundStyle(.white)
+                    // Named: "it" under the film's name would read as that film, and this starts the next program.
+                    KeyHint(symbol: "button.programmable", touch: "play.fill", label: "Watch \(next.item.displayTitle) now") { model.startNextFromBreak() }
+                        .padding(.top, 10)
+                }
+            }
+            .multilineTextAlignment(model.portrait ? .trailing : .leading)
+            .padding(.vertical, 18).padding(.horizontal, 26).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: t.radius))
+            .scaleEffect(model.portrait ? 2 : 1, anchor: .topTrailing)   // portrait draws the stage a fifth of its size
+            .padding(.leading, model.portrait ? 924 : 0)                 // so doubled, it still fits the picture
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.trailing, 72).padding(.top, 64)
         }
         }
         if let r = model.rewind { RewindEffect(rewind: r).id(r.started) }
@@ -1032,7 +1038,7 @@ private struct Banner: View {
         Group { if t.id == .midnight { midnight } else { late } }
             // A tap on the banner is not a tap on the picture (Play/Pause). It puts an open track list away, as a tap
             // beside the list does. While the banner shows only the program it is the remote's Select: the buttons, as
-            // its hint says (in a break, the card's "Watch it now"), never the spot's skip. Between the buttons it
+            // its hint says (in a break, the card's "Watch <next> now"), never the spot's skip. Between the buttons it
             // does nothing.
             .plainTap {
                 if model.trackMenu != nil { model.trackMenu = nil; model.bannerLater() }
@@ -1290,5 +1296,21 @@ private extension View {
                 Path { p in p.addLines([CGPoint(x: w, y: h), CGPoint(x: 0, y: h), CGPoint(x: b, y: h - b), CGPoint(x: w - b, y: h - b), CGPoint(x: w - b, y: b), CGPoint(x: w, y: 0)]); p.closeSubpath() }.fill(dark)
             }
         }
+    }
+}
+
+private extension MediaItem {
+    /// "Gremlins (1984)", or the title alone when the year is unknown.
+    var titleYear: String { year.map { "\(title) (\($0))" } ?? title }
+}
+
+/// Caps the width offered to one view: it wraps at `width` but stays as narrow as its text (`.frame(maxWidth:)` grows to the cap).
+private struct MaxWidth: Layout {
+    let width: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? width, width), height: proposal.height)) ?? .zero
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

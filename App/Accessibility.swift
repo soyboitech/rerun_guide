@@ -102,6 +102,7 @@ extension AppModel {
             var s = describe(info.channel, info.slot)
             if playback?.paused == true { s += ". Paused" }
             if let sl = sleepText(spoken: true) { s += ", Sleep timer, " + sl }
+            if info.isBreak, let tr = trailerOnAir { s += ". Trailer for \(tr.title)" + (tr.year.map { ", \($0)" } ?? "") }
             if info.isBreak, Platform.isTV {   // touch: the card's own buttons
                 if let next = info.next { s += ". Select watches \(next.item.displayTitle) now" }
                 s += playback?.paused == true ? ". Play Pause goes back to live" : ". Play Pause watches \(info.slot.item.displayTitle) again"

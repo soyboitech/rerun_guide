@@ -588,6 +588,8 @@ export class AppModel {
   resumeAfterBackground = false
   /** Tracks of the program on screen, loaded by WatchScreen; drives the banner's Audio / Subtitles actions. */
   playbackTracks: readonly MediaTrack[] = []
+  /** The break trailer on screen (WatchScreen's load for the key on screen), null when none: the screen reader names it. */
+  trailerOnAir: MediaItem | null = null
   flips = 0
   /** Bumped by every `tune()`: the player reloads on it, so Play/Pause (which only changes `playback.mode`) does not. */
   tunes = 0
@@ -1077,6 +1079,9 @@ export class AppModel {
     if (prev != null && prev !== channelID) { this.persisted = { ...this.persisted, lastChannelID: prev }; this.save() }
     this.screen = 'watch'; this.overlay = null; this.focusIndex = 0
     this.playback = pb
+    // Nothing is on screen for the new key yet. Cleared here, not by WatchScreen: RootView builds the spoken line before
+    // WatchScreen's effects run, so it would name the last channel's trailer once.
+    this.trailerOnAir = null
     this.followEndOfProgram()
     this.tunes += 1
     // The banner shows on a change of channel in the player (a typed number: `commitEntry`). Picked in the guide, Search

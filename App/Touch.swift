@@ -108,7 +108,7 @@ extension AppModel {
 
     /// A tap on the picture is Play/Pause, at once, as in video apps: the banner's buttons and the picture's own
     /// (`PictureControls`) come up with it. A break that is running has nothing to pause: there a tap stays the
-    /// remote's Select on the stage (the break card's "Watch it now", or a banner with buttons put away) and does
+    /// remote's Select on the stage (the break card's "Watch <next> now", or a banner with buttons put away) and does
     /// nothing held upright, where Now playing's buttons start the next program. Never skips the spot, running or
     /// paused: only its Skip chip does. A tap beside the track list puts it away. In Auto off's warning minute a tap
     /// only answers it: "anywhere" must not pause the program it keeps on.

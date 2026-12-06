@@ -173,6 +173,8 @@ Object.defineProperty(AppModel.prototype, 'focusDescription', {
         if (this.playback?.paused === true) s += '. Paused'
         const sleep = this.sleepText(undefined, true)
         if (sleep != null) s += ', Sleep timer, ' + sleep
+        const tr = info.isBreak ? this.trailerOnAir : null   // the film the break's corner card names
+        if (tr != null) s += `. Trailer for ${tr.title}` + (tr.year == null ? '' : `, ${tr.year}`)
         if (info.isBreak) {
           if (info.next != null) s += `. ${Platform.select} watches ${info.next.item.displayTitle} now`
           s += this.playback?.paused === true ? '. Play Pause goes back to live' : `. Play Pause watches ${info.slot.item.displayTitle} again`

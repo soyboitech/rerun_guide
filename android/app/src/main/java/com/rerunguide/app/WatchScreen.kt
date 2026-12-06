@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -178,6 +179,8 @@ fun WatchScreen() {
     val info = model.watchInfo(now)
     val key = model.loadKey(info)
     val current = loaded.value?.takeIf { it.key == key }
+    // For TalkBack (Accessibility.kt): this key's load only, never the last one's. An equal value writes nothing.
+    SideEffect { model.trailerOnAir = current?.trailer }
     // A station card and channel 99 play nothing for the player to hold the screen with (its keepScreenOn follows
     // isPlaying): off TV the display timed out mid-break and onStop stopped the stream. Paused (the sleep timer's stop),
     // the device's own sleep takes over. On TV a break dims and sleeps like any screen without video, as it did.
@@ -230,7 +233,7 @@ fun WatchScreen() {
     }
     DisposableEffect(Unit) {
         onDispose {
-            model.cancelTimer("banner"); model.spotChanged(null); loaded.value = null
+            model.cancelTimer("banner"); model.spotChanged(null); loaded.value = null; model.trailerOnAir = null
             model.scope.launch { model.server?.stopPlayback("watch") }
         }
     }
@@ -316,8 +319,8 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Txt((if (info.isBreak) "Trailer" else "Playing from ${model.server?.serverName ?: ""}").uppercase(),
                         t.body(24, FontWeight.SemiBold).copy(color = Color.White.copy(alpha = 0.78f), letterSpacing = 0.2.em))
-                    Para(if (info.isBreak) "${tr?.title ?: ""} (${tr?.year?.toString() ?: ""})"
-                        else item.displayTitle + (if (item.kind == MediaItem.Kind.movie) " (${item.year?.toString() ?: ""})" else ": “${item.title}”"),
+                    Para(if (info.isBreak) tr?.titleYear ?: ""
+                        else if (item.kind == MediaItem.Kind.movie) item.titleYear else item.displayTitle + ": “${item.title}”",
                         t.heading(56, FontWeight.SemiBold).lineSpacing(4f).copy(color = Color.White, textAlign = TextAlign.Center),
                         Modifier.widthIn(max = 1200.dp))
                     val e = current?.error
@@ -347,21 +350,6 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
                 }
             }
         }
-        if (info.isBreak && current?.trailer != null && next != null && !model.pip) {   // trailers only: the spot draws its own UI in that corner
-            Box(Modifier.fillMaxSize().padding(end = 72.dp, top = 64.dp), contentAlignment = Alignment.TopEnd) {
-                // Portrait draws the stage a fifth of its size: twice as big there, and narrow enough to fit the picture so doubled.
-                Column((if (model.portrait) Modifier.widthIn(max = 924.dp) else Modifier)
-                    .graphicsLayer { if (model.portrait) { scaleX = 2f; scaleY = 2f; transformOrigin = TransformOrigin(1f, 0f) } }
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(t.radius.dp)).padding(vertical = 18.dp, horizontal = 26.dp),
-                    horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Txt("Coming attractions".uppercase(), t.body(24, FontWeight.Bold).copy(color = t.accent, letterSpacing = 0.16.em))
-                    Txt("Back at ${Clock.time(next.start)} with ${next.item.displayTitle}", t.body(30).copy(color = Color.White, textAlign = if (model.portrait) TextAlign.End else TextAlign.Start))
-                    if (!model.portrait) Box(Modifier.padding(top = 10.dp)) {   // portrait: Now playing's buttons do this
-                        KeyHint("button.programmable", "play.fill", "Watch it now") { model.startNextFromBreak() }
-                    }
-                }
-            }
-        }
         val started = SpotOnAir.started
         // Portrait: Now playing's status chip says Ad and its first button skips (PortraitWatch.kt).
         if (current?.spot == true && started != null && !model.pip && !model.portrait) SpotChips(started, now)
@@ -378,6 +366,26 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
             val slow = tuning && !(status.key == current?.key && status.url == null) && now.secondsSince(current?.attached ?: now) >= slowTune
             Box(Modifier.at(960 - 300, 400 - 250, 600, 500), contentAlignment = Alignment.Center) {   // centred at 960, 400: clear of the banner
                 RerunLoader(width = 320f, captions = listOf(if (slow) "Still waiting on the server…" else if (tuning && !same) "Tuning in…" else "Buffering…"), delay = 1.0)
+            }
+        }
+        // Over the loader: a tall card covers its antenna instead of the antenna drawing over the card's lines.
+        if (info.isBreak && current?.trailer != null && next != null && !model.pip) {   // trailers only: the spot draws its own UI in that corner
+            Box(Modifier.fillMaxSize().padding(end = 72.dp, top = 64.dp), contentAlignment = Alignment.TopEnd) {
+                // Portrait draws the stage a fifth of its size: twice as big there, and narrow enough to fit the picture so doubled.
+                Column((if (model.portrait) Modifier.widthIn(max = 924.dp) else Modifier)
+                    .graphicsLayer { if (model.portrait) { scaleX = 2f; scaleY = 2f; transformOrigin = TransformOrigin(1f, 0f) } }
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(t.radius.dp)).padding(vertical = 18.dp, horizontal = 26.dp),
+                    horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Txt("Coming attractions".uppercase(), t.body(24, FontWeight.Bold).copy(color = t.accent, letterSpacing = 0.16.em))
+                    // The film the trailer is for (the one on screen, not a candidate). A long title wraps, not widening the card.
+                    Para(current.trailer.titleYear, t.body(30, FontWeight.SemiBold).copy(color = Color.White, textAlign = TextAlign.End),
+                        Modifier.widthIn(max = 900.dp), maxLines = 2)
+                    if (!model.portrait) {   // portrait: Now playing says when and what's next, and its buttons do this
+                        Txt("Back at ${Clock.time(next.start)} with ${next.item.displayTitle}", t.body(30).copy(color = Color.White, textAlign = TextAlign.Start))
+                        // Named: "it" under the film's name would read as that film, and this starts the next program.
+                        Box(Modifier.padding(top = 10.dp)) { KeyHint("button.programmable", "play.fill", "Watch ${next.item.displayTitle} now") { model.startNextFromBreak() } }
+                    }
+                }
             }
         }
     }
@@ -420,6 +428,9 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     }
     if (model.flips > 0) key(model.flips) { StaticFlash() }
 }
+
+/** A break trailer's film: "Title (1984)", or the title alone when the year is unknown. */
+private val MediaItem.titleYear get() = title + (year?.let { " ($it)" } ?: "")
 
 /** Fetch the stream for `key`: the program at the clock's offset, or for a break the first trailer the server has
  *  (deterministic candidate, then up to 3 other movies on the channel); none → station card (url null). A trailer
@@ -1122,7 +1133,7 @@ private fun Banner(d: BannerData) {
     val run = { i: Int -> model.closeEntry(); model.bannerFocus = i; model.barFocused = false; model.press(RemoteCommand.select) }
     // A tap on the banner is not a tap on the picture (Play/Pause). It puts an open track list away, as a tap beside
     // the list does. While the banner shows only the program it is the remote's Select: the buttons, as its hint says
-    // (in a break, the card's "Watch it now"), never the spot's skip. Between the buttons it does nothing.
+    // (in a break, the card's "Watch <next> now"), never the spot's skip. Between the buttons it does nothing.
     Box(Modifier.backgroundTap {
         if (model.trackMenu != null) { model.trackMenu = null; model.bannerLater() }
         else if (d.focus < 0 && SpotOnAir.started == null) { model.closeEntry(); model.press(RemoteCommand.select) }

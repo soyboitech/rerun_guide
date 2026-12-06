@@ -120,6 +120,13 @@ export function WatchScreen() {
     })
     else model.spotChanged(null)
   }, [loaded.n])
+  // The trailer on screen, for the screen reader: the load for the key on screen as this runs, not as this render saw
+  // it (a tune since then has moved on from that load). Written only when it changes: every write is a render.
+  const onAir = current?.trailer ?? null
+  useEffect(() => {
+    const l = loaded.value, tr = same(l?.key, loadKey(model, model.watchInfo())) ? l?.trailer ?? null : null
+    if (model.trailerOnAir !== tr) model.trailerOnAir = tr
+  }, [onAir])
   // Samsung: the screensaver must not come on over channel 99 either (the GIF isn't video; the player does the rest).
   // Paused (the sleep timer's stop), it may: there is no video to post a pause event here.
   const scrambled = info?.channel.isScrambled === true ? 1 : 0, held = model.playback?.paused === true ? 1 : 0
@@ -129,7 +136,7 @@ export function WatchScreen() {
     return () => Platform.setScreenSaver(true)
   }, [scrambled, held])
   useEffect(() => () => {
-    model.cancelTimer('banner'); model.spotChanged(null); loaded.value = null
+    model.cancelTimer('banner'); model.spotChanged(null); loaded.value = null; model.trailerOnAir = null
     model.server?.stopPlayback('watch').catch(() => {})
   }, [])
 
@@ -252,8 +259,8 @@ function stage({ info, current, now, loaded, ident, handOff }: StageProps) {
               <div style={{ ...natural(t.body(24, 600)), color: 'rgba(255,255,255,0.78)', letterSpacing: '0.2em' }}>
                 {(info.isBreak ? 'Trailer' : `Playing from ${model.server?.serverName ?? ''}`).toUpperCase()}
               </div>
-              <Para text={info.isBreak ? `${tr?.title ?? ''} (${tr?.year ?? ''})`
-                : item.displayTitle + (item.kind === 'movie' ? ` (${item.year ?? ''})` : `: “${item.title}”`)}
+              <Para text={info.isBreak ? (tr != null ? titleYear(tr) : '')
+                : item.kind === 'movie' ? titleYear(item) : `${item.displayTitle}: “${item.title}”`}
                 style={{ ...lineSpacing(t.heading(56, 600), 4), color: '#fff', textAlign: 'center', maxWidth: 1200 }} />
               {current?.error != null &&
                 <Para text={current.error} style={{ ...natural(t.body(28)), color: t.accent, textAlign: 'center', maxWidth: 1200 }} />}
@@ -284,15 +291,19 @@ function stage({ info, current, now, loaded, ident, handOff }: StageProps) {
             </Column>
           </div>
         )}
+        {current?.spot === true && spotStarted != null && <SpotChips started={spotStarted} now={now} />}
+        {ident == null && loader(status, current, paused, now)}
+        {/* Over the loader: a tall card covers its antenna instead of the antenna drawing over the card's lines. */}
         {info.isBreak && current?.trailer != null && next != null && (   // trailers only: the spot draws its own UI in that corner
           <Column gap={6} style={{ position: 'absolute', right: 72, top: 64, alignItems: 'flex-end', ...chip, padding: '18px 26px' }}>
             <div style={{ ...natural(t.body(24, 700)), color: t.accent, letterSpacing: '0.16em' }}>{'Coming attractions'.toUpperCase()}</div>
+            {/* The film this trailer is for: a long title wraps, two lines at most, instead of widening the card over the picture. */}
+            <Para text={titleYear(current.trailer)} maxLines={2} style={{ ...natural(t.body(30, 600)), color: '#fff', maxWidth: 900, textAlign: 'right' }} />
             <div style={{ ...natural(t.body(30)), color: '#fff' }}>{`Back at ${Clock.time(next.start)} with ${next.item.displayTitle}`}</div>
-            <div style={{ paddingTop: 10 }}><KeyHint symbol="button.programmable" label="Watch it now" action={() => model.startNextFromBreak()} /></div>
+            {/* Named: "it" under the film's name would read as that film, and this starts the next program. */}
+            <div style={{ paddingTop: 10 }}><KeyHint symbol="button.programmable" label={`Watch ${next.item.displayTitle} now`} action={() => model.startNextFromBreak()} /></div>
           </Column>
         )}
-        {current?.spot === true && spotStarted != null && <SpotChips started={spotStarted} now={now} />}
-        {ident == null && loader(status, current, paused, now)}
       </>}
       {model.rewind != null && <RewindEffect key={model.rewind.started} r={model.rewind} />}
       {paused && (
@@ -325,6 +336,11 @@ function stage({ info, current, now, loaded, ident, handOff }: StageProps) {
       {model.flips > 0 && <StaticFlash key={model.flips} />}
     </>
   )
+}
+
+/** A break trailer's film: "Die Hard (1988)", or the title alone when the year is unknown. */
+function titleYear(m: MediaItem): string {
+  return m.year == null ? m.title : `${m.title} (${m.year})`
 }
 
 /** A coroutine's `isActive`: false once what started the load is gone (the key moved on, the screen closed). */

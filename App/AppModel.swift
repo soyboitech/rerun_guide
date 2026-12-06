@@ -336,6 +336,8 @@ final class AppModel {
     @ObservationIgnored var resumeAfterBackground = false
     /// Tracks of the program on screen, loaded by WatchScreen; drives the banner's Audio / Subtitles actions.
     var playbackTracks: [MediaTrack] = []
+    /// The film whose trailer is on screen in a break, kept by WatchScreen (nil when none): VoiceOver names it.
+    var trailerOnAir: MediaItem? = nil
     var flips = 0
     /// Bumped by every `tune()`: the player reloads on it, so Play/Pause (which only changes `playback.mode`) does not.
     var tunes = 0
@@ -735,6 +737,7 @@ final class AppModel {
         if let prev = playback?.channelID, prev != channelID { persisted.lastChannelID = prev; save() }
         screen = .watch; overlay = nil; focusIndex = 0
         playback = pb
+        trailerOnAir = nil   // the last channel's: the spoken line can be built before WatchScreen sees the new key
         followEndOfProgram()
         tunes += 1
         // The banner shows on a change of channel in the player (a typed number: `commitEntry`). Picked in the guide, Search
