@@ -993,13 +993,27 @@ export const Holiday = {
 
   /** A film for this holiday. */
   has(h: Holiday, item: MediaItem): boolean {
-    return item.kind === 'movie' && (mentions(item, Holiday.words(h)) || Holiday.genres(h).some(g => matches(RuleChip.genre(g), item)))
+    return item.kind === 'movie' && (mentions(item, Holiday.words(h)) || Holiday.genres(h).some(g => matches(RuleChip.genre(g), item))
+      || Holiday.named(h).some(([title, year]) => item.year === year && Holiday.titled(item, title)))
   },
 
-  /** Groundhog Day's own film, by its title, any cut of it ("Groundhog Day (Remastered)": `MediaItem.title`). */
+  /** Films that are this holiday's by name, title and year, though their title and overview may never say so. */
+  named(h: Holiday): readonly (readonly [string, number])[] {
+    switch (h) {
+      case 'christmas': return [['Die Hard', 1988], ['Gremlins', 1984]]
+      default: return []
+    }
+  },
+
+  /** The film by its title, any cut of it ("Groundhog Day (Remastered)": `MediaItem.title`). */
+  titled(item: MediaItem, title: string): boolean {
+    const t = item.title.toLowerCase(), w = title.toLowerCase()
+    return t === w || t.startsWith(w + ' (')
+  },
+
+  /** Groundhog Day's own film, any cut of it. */
   isGroundhogDay(item: MediaItem): boolean {
-    const t = item.title.toLowerCase()
-    return item.kind === 'movie' && (t === 'groundhog day' || t.startsWith('groundhog day ('))
+    return item.kind === 'movie' && Holiday.titled(item, 'groundhog day')
   },
 
   /**

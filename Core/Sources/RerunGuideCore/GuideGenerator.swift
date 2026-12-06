@@ -833,16 +833,28 @@ public enum Holiday: String, CaseIterable, Sendable {
         }
     }
 
-    /// A film for this holiday.
-    func has(_ item: MediaItem) -> Bool {
-        item.kind == .movie && (ChannelBuilder.mentions(item, any: words) || genres.contains { ChannelBuilder.matches(.genre($0), item) })
+    /// Films that are this holiday's by name, title and year, though their title and overview may never say so.
+    var named: [(title: String, year: Int)] {
+        switch self {
+        case .christmas: [("Die Hard", 1988), ("Gremlins", 1984)]
+        default: []
+        }
     }
 
-    /// Groundhog Day's own film, by its title, any cut of it ("Groundhog Day (Remastered)": `MediaItem.title(_:edition:)`).
-    static func isGroundhogDay(_ item: MediaItem) -> Bool {
-        let t = item.title.lowercased()
-        return item.kind == .movie && (t == "groundhog day" || t.hasPrefix("groundhog day ("))
+    /// A film for this holiday.
+    func has(_ item: MediaItem) -> Bool {
+        item.kind == .movie && (ChannelBuilder.mentions(item, any: words) || genres.contains { ChannelBuilder.matches(.genre($0), item) }
+            || named.contains { item.year == $0.year && Self.titled(item, $0.title) })
     }
+
+    /// The film by its title, any cut of it ("Groundhog Day (Remastered)": `MediaItem.title(_:edition:)`).
+    static func titled(_ item: MediaItem, _ title: String) -> Bool {
+        let t = item.title.lowercased(), w = title.lowercased()
+        return t == w || t.hasPrefix(w + " (")
+    }
+
+    /// Groundhog Day's own film, any cut of it.
+    static func isGroundhogDay(_ item: MediaItem) -> Bool { item.kind == .movie && titled(item, "groundhog day") }
 
     /// What the holiday channel airs on `day`, and its holiday's name: on February 2 the film Groundhog Day if `films` has
     /// it, else the nearest holiday's films. All of `films` if no holiday has `minFilms` (then there is no channel).

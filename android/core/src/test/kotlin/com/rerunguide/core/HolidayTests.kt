@@ -99,6 +99,30 @@ class HolidayTests {
         assertFalse(Holiday.christmas.has(film("ü", "Ü", overview = "Noëlëchristmas")))   // after a two-byte letter
     }
 
+    /**
+     * Die Hard (1988) and Gremlins (1984) are Christmas films by name, whatever their overview says, in any cut; a sequel
+     * or a film of the same title from another year is not.
+     */
+    @Test fun testNamedFilms() {
+        fun film(title: String, year: Int?) =
+            MediaItem(id = title, kind = MediaItem.Kind.movie, title = title, year = year, runtime = 7200.0, overview = "A cop in a tower.")
+        assertTrue(Holiday.christmas.has(film("Die Hard", 1988)))
+        assertTrue(Holiday.christmas.has(film("Die Hard (Extended Cut)", 1988)))
+        assertTrue(Holiday.christmas.has(film("Gremlins", 1984)))
+        assertFalse(Holiday.christmas.has(film("Die Hard", 2031)))
+        assertFalse(Holiday.christmas.has(film("Die Hard", null)))
+        assertFalse(Holiday.christmas.has(film("Die Hard with a Vengeance", 1995)))
+        assertFalse(Holiday.christmas.has(film("Gremlins 2: The New Batch", 1990)))
+        assertFalse(Holiday.halloween.has(film("Die Hard", 1988)))
+        assertFalse(Holiday.christmas.has(MediaItem(id = "e", kind = MediaItem.Kind.episode, title = "Die Hard", year = 1988, runtime = 1500.0)))
+        assertTrue(Holiday.isGroundhogDay(film("Groundhog Day (Remastered)", 1993)))
+        assertFalse(Holiday.isGroundhogDay(film("Groundhog Daydream", 1993)))
+        // Three Christmas films by their words and Die Hard make four: enough for Christmas to have its days.
+        val three = (0 until 3).map { film("c$it", "C$it", overview = "Santa Claus is stuck in the chimney.") }
+        assertEquals(setOf("c0", "c1", "c2", "Die Hard"),
+            Holiday.pick(three + film("Die Hard", 1988), on = date(2026, 12, 6), calendar = cal).films.map { it.id }.toSet())
+    }
+
     /** The channel goes last, so no other channel's number moves, and only when some holiday has enough films. */
     @Test fun testLineup() {
         val now = date(2026, 12, 1)

@@ -94,6 +94,30 @@ test('genres', () => {
   assert.ok(!Holiday.has('christmas', film('ü', 'Ü', 'Noëlëchristmas')))   // after a two-byte letter
 })
 
+/**
+ * Die Hard (1988) and Gremlins (1984) are Christmas films by name, whatever their overview says, in any cut; a sequel or
+ * a film of the same title from another year is not.
+ */
+test('named films', () => {
+  const named = (title: string, year: number | null) =>
+    new MediaItem({ id: title, kind: 'movie', title, year, runtime: 7200, overview: 'A cop in a tower.' })
+  assert.ok(Holiday.has('christmas', named('Die Hard', 1988)))
+  assert.ok(Holiday.has('christmas', named('Die Hard (Extended Cut)', 1988)))
+  assert.ok(Holiday.has('christmas', named('Gremlins', 1984)))
+  assert.ok(!Holiday.has('christmas', named('Die Hard', 2031)))
+  assert.ok(!Holiday.has('christmas', named('Die Hard', null)))
+  assert.ok(!Holiday.has('christmas', named('Die Hard with a Vengeance', 1995)))
+  assert.ok(!Holiday.has('christmas', named('Gremlins 2: The New Batch', 1990)))
+  assert.ok(!Holiday.has('halloween', named('Die Hard', 1988)))
+  assert.ok(!Holiday.has('christmas', new MediaItem({ id: 'e', kind: 'episode', title: 'Die Hard', year: 1988, runtime: 1500 })))
+  assert.ok(Holiday.isGroundhogDay(named('Groundhog Day (Remastered)', 1993)))
+  assert.ok(!Holiday.isGroundhogDay(named('Groundhog Daydream', 1993)))
+  // Three Christmas films by their words and Die Hard make four: enough for Christmas to have its days.
+  const three = [0, 1, 2].map(i => film(`c${i}`, `C${i}`, 'Santa Claus is stuck in the chimney.'))
+  assert.deepEqual(new Set(Holiday.pick([...three, named('Die Hard', 1988)], date(2026, 12, 6)).films.map(f => f.id)),
+    new Set(['c0', 'c1', 'c2', 'Die Hard']))
+})
+
 /** The channel goes last, so no other channel's number moves, and only when some holiday has enough films. */
 test('lineup', () => {
   const now = date(2026, 12, 1)

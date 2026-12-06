@@ -879,9 +879,17 @@ enum class Holiday(val rawValue: String) {
             else -> emptyList()
         }
 
+    /** Films that are this holiday's by name, title and year, though their title and overview may never say so. */
+    internal val named: List<Pair<String, Int>>
+        get() = when (this) {
+            christmas -> listOf("Die Hard" to 1988, "Gremlins" to 1984)
+            else -> emptyList()
+        }
+
     /** A film for this holiday. */
     internal fun has(item: MediaItem): Boolean =
-        item.kind == MediaItem.Kind.movie && (ChannelBuilder.mentions(item, words) || genres.any { ChannelBuilder.matches(RuleChip.genre(it), item) })
+        item.kind == MediaItem.Kind.movie && (ChannelBuilder.mentions(item, words) || genres.any { ChannelBuilder.matches(RuleChip.genre(it), item) }
+            || named.any { (title, year) -> item.year == year && titled(item, title) })
 
     /** What the holiday channel airs on a day, and its holiday's name (Swift's `(name, films)` tuple). */
     data class Pick(val name: String, val films: List<MediaItem>)
@@ -891,11 +899,15 @@ enum class Holiday(val rawValue: String) {
         const val minFilms = 4
         const val groundhogDay = "Groundhog Day"
 
-        /** Groundhog Day's own film, by its title, any cut of it ("Groundhog Day (Remastered)": `MediaItem.title(title, edition)`). */
-        internal fun isGroundhogDay(item: MediaItem): Boolean {
+        /** The film by its title, any cut of it ("Groundhog Day (Remastered)": `MediaItem.title(title, edition)`). */
+        internal fun titled(item: MediaItem, title: String): Boolean {
             val t = item.title.lowercase()
-            return item.kind == MediaItem.Kind.movie && (t == "groundhog day" || t.startsWith("groundhog day ("))
+            val w = title.lowercase()
+            return t == w || t.startsWith("$w (")
         }
+
+        /** Groundhog Day's own film, any cut of it. */
+        internal fun isGroundhogDay(item: MediaItem): Boolean = item.kind == MediaItem.Kind.movie && titled(item, "groundhog day")
 
         /**
          * What the holiday channel airs on the day of `on` in `calendar`, and its holiday's name: on February 2 the film

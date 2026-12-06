@@ -100,6 +100,29 @@ final class HolidayTests: XCTestCase {
         XCTAssertFalse(Holiday.christmas.has(film("ü", "Ü", overview: "Noëlëchristmas")))   // after a two-byte letter
     }
 
+    /// Die Hard (1988) and Gremlins (1984) are Christmas films by name, whatever their overview says, in any cut; a sequel
+    /// or a film of the same title from another year is not.
+    func testNamedFilms() {
+        func film(_ title: String, _ year: Int?) -> MediaItem {
+            MediaItem(id: title, kind: .movie, title: title, year: year, runtime: 7200, overview: "A cop in a tower.")
+        }
+        XCTAssertTrue(Holiday.christmas.has(film("Die Hard", 1988)))
+        XCTAssertTrue(Holiday.christmas.has(film("Die Hard (Extended Cut)", 1988)))
+        XCTAssertTrue(Holiday.christmas.has(film("Gremlins", 1984)))
+        XCTAssertFalse(Holiday.christmas.has(film("Die Hard", 2031)))
+        XCTAssertFalse(Holiday.christmas.has(film("Die Hard", nil)))
+        XCTAssertFalse(Holiday.christmas.has(film("Die Hard with a Vengeance", 1995)))
+        XCTAssertFalse(Holiday.christmas.has(film("Gremlins 2: The New Batch", 1990)))
+        XCTAssertFalse(Holiday.halloween.has(film("Die Hard", 1988)))
+        XCTAssertFalse(Holiday.christmas.has(MediaItem(id: "e", kind: .episode, title: "Die Hard", year: 1988, runtime: 1500)))
+        XCTAssertTrue(Holiday.isGroundhogDay(film("Groundhog Day (Remastered)", 1993)))
+        XCTAssertFalse(Holiday.isGroundhogDay(film("Groundhog Daydream", 1993)))
+        // Three Christmas films by their words and Die Hard make four: enough for Christmas to have its days.
+        let three = (0..<3).map { self.film("c\($0)", "C\($0)", overview: "Santa Claus is stuck in the chimney.") }
+        XCTAssertEqual(Set(Holiday.pick(three + [film("Die Hard", 1988)], on: date(2026, 12, 6), calendar: cal).films.map(\.id)),
+                       ["c0", "c1", "c2", "Die Hard"])
+    }
+
     /// The channel goes last, so no other channel's number moves, and only when some holiday has enough films.
     func testLineup() {
         let now = date(2026, 12, 1)
