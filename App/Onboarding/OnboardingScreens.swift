@@ -31,10 +31,11 @@ struct WelcomeScreen: View {
                 }
             }
             .at(140, 710, w: 1640, h: 240)
-            // A 4th, smaller card so the app can be tried without a server; sits at the right edge above the row.
+            // A 4th, smaller card so the app can be tried without a server; sits at the right edge above the row. 460 wide
+            // fits its description on one line in both themes (370 wide in Late Show's body font; 396 inside the padding).
             ServiceCard(name: cards[3].name, desc: cards[3].desc, focused: model.focusIndex == 3, nameSize: 40, descSize: 24, pad: 28)
                 .tapSelects(model) { model.focusIndex = 3 }
-                .at(1360, 560, w: 420, h: 122)
+                .at(1320, 560, w: 460, h: 122)
             // Picking a card is agreeing to the terms, so they're named where the choice is made.
             Text(AppModel.welcomeTerms).font(t.body(26)).foregroundStyle(t.dim).at(140, 978, w: 1640, h: 36, alignment: .leading)
         }

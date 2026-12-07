@@ -45,11 +45,12 @@ export function WelcomeScreen() {
             style={{ flex: '1 1 0', minWidth: 0 }} attrs={tapSelects(model, () => { model.focusIndex = i })} />
         ))}
       </Row>
-      {/* A 4th, smaller card so the app can be tried without a server; sits at the right edge above the row. Its 122 is
-          too short for name + description: SwiftUI cuts the description to one line ("…") and the card grows down past 122
-          to fit it (about 135), as the content refuses to be smaller than one line of each. */}
+      {/* A 4th, smaller card so the app can be tried without a server; sits at the right edge above the row. 460 wide fits
+          its description on one line in both themes (370 wide in Late Show's body font; 396 inside the padding). Its 122
+          is too short for name + description: SwiftUI keeps the description to one line ("…" if it ever ran long) and the
+          card grows down past 122 to fit it (about 135), as the content refuses to be smaller than one line of each. */}
       <ServiceCard name={cards[3][0]} desc={cards[3][1]} focused={model.focusIndex === 3}
-        style={{ position: 'absolute', left: 1360, top: 560, width: 420, minHeight: 122 }} attrs={tapSelects(model, () => { model.focusIndex = 3 })}
+        style={{ position: 'absolute', left: 1320, top: 560, width: 460, minHeight: 122 }} attrs={tapSelects(model, () => { model.focusIndex = 3 })}
         nameSize={40} descSize={24} pad={28} oneLine />
       {/* Picking a card is agreeing to the terms, so they're named where the choice is made. */}
       <TextAt text={AppModel.welcomeTerms} style={{ ...t.body(26), color: t.dim }} x={140} y={978} w={1640} h={36} align="centerStart" />

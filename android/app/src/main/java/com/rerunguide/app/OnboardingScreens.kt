@@ -111,11 +111,13 @@ fun WelcomeScreen() {
                     Modifier.weight(1f).fillMaxHeight().zIndex(if (f) 1f else 0f).tapSelects(model) { model.focusIndex = i })
             }
         }
-        // A 4th, smaller card so the app can be tried without a server; sits at the right edge above the row.
-        // Its 122 is too short for name + description: SwiftUI cuts the description to one line ("…") and the card
-        // grows down past 122 to fit it (about 135), as the content refuses to be smaller than one line of each.
+        // A 4th, smaller card so the app can be tried without a server; sits at the right edge above the row. 460 wide
+        // fits its description on one line in both themes (370 wide in Late Show's body font; 396 inside the padding).
+        // Its 122 is too short for name + description: SwiftUI keeps the description to one line ("…" if it ever ran
+        // long) and the card grows down past 122 to fit it (about 135), as the content refuses to be smaller than one
+        // line of each.
         ServiceCard(cards[3].first, cards[3].second, model.focusIndex == 3,
-            Modifier.offset(1360.dp, 560.dp).width(420.dp).heightIn(min = 122.dp).height(IntrinsicSize.Min).tapSelects(model) { model.focusIndex = 3 },
+            Modifier.offset(1320.dp, 560.dp).width(460.dp).heightIn(min = 122.dp).height(IntrinsicSize.Min).tapSelects(model) { model.focusIndex = 3 },
             nameSize = 40f, descSize = 24f, pad = 28f, descLines = 1)
         // Picking a card is agreeing to the terms, so they're named where the choice is made.
         TextAt(AppModel.welcomeTerms, t.body(26).copy(color = t.dim), 140, 978, 1640, 36, Alignment.CenterStart)
