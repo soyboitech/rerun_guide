@@ -5,6 +5,7 @@ import { Channel, MediaTrack, Slot, TrackSelection } from '../core/Models'
 import { SpotRotation } from '../core/SpotRotation'
 import { Instant, now } from '../core/Time'
 import { AppModel, Playback } from './AppModel'
+import { Platform } from './Platform'
 import type { RemoteCommand } from './Remote'
 import { Clock } from './Text'
 
@@ -681,7 +682,8 @@ function autoOffCheck(m: AppModel, pb: Playback, info: WatchInfo, at: Instant): 
   const warned = m.autoOffWarnedAt
   if (warned == null || warned < m.lastInput) {
     m.autoOffWarnedAt = at
-    m.toast('Still watching? Press any button to keep the channel on.')
+    // CH+ and CH- never reach an LG app, so "any button" would not be true there: it asks for OK.
+    m.toast(`Still watching? Press ${Platform.kind === 'webos' ? 'OK' : 'any button'} to keep the channel on.`)
     return false
   }
   if (at - warned < AppModel.sleepWarning || SpotOnAir.started != null) return false

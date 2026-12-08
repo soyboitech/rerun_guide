@@ -119,9 +119,9 @@ function main() {
     exitApp,
     c => model.page(c))
   remote.install()
-  // Every key and click, wherever it lands, is input for Auto off (`noteInput`): its warning asks for any button, so a
-  // key that does nothing here counts too (Play while playing, on a remote with its own Play and Pause keys). At most
-  // once a second: a held key repeats back to back, and each write is a render.
+  // Every key and click, wherever it lands, is input for Auto off (`noteInput`): its warning asks for any button (OK
+  // on LG), so a key that does nothing here counts too (Play while playing, on a remote with its own Play and Pause
+  // keys). At most once a second: a held key repeats back to back, and each write is a render.
   for (const type of ['keydown', 'click']) {
     window.addEventListener(type, () => { if (now() - model.lastInput >= 1) model.noteInput() }, true)
   }

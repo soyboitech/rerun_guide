@@ -43,8 +43,9 @@ declare global {
 
 export type PlatformKind = 'webos' | 'tizen' | 'browser'
 
-const lg: WebOSSystem | undefined = window.webOSSystem || window.PalmSystem   // webOSSystem from webOS 5, PalmSystem before
-const kind: PlatformKind = lg ? 'webos' : window.tizen ? 'tizen' : 'browser'
+const w = typeof window === 'undefined' ? undefined : window   // none in Node (the model's tests): the browser kind
+const lg: WebOSSystem | undefined = w?.webOSSystem || w?.PalmSystem   // webOSSystem from webOS 5, PalmSystem before
+const kind: PlatformKind = lg ? 'webos' : w?.tizen ? 'tizen' : 'browser'
 
 let pointer = false
 let screenSaverOn = true
