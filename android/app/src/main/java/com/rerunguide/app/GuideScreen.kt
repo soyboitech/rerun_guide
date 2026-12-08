@@ -114,6 +114,7 @@ import com.rerunguide.core.Channel
 import com.rerunguide.core.GuideGenerator
 import com.rerunguide.core.MediaItem
 import com.rerunguide.core.ProgramStatus
+import com.rerunguide.core.ServerKind
 import com.rerunguide.core.Slot
 import com.rerunguide.core.plusSeconds
 import com.rerunguide.core.runCatchingNonCancel
@@ -384,6 +385,8 @@ internal fun PreviewWindow(gi: GuideInfo, portrait: Float? = null, strip: Boolea
         val pl = player ?: return@LaunchedEffect
         val item = ExoItem.fromUri(src.url)
         if (src.startsAtOffset) pl.setMediaItem(item) else pl.setMediaItem(item, (offset * 1000).toLong())
+        // The demo's sample is shorter than any slot: it loops, as in the player.
+        pl.repeatMode = if (server.kind == ServerKind.demo) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         pl.prepare()
         pl.play()
     }
