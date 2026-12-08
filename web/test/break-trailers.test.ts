@@ -152,3 +152,17 @@ test("the guide's preview says station break when a break will try no film", () 
     assert.ok(gi.pvSub.startsWith(trailer ? 'Trailer' : `Channel ${ch.number} · `), gi.pvSub)
   }
 })
+
+test('the demo names no trailer for a break: it has none, so its player shows the station card', () => {
+  const m = model()
+  m.server = new DemoMediaServer()
+  for (const ch of [shows, own]) {
+    let s = m.slotOnAir(ch, T)!
+    for (let k = 1; k < 48 && s.end - s.itemEnd < 30; k++) s = m.slotOnAir(ch, T + k * 1800)!
+    assert.deepEqual(m.breakTrailerCandidates(ch, s), [])
+    const gi = new GuideInfo(m, { channelID: ch.id, start: s.start }, { channel: ch, slot: s }, Math.ceil(s.itemEnd) + 5)
+    assert.ok(gi.brk)
+    assert.equal(gi.pvKicker, 'Station break')
+    assert.ok(gi.statusText.startsWith('Station break until '), gi.statusText)
+  }
+})
