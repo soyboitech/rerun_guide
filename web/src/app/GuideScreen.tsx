@@ -278,7 +278,12 @@ function PreviewWindow(props: { gi: GuideInfo }) {
       // The server started a transcode at the offset itself, or the stream starts at 0 and the player seeks.
       const seek = () => { v.currentTime = offset }
       if (!src.startsAtOffset) v.addEventListener('loadedmetadata', seek)
-      detach.current = () => { v.removeEventListener('loadedmetadata', seek); stream() }
+      // The demo's sample is shorter than any slot: it loops, as in the player, and loads again where a TV's native HLS
+      // doesn't hold the loop.
+      v.loop = server.kind === 'demo'
+      const again = () => { void load() }
+      if (v.loop) v.addEventListener('ended', again)
+      detach.current = () => { v.removeEventListener('loadedmetadata', seek); v.removeEventListener('ended', again); stream() }
       v.play().catch(() => {})   // interrupted by the next load or the release: nothing to do
     }
     const dwell = setTimeout(() => { void load() }, 1500)   // the dwell (a debounce): each load starts a server transcode
