@@ -189,6 +189,11 @@ struct PreviewWindow: View {
         }
         .onReceive(player?.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).eraseToAnyPublisher()
                    ?? Empty<AVPlayer.TimeControlStatus, Never>().eraseToAnyPublisher()) { ready = $0 == .playing }
+        // The demo's sample is shorter than any slot: it plays again from its start, as the player loops it.
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification).receive(on: DispatchQueue.main)) { n in
+            guard model.server?.kind == .demo, let p = player, (n.object as? AVPlayerItem) === p.currentItem else { return }
+            p.seek(to: .zero); p.play()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.videoAutoplayStatusDidChangeNotification).receive(on: DispatchQueue.main)) { _ in reload() }
         .onDisappear {
             load?.cancel(); player?.pause(); player?.replaceCurrentItem(with: nil)
