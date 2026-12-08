@@ -1102,8 +1102,10 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     /** The films a break tries in turn when a trailer is missing or won't start: that one, then up to three more. On a
      *  film channel they follow it among the channel's films. A channel without films draws on the library, spread over
      *  it (neighbours often share a library section, and its lack of trailers), and after a kids' program on its films
-     *  for kids: none if it has none, so the station card. */
+     *  for kids: none if it has none, so the station card. None on the demo, which has no trailers: its guide must not
+     *  name one its player never shows. */
     fun breakTrailerCandidates(channel: Channel, slot: Slot): List<MediaItem> {
+        if (server?.kind == ServerKind.demo) return emptyList()
         var pool = breakFilms(channel, slot)
         var step = 1
         if (pool.isEmpty()) {
