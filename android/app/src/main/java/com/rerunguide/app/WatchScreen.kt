@@ -1098,6 +1098,9 @@ private class BannerData(info: WatchInfo, model: AppModel, t: Theme, now: Instan
     val nextTime = info.next?.let { "${Clock.time(it.start)} ${Clock.ap(it.start)}" } ?: ""
     val actions = model.watchActions().map { it.label }
     val focus = model.bannerFocus
+    /** OK would bring up the buttons, so the status ends " · Press ◉ for options": not over the spot (OK skips it), nor
+     *  in a break with a next program (OK is the card's "Watch <next> now"), as `pressWatch` decides. */
+    val options = model.bannerFocus < 0 && SpotOnAir.started == null && !(info.isBreak && info.next != null)
     /** The progress bar has the remote's focus (no button does then). */
     val bar = model.barFocused && model.bannerFocus >= 0
     val skipCue = model.skipCue
@@ -1179,7 +1182,7 @@ private fun Late(d: BannerData, t: Theme, run: (Int) -> Unit) {
             Txt(d.elapsed, row.copy(fontFeatureSettings = "tnum"))
             Bar(d.progress, 8f, 4f, t.line, t.accent, Modifier.weight(1f), d.skipCue, d.bar)
             Txt(d.ends, row)
-            StatusText(d.status, d.statusColor, d.focus, row.copy(textAlign = TextAlign.End), t.body(24).copy(color = t.dim), Modifier.widthIn(min = 340.dp))
+            StatusText(d.status, d.statusColor, d.options, row.copy(textAlign = TextAlign.End), t.body(24).copy(color = t.dim), Modifier.widthIn(min = 340.dp))
         }
         Box(Modifier.heightIn(min = 62.dp), contentAlignment = Alignment.CenterStart) {
             if (d.focus >= 0) {
@@ -1240,7 +1243,7 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
                 Para(d.sub, row.copy(color = t.mute), Modifier.weight(1f, fill = false))
                 Txt(d.badge, t.heading(24).copy(color = t.accentInk, letterSpacing = 0.1.em),
                     Modifier.background(d.badgeBg).padding(top = 3.dp, bottom = 2.dp, start = 12.dp, end = 12.dp))
-                StatusText(d.status, t.dim, d.focus, row.copy(color = t.dim), t.body(24, FontWeight.SemiBold).copy(color = t.dim))
+                StatusText(d.status, t.dim, d.options, row.copy(color = t.dim), t.body(24, FontWeight.SemiBold).copy(color = t.dim))
             }
             val bar = t.body(26, FontWeight.Bold).copy(color = t.ink)
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1332,12 +1335,13 @@ private fun okGlyph(color: Color) = mapOf("ok" to InlineTextContent(Placeholder(
     }
 })
 
-/** Status line plus " · Press ◉ for options" while the banner shows only the program; the remote glyph is TV only. */
+/** Status line plus " · Press ◉ for options" while OK would bring up the banner's buttons (`BannerData.options`); the
+ *  remote glyph is TV only. */
 @Composable
-private fun StatusText(status: String, statusColor: Color, focus: Int, style: TextStyle, hint: TextStyle, modifier: Modifier = Modifier) {
+private fun StatusText(status: String, statusColor: Color, options: Boolean, style: TextStyle, hint: TextStyle, modifier: Modifier = Modifier) {
     val s = buildAnnotatedString {
         withStyle(SpanStyle(color = statusColor)) { append(status) }
-        if (focus < 0) withStyle(hint.toSpanStyle()) {
+        if (options) withStyle(hint.toSpanStyle()) {
             if (Platform.isTV) { append(" · Press "); appendInlineContent("ok", "◉"); append(" for options") }
             else append(" · ${Platform.verb} for options")
         }
