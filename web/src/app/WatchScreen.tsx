@@ -957,6 +957,9 @@ class BannerData {
   readonly nextTime: string
   readonly actions: string[]
   readonly focus: number
+  /** OK would bring up the buttons, so the status ends " · Press ◉ for options": not over the spot (OK skips it), nor
+   *  in a break with a next program (OK is the card's "Watch <next> now"), as `pressWatch` decides. */
+  readonly options: boolean
   /** The progress bar has the remote's focus (no button does then). */
   readonly bar: boolean
   readonly skipCue: number
@@ -995,6 +998,7 @@ class BannerData {
     this.nextTime = info.next != null ? `${Clock.time(info.next.start)} ${Clock.ap(info.next.start)}` : ''
     this.actions = model.watchActions().map(a => a.label)
     this.focus = model.bannerFocus
+    this.options = model.bannerFocus < 0 && SpotOnAir.started == null && !(info.isBreak && info.next != null)
     this.bar = model.barFocused && model.bannerFocus >= 0
     this.skipCue = model.skipCue
     const m = model.trackMenu, c = m != null ? model.trackChoices(m.kind) : []
@@ -1055,7 +1059,7 @@ function Late({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: number) 
           <div style={{ ...row, fontVariantNumeric: 'tabular-nums' }}>{d.elapsed}</div>
           <Bar progress={d.progress} height={8} radius={4} track={t.line} fill={t.accent} cue={d.skipCue} focused={d.bar} style={{ flex: '1 1 0', minWidth: 0 }} />
           <div style={row}>{d.ends}</div>
-          <StatusText status={d.status} statusColor={d.statusColor} focus={d.focus} style={{ ...row, textAlign: 'right', minWidth: 340 }}
+          <StatusText status={d.status} statusColor={d.statusColor} options={d.options} style={{ ...row, textAlign: 'right', minWidth: 340 }}
             hint={{ ...natural(t.body(24)), color: t.dim }} />
         </Row>
         <div style={{ minHeight: 62, display: 'flex', alignItems: 'center' }}>
@@ -1125,7 +1129,7 @@ function Midnight({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: numb
           <Row gap={22} style={{ alignItems: 'center' }}>
             <Para text={d.sub} style={{ ...row, color: t.mute, flex: '0 1 auto', minWidth: 0 }} />
             <div style={{ ...natural(t.heading(24)), color: t.accentInk, letterSpacing: '0.1em', background: d.badgeBg, padding: '3px 12px 2px', flex: 'none' }}>{d.badge}</div>
-            <StatusText status={d.status} statusColor={t.dim} focus={d.focus} style={{ ...row, color: t.dim, flex: 'none' }}
+            <StatusText status={d.status} statusColor={t.dim} options={d.options} style={{ ...row, color: t.dim, flex: 'none' }}
               hint={{ ...natural(t.body(24, 600)), color: t.dim }} />
           </Row>
           <Row gap={24} style={{ ...natural(t.body(26, 700)), color: t.ink, alignItems: 'center' }}>
@@ -1217,16 +1221,16 @@ function OkGlyph() {
   )
 }
 
-/** Status line plus " · Press ◉ for options" while the banner shows only the program. The hint is a button for the
- *  Magic Remote's pointer: a click is that press. */
-function StatusText({ status, statusColor, focus, style, hint }: {
-  status: string; statusColor: string; focus: number; style: JSX.CSSProperties; hint: JSX.CSSProperties
+/** Status line plus " · Press ◉ for options" while OK would bring up the banner's buttons (`BannerData.options`). The
+ *  hint is a button for the Magic Remote's pointer: a click is that press. */
+function StatusText({ status, statusColor, options, style, hint }: {
+  status: string; statusColor: string; options: boolean; style: JSX.CSSProperties; hint: JSX.CSSProperties
 }) {
   const model = useModel()
   return (
     <div style={style}>
       <span style={{ color: statusColor }}>{status}</span>
-      {focus < 0 && <span class="hov" {...onTouch(() => model.press('select'))} style={hint}>{' · Press '}<OkGlyph />{' for options'}</span>}
+      {options && <span class="hov" {...onTouch(() => model.press('select'))} style={hint}>{' · Press '}<OkGlyph />{' for options'}</span>}
     </div>
   )
 }
