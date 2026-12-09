@@ -985,6 +985,9 @@ private struct RewindEffect: View {
     let badge: String, badgeBg: Color
     let nextTime: String, nextTitle: String
     let actions: [String], focus: Int, skipCue: Int
+    /// OK would bring up the buttons, so the status ends " · Press ⓢ for options": not over the spot (OK skips it), nor
+    /// in a break with a next program (OK is the card's "Watch <next> now"), as `pressWatch` decides.
+    let options: Bool
     /// The progress bar has the remote's focus (no button does then).
     let bar: Bool
     /// The open Audio or Subtitles list: the button it's over, its rows, the one on and the one focused.
@@ -1010,6 +1013,7 @@ private struct RewindEffect: View {
         nextTitle = next?.item.displayTitle ?? "More after this"
         nextTime = next.map { "\(Clock.time($0.start)) \(Clock.ap($0.start))" } ?? ""
         actions = model.watchActions().map(\.label); focus = model.bannerFocus; skipCue = model.skipCue
+        options = model.bannerFocus < 0 && SpotOnAir.shared.started == nil && !(info.isBreak && next != nil)
         bar = model.barFocused && model.bannerFocus >= 0
         menu = model.trackMenu.flatMap { m in
             let c = model.trackChoices(m.kind)
@@ -1036,9 +1040,9 @@ private struct Banner: View {
     @Environment(\.theme) private var t
     @Environment(AppModel.self) private var model
 
-    /// " · Press ⓢ for options" while the banner shows only the program; the remote glyph is tvOS only.
+    /// " · Press ⓢ for options" while OK would bring up the buttons (`BannerData.options`); the remote glyph is tvOS only.
     private var optionsHint: Text {
-        guard d.focus < 0 else { return Text("") }
+        guard d.options else { return Text("") }
         return Platform.isTV ? Text(" · Press ") + Text(Image(systemName: "button.programmable")) + Text(" for options")
                              : Text(" · \(Platform.verb) for options")
     }
