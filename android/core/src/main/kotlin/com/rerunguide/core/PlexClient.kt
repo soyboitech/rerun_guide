@@ -673,6 +673,22 @@ class PlexClient(
         runCatchingNonCancel { HTTP.data(stop) }
     }
 
+    /** Plex's own `/:/timeline`, as its apps send it while a program plays: the item, its state, the place and the length
+     *  in ms. `X-Plex-Session-Identifier` is the transcode's own session, so if a stop ever ends a stream, it is this one. */
+    override suspend fun report(event: PlaybackReport, item: MediaItem, position: Double, session: String) {
+        val state = when (event) {
+            PlaybackReport.start, PlaybackReport.playing -> "playing"
+            PlaybackReport.paused -> "paused"
+            PlaybackReport.stop -> "stopped"
+        }
+        val r = request("/:/timeline", listOf("ratingKey" to item.id, "key" to "/library/metadata/${item.id}",
+            "identifier" to "com.plexapp.plugins.library", "state" to state, "time" to "${(position * 1000).toLong()}",
+            "duration" to "${(item.runtime * 1000).toLong()}"))
+        r.setValue("$clientID-$session", forHTTPHeaderField = "X-Plex-Session-Identifier")
+        r.timeoutInterval = 5.0
+        runCatchingNonCancel { HTTP.data(r) }
+    }
+
     /** Plex's own "mark as played": PUT /:/scrobble, keyed by the item's ratingKey. */
     override suspend fun markWatched(item: MediaItem) {
         val put = request("/:/scrobble", listOf("identifier" to "com.plexapp.plugins.library", "key" to item.id))

@@ -225,6 +225,13 @@ fun AppModel.enteredBackground() {
     } else if (pb != null && pb.mode == Playback.Mode.live && !pb.markDue) playback = pb.copy(fromStart = false)   // a caught-up start-over rejoins live on the way back: no longer from the beginning
     cancelTimer("seek"); closeEntry()   // a typed number doesn't tune behind the Home screen
     if (screen == Screen.link) linkTask?.cancel()   // tvOS suspends the app; here the PIN poll would keep running
+    // A program held for the Home screen says paused, once, and its reports go on when the app comes back: a trip to
+    // the Home screen is not a new play. One that is live again by now isn't held: its report ends here. So does one
+    // past the 90 % mark: on Plex only its stop counts it (left paused, it was not counted in 12 minutes, measured).
+    endReport(force = reporting?.marked == true)
+    val r = reporting
+    val held = watchInfo()
+    if (r != null && !r.paused && held != null) r.copy(position = held.position, paused = true, sent = Instant.now()).let { reporting = it; sendReport(PlaybackReport.paused, it) }
     val server = server ?: return
     scope.launch { server.stopPlayback("watch"); server.stopPlayback("preview") }
     // A plain-http Plex link may come back on another network, where the guide's posters and preview would carry the
@@ -643,8 +650,11 @@ fun AppModel.answersAutoOff(): Boolean {
 val AppModel.autoOffAfter: Double get() = (autoOffOverride ?: 240) * 60.0
 
 /** The prototype's onTick: a started-over program that has caught up (`watchInfo`) goes back to live. Also marks a
- *  program started from its beginning watched on the server once it has played to 90%. */
-fun AppModel.watchTick(at: Instant = Instant.now()) {
+ *  program started from its beginning watched on the server once it has played to 90%, and then reports its progress
+ *  (`reportTick`), on every way out of the first part. */
+fun AppModel.watchTick(at: Instant = Instant.now()) { try { tick(at) } finally { reportTick(at) } }
+
+private fun AppModel.tick(at: Instant) {
     var pb = playback ?: return
     if (screen != Screen.watch) return
     val info = watchInfo(at) ?: return
@@ -675,6 +685,7 @@ fun AppModel.watchTick(at: Instant = Instant.now()) {
     // second a tick takes to see one) is its own program again at another place under the same load key: the
     // stream is asked to move.
     if (pb.mode == Playback.Mode.start && info.live && !info.isBreak && !backgrounded) {
+        endReport()   // while the playback still says where its program got to
         if (info.slot == pb.slot && info.slot.duration - info.slot.item.runtime < 1) tunes += 1
         pb = Playback(pb.channelID, Playback.Mode.live, programStart = info.slot.start, slot = info.slot)
         playback = pb
@@ -692,6 +703,14 @@ fun AppModel.watchTick(at: Instant = Instant.now()) {
         else {
             playback = pb.copy(fromStart = false)
             val item = info.slot.item
+            // A report on this program carries the whole length in its stop from here, one that ends in this very tick
+            // too (a skip to the live edge). Plex counts a viewing itself when that stop comes past 90 % (measured on PMS
+            // 1.43): with this mark too, twice.
+            val r = reporting
+            if (r != null && r.channelID == info.channel.id && r.slot == info.slot) {
+                reporting = r.copy(marked = true)
+                if (server.kind == ServerKind.plex) return
+            }
             scope.launch {
                 try { server.markWatched(item) } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
@@ -701,3 +720,66 @@ fun AppModel.watchTick(at: Instant = Instant.now()) {
         }
     }
 }
+
+/** Progress reports for a program started from its beginning (Start over, Watch now, the guide's Play, the "Start from
+ *  the beginning" tune mode), as the servers' own apps send them, so the server's Continue Watching keeps its place.
+ *  Live viewing is never reported. Nothing goes out before the program has played 5 % of its length (30 s at least), so
+ *  channel surfing leaves no marks; then the start, while it plays (a start can't say paused), where it is every 10 s
+ *  while it plays and at once on a pause or a play, and the stop (`endReport`). One report per viewing (`reportedSlot`).
+ *  Nothing while paused (on Jellyfin each report keeps a paused transcode alive) nor behind the Home screen, where this
+ *  tick keeps running. */
+private fun AppModel.reportTick(at: Instant) {
+    endReport()
+    if (screen != Screen.watch || backgrounded) return
+    val pb = playback ?: return
+    val info = watchInfo(at) ?: return
+    val r = reporting
+    if (r != null) {
+        val send = r.paused != pb.paused || !pb.paused && at.secondsSince(r.sent) >= 10
+        val next = r.copy(position = info.position, paused = pb.paused, sent = if (send) at else r.sent)
+        reporting = next
+        reportedSlot = r.slot   // a Start over before the mark keeps it: still this viewing's
+        if (send) sendReport(if (pb.paused) PlaybackReport.paused else PlaybackReport.playing, next)
+    } else if (pb.fromStart && !pb.paused && info.slot == pb.slot && reportedSlot != info.slot && !info.live && !info.isBreak &&
+               !info.channel.isScrambled && server != null && info.position >= max(30.0, 0.05 * info.slot.item.runtime)) {
+        val next = ProgressReport(info.channel.id, info.slot, info.position, paused = false, sent = at)
+        reporting = next
+        reportedSlot = next.slot
+        sendReport(PlaybackReport.start, next)
+    }
+}
+
+/** Ends the progress report once what is tuned is no longer its program from the beginning: another channel or program,
+ *  its break, live again (Back to live, Watch live, a skip to the live edge, caught up), or the player gone (`force`:
+ *  `stopWatch`; a viewing that goes on, under an activity made again, then has a report of its own). Start over, a pause
+ *  and the other skips keep it; Start over past the app's own 90 % mark ends it, so the viewing to the mark counts, and
+ *  the new one has a report of its own. The stop says where the program is while it is still the playback, up to its
+ *  end, so a missed tick leaves no old place; else where it was at the last tick, so the last place before it went
+ *  live. Once the mark has fired, it says its whole length, so a server keeps no place in a program the app has just
+ *  marked watched. Runs first thing in every load, on the way Home, in the tick (a skip seeks inside the stream: no
+ *  load) and as a caught-up program goes live. */
+fun AppModel.endReport(force: Boolean = false) {
+    val r = reporting ?: return
+    if (!force && screen == Screen.watch) {
+        val info = watchInfo()
+        if (info != null && info.channel.id == r.channelID && info.slot == r.slot && !info.isBreak && !info.live &&
+            (!r.marked || playback?.fromStart != true)) return
+    }
+    reporting = null
+    if (force) reportedSlot = null
+    val pb = playback
+    val at = if (pb != null && pb.mode == Playback.Mode.start && pb.channelID == r.channelID && pb.slot == r.slot)
+        min(pb.offset + (if (pb.paused) 0.0 else Instant.now().secondsSince(pb.startedAt)), r.slot.item.runtime) else r.position
+    sendReport(PlaybackReport.stop, r, if (r.marked) r.slot.item.runtime else at)
+}
+
+/** Puts a report on the chain: it goes once the one before it is done. A cancelled load can't cut it short. */
+private fun AppModel.sendReport(event: PlaybackReport, r: ProgressReport, position: Double = r.position) {
+    val server = server ?: return
+    val before = reportTail
+    reportTail = scope.launch { before?.join(); server.report(event, r.slot.item, position, "watch") }
+}
+
+/** A progress report under way (`reportTick`): its program's channel and slot; where it was at the last tick; whether the
+ *  app's 90 % mark has fired (`tick` says so); whether the last report said paused, and when it went. */
+data class ProgressReport(val channelID: String, val slot: Slot, val position: Double, val marked: Boolean = false, val paused: Boolean, val sent: Instant)

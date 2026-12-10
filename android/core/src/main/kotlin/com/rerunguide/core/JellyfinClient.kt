@@ -34,10 +34,16 @@ class JellyfinClient(
     /** `session` label → PlaySessionId of the transcode last started for it, so the next load (or stopPlayback) can kill it. */
     private val sessions = ConcurrentHashMap<String, String>()
     /**
-     * MediaSources[0].Id per item, filled by `tracks(item)`. Emby (verified on 4.10) only honours AudioStreamIndex /
-     * SubtitleStreamIndex when the PlaybackInfo query also names the MediaSourceId; Jellyfin doesn't mind it.
+     * MediaSources[0].Id per item, filled by `tracks(item)` and by each stream made. Emby (verified on 4.10) only honours
+     * AudioStreamIndex / SubtitleStreamIndex when the PlaybackInfo query also names the MediaSourceId; Jellyfin doesn't
+     * mind it. Progress reports name it too.
      */
     private val sourceIDs = ConcurrentHashMap<String, String>()
+    /** The audio and subtitle stream indices that play, per item, for its progress reports: those the stream was asked
+     *  with, else the source's defaults for this account (subtitle -1: none). Kept apart from `sessions`, which a
+     *  reload or Home clears while the reports go on. */
+    private val played = ConcurrentHashMap<String, Played>()
+    private class Played(val audio: Int?, val subtitle: Int)
 
     init {
         require(kind == ServerKind.emby || kind == ServerKind.jellyfin)
@@ -433,13 +439,41 @@ class JellyfinClient(
         runCatchingNonCancel { HTTP.data(stop) }
     }
 
+    /**
+     * POST /Sessions/Playing, …/Progress and …/Stopped, as both servers' own apps send them. Start and progress name the
+     * play session and the audio and subtitle that play: Jellyfin (up to 10.11) stores a report's two indices as the
+     * account's choice for the item, a missing one included. The stop names no play session: Jellyfin would end its
+     * transcode, and the app stops its own streams.
+     */
+    override suspend fun report(event: PlaybackReport, item: MediaItem, position: Double, session: String) {
+        val o = JSONObject().put("ItemId", item.id).put("PositionTicks", (position * 10_000_000).toLong())
+        sourceIDs[item.id]?.let { o.put("MediaSourceId", it) }
+        if (event != PlaybackReport.stop) {
+            sessions[session]?.let { o.put("PlaySessionId", it) }
+            val p = played[item.id]
+            p?.audio?.let { o.put("AudioStreamIndex", it) }
+            o.put("SubtitleStreamIndex", p?.subtitle ?: -1)
+        }
+        if (event == PlaybackReport.playing || event == PlaybackReport.paused) {
+            o.put("IsPaused", event == PlaybackReport.paused).put("EventName", if (event == PlaybackReport.paused) "Pause" else "TimeUpdate")
+        }
+        val path = when (event) {
+            PlaybackReport.start -> "/Sessions/Playing"
+            PlaybackReport.playing, PlaybackReport.paused -> "/Sessions/Playing/Progress"
+            PlaybackReport.stop -> "/Sessions/Playing/Stopped"
+        }
+        val r = request(path, method = "POST", body = o.toString().toByteArray(Charsets.UTF_8)).also { it.timeoutInterval = 5.0 }
+        runCatchingNonCancel { HTTP.data(r) }
+    }
+
     /** Both servers' "mark played" for this user: POST /Users/{id}/PlayedItems/{item}. */
     override suspend fun markWatched(item: MediaItem) {
         HTTP.data(request("/Users/$userID/PlayedItems/${item.id}", method = "POST"))
     }
 
     private suspend fun playbackSource(itemID: String, startingAt: Double, session: String, tracks: TrackSelection = TrackSelection()): PlaybackSource {
-        class Source(val Id: String, val SupportsDirectPlay: Boolean?, val TranscodingUrl: String?, val hevc: Boolean, val SupportsDirectStream: Boolean? = null)
+        class Source(val Id: String, val SupportsDirectPlay: Boolean?, val TranscodingUrl: String?, val hevc: Boolean, val SupportsDirectStream: Boolean?,
+                     val DefaultAudioStreamIndex: Int?, val DefaultSubtitleStreamIndex: Int?)
         class Info(val MediaSources: List<Source>?, val PlaySessionId: String?, val ErrorCode: String?)
         stopPlayback(session)   // a reload replaces this session's transcode instead of adding one
         // 0 = original, sent as 120 Mbps (no real cap). ponytail: the muted 788-px guide preview is capped at 4 Mbps
@@ -489,7 +523,7 @@ class JellyfinClient(
             (o as JSONObject).let { i ->
                 Info(i.objectsOrNull("MediaSources")?.map { Source(it.getString("Id"), it.boolOrNull("SupportsDirectPlay"), it.stringOrNull("TranscodingUrl"),
                     it.objectsOrNull("MediaStreams").orEmpty().any { m -> m.stringOrNull("Type") == "Video" && m.stringOrNull("Codec")?.lowercase() in setOf("hevc", "h265") },
-                    it.boolOrNull("SupportsDirectStream")) },
+                    it.boolOrNull("SupportsDirectStream"), it.intOrNull("DefaultAudioStreamIndex"), it.intOrNull("DefaultSubtitleStreamIndex")) },
                      i.stringOrNull("PlaySessionId"), i.stringOrNull("ErrorCode"))
             }
         }
@@ -497,6 +531,13 @@ class JellyfinClient(
         if (play != null) sessions[session] = play else sessions.remove(session)
         refusal(info.ErrorCode)?.let { throw MediaServerError.refused(it) }
         val src = info.MediaSources?.firstOrNull() ?: throw MediaServerError.invalidResponse("no MediaSources for $itemID")
+        val subtitle = when (val s = tracks.subtitle) {
+            is TrackSelection.Subtitle.track -> s.id.toIntOrNull() ?: -1
+            TrackSelection.Subtitle.off -> -1
+            TrackSelection.Subtitle.auto -> src.DefaultSubtitleStreamIndex ?: -1
+        }
+        sourceIDs[itemID] = src.Id
+        played[itemID] = Played(audioIndex ?: src.DefaultAudioStreamIndex, subtitle)
         // An audio pick turns direct play off, and for a file that needs nothing done (an mp4 with its one AAC track) Emby
         // then answers "direct stream" with no TranscodingUrl: play the file as it is.
         // ponytail: a non-default audio pick on such a file plays its default audio; send it to HLS if that ever matters.

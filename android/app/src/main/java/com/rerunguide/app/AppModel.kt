@@ -481,6 +481,14 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     /** The stop of the player's stream, kept so the guide's preview and the player's next load can wait for it: Plex
      *  names the next stream by the same session, and a stop still on its way would end it. `stopWatch` starts it. */
     var watchStop: Job? = null
+    /** The program a progress report follows (`reportTick`), and the chain every report goes through, each after the one
+     *  before it, so a late one never lands after its stop. */
+    var reporting: ProgressReport? = null
+    var reportTail: Job? = null
+    /** The program this viewing's report is or was for: one report per viewing, so one that ended (live again, say) has
+     *  no second start on the same program behind the clock (a pause, a skip back). Starting it over clears it (`tune`),
+     *  and so does a report the player's going ended (`endReport`). */
+    var reportedSlot: Slot? = null
     /** A started-over program that was playing when the app left: it was held at its position and plays on return. */
     var resumeAfterBackground = false
     /** Phones and tablets: the program is playing on in a picture-in-picture window (MainActivity), which shows the picture alone. */
@@ -980,6 +988,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             p.copy(tracks = playback?.tracks?.takeIf { it.itemID == p.slot?.item?.id },   // Start over / Back to live keep it; another program drops it
                    fromStart = p.mode == Playback.Mode.start)   // both .start cases above play from the slot's beginning
         }
+        if (pb.fromStart) reportedSlot = null   // a viewing of its own: its own progress report
         if (screen == Screen.guide) guidePark()
         cancelTimer("seek")   // a skip's pending reload must not load the channel we just left
         closeEntry()          // nor a typed number tune over a tap's channel
@@ -1048,8 +1057,10 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     }
 
     /** Stops the player's stream: the way back to the guide, and the player going away (which then finds this one).
-     *  The player's next load lets go of it once it has landed. */
+     *  The player's next load lets go of it once it has landed. The progress report ends beside it, on its own chain:
+     *  the guide's preview waits for the stream's stop alone. */
     fun stopWatch() {
+        endReport(force = true)
         if (watchStop != null) return
         val server = server ?: return
         watchStop = scope.launch { server.stopPlayback("watch") }

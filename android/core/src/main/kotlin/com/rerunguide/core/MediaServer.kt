@@ -61,6 +61,10 @@ interface MediaServer {
     /** Marks `item` (an episode itself, not its show) watched for the signed-in user, as the server's own "mark as
      *  watched" does. No-op for the demo. */
     suspend fun markWatched(item: MediaItem) {}
+    /** Tells the server where the viewer is in `item`, as its own apps do, so its Continue Watching keeps the place
+     *  (`AppModel.reportTick`: a program started from its beginning). `session`: the stream's label, as in
+     *  `playbackSource`. Best effort, given up after 5 s. No-op for the demo. */
+    suspend fun report(event: PlaybackReport, item: MediaItem, position: Double, session: String) {}
     /** Absolute, authenticated URL for a server-relative artwork path, or null. */
     fun artworkURL(path: String?): String?
     /** Wide art for the preview window, falling back to the poster. */
@@ -71,6 +75,9 @@ interface MediaServer {
     /** What a playlist or collection holds, in its order (`ChannelBuilder.listItems` finds it in the library). */
     suspend fun members(id: String, kind: ChannelBuilder.CandidateKind): List<ListMember> = emptyList()
 }
+
+/** A progress report (`MediaServer.report`): the program started, is at a place playing or paused, or was left. */
+enum class PlaybackReport { start, playing, paused, stop }
 
 /** One entry of a playlist or collection as the server lists it: a film or an episode, or a whole show (a Plex collection
  *  can hold shows). */

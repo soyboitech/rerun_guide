@@ -436,8 +436,11 @@ private val MediaItem.titleYear get() = title + (year?.let { " ($it)" } ?: "")
  *  (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url null). A trailer
  *  that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them. */
 private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: LoadKey?, skipSpot: Boolean = false, tries: TrailerTries = TrailerTries()) {
-    // The last stream's stop lands first (`stopWatch`), whichever load put it there; then a load cancelled meanwhile goes
-    // no further, not even to spend the house spot's turn.
+    // The last program's progress report ends first if this is no longer it (`endReport`), and the reports land, then the
+    // last stream's stop (`stopWatch`), whichever load put them there; then a load cancelled meanwhile goes no further,
+    // not even to spend the house spot's turn.
+    model.endReport()
+    model.reportTail?.join()
     model.watchStop?.let { it.join(); if (model.watchStop === it) model.watchStop = null }
     if (key == null || !currentCoroutineContext().isActive) return
     val ch = model.channel(key.channelID) ?: return
