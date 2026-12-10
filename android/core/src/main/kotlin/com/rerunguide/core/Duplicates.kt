@@ -3,7 +3,7 @@ package com.rerunguide.core
 /**
  * The same film or episode in two of the user's libraries ("Movies" and "4K Movies", a kids' library) comes back from
  * the server as two items, and would count and air twice. The library keeps one of each: the first in library order
- * (the one that plays), watched if any copy is, added when the first copy was (a copy with no date counts as old, so a
+ * (the one that plays), watched and a favorite if any copy is, added when the first copy was (a copy with no date counts as old, so a
  * new copy doesn't make the film new). A show whose episodes turn up in two libraries becomes one show. Cuts stay apart
  * (their title carries the cut), and so do films with no year.
  */
@@ -44,7 +44,8 @@ object Duplicates {
             val i = at[k]
             if (i == null) { at[k] = out.size; out += item; continue }
             val first = out[i]; val a = first.addedAt; val b = item.addedAt
-            out[i] = first.copy(watched = first.watched || item.watched, addedAt = if (a != null && b != null) minOf(a, b) else null)
+            out[i] = first.copy(watched = first.watched || item.watched, addedAt = if (a != null && b != null) minOf(a, b) else null,
+                                favorite = first.favorite || item.favorite)
             // The copy's show and the kept one's are one show: under whichever turned up first, so libraries that come
             // interleaved can't leave it in two.
             val ra = item.seriesID?.let(::root); val rb = first.seriesID?.let(::root)

@@ -1,6 +1,8 @@
 package com.rerunguide.app
 
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import android.graphics.Bitmap
@@ -211,7 +213,9 @@ private fun InfoSheet(ch: Channel, slot: Slot, now: Instant, key: ProgramKey, mo
                 BasicText("Channel ${ch.number} · ${ch.name}".uppercase(),
                     style = t.body(26, FontWeight.SemiBold).copy(color = t.accent, letterSpacing = t.tracking(0.1)))
                 Para(t.heading(slot.item.displayTitle), style = t.heading(76).copy(color = t.ink, letterSpacing = t.tracking(t.headingTracking)))
-                Para(slot.item.withNewTag(slot.item.infoLine, now), style = t.body(32).copy(color = t.mute))
+                Para(slot.item.withNewTag(slot.item.ratedInfoLine, now), style = t.body(32).copy(color = t.mute),
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = slot.item.withNewTag(slot.item.spokenInfoLine, now) })
+                slot.item.castLine?.let { BasicText(it, style = t.body(28).copy(color = t.mute), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 BasicText("${Clock.range(slot.start, slot.end)} · ${statusText(slot, st, now)}", style = t.body(28).copy(color = t.dim))
                 slot.item.overview?.let { Para(it, style = t.body(30).lineSpacing(8f).copy(color = t.mute)) }
             }

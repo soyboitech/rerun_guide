@@ -50,7 +50,7 @@ fun AppModel.pressSearch(cmd: RemoteCommand) {
 }
 
 /** How many of a film's billed actors count as its leads. */
-val AppModel.Companion.leadActors: Int get() = 3
+val AppModel.Companion.leadActors: Int get() = MediaItem.leadActors
 
 /** Make a channel of a result, as Channels › New channel does: a show's marathon in episode order at once; for a film,
  *  the choice of its director(s) and lead actors with enough films for a channel. Says so when nothing qualifies. */

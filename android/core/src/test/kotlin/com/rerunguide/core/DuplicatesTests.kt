@@ -9,9 +9,10 @@ import java.time.Instant
 
 /** The same film or episode in two libraries is one item: once on every channel, counted once, one show. */
 class DuplicatesTests {
-    private fun film(id: String, title: String, year: Int?, lib: String = "movies", watched: Boolean = false, added: Double? = null) =
+    private fun film(id: String, title: String, year: Int?, lib: String = "movies", watched: Boolean = false, added: Double? = null,
+                     favorite: Boolean = false) =
         MediaItem(id = id, kind = MediaItem.Kind.movie, title = title, year = year, genres = listOf("Drama"), runtime = 6000.0,
-            directors = listOf("Dee Rector"), libraryID = lib, addedAt = added?.let(::instantOf), watched = watched)
+            directors = listOf("Dee Rector"), libraryID = lib, addedAt = added?.let(::instantOf), watched = watched, favorite = favorite)
     private fun ep(id: String, show: String, sid: String, s: Int, e: Int, title: String, lib: String = "tv", year: Int = 1990) =
         MediaItem(id = id, kind = MediaItem.Kind.episode, title = title, seriesTitle = show, seriesID = sid, season = s, episode = e,
             year = year, genres = listOf("Comedy"), runtime = 1320.0, libraryID = lib)
@@ -24,6 +25,8 @@ class DuplicatesTests {
         assertEquals("movies", merged[0].libraryID)
         assertTrue(merged[0].watched)
         assertEquals(instantOf(1_000.0), merged[0].addedAt)
+        // A favorite if either copy is: here the one merged away.
+        assertTrue(Duplicates.merge(listOf(film("m1", "The Thing", 1982), film("u1", "The Thing", 1982, lib = "4k", favorite = true)))[0].favorite)
         // The 4K copy came first: it stays, and still dates from the older copy.
         val other = Duplicates.merge(listOf(film("u1", "The Thing", 1982, lib = "4k", added = 2_000.0), film("m1", "The Thing", 1982, added = 1_000.0)))
         assertEquals(listOf("u1"), other.map { it.id })

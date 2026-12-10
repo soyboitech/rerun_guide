@@ -13,7 +13,7 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 private const val SERIES_FIELDS = "Genres,People,OfficialRating"
-private val FETCHES = listOf("Movie" to "Genres,People,Overview,ProductionYear,OfficialRating,DateCreated,Path",
+private val FETCHES = listOf("Movie" to "Genres,People,Overview,ProductionYear,OfficialRating,DateCreated,Path,CommunityRating",
                              "Episode" to "Overview,SeriesPrimaryImage,ProductionYear,OfficialRating,DateCreated")
 
 /** Emby and Jellyfin share one client; `kind` selects the few places they differ. */
@@ -234,6 +234,9 @@ class JellyfinClient(
         val Path: String? = o.stringOrNull("Path")
         /** UserData.Played, this user's state. Both servers send it on /Users/{id}/Items unless EnableUserData=false (verified on Emby 4.10). */
         val Played: Boolean? = o.objectOrNull("UserData")?.boolOrNull("Played")
+        val IsFavorite: Boolean? = o.objectOrNull("UserData")?.boolOrNull("IsFavorite")
+        /** 0 to 10, films. Emby sends it only when Fields asks for it. */
+        val CommunityRating: Double? = o.lenientDouble("CommunityRating")
         /** Emby writes 7 fractional digits ("2026-02-12T08:00:00.0000000Z"); keep the whole seconds, as the Swift client does. */
         val added: Instant? get() = DateCreated?.let { runCatching { Instant.parse(it.take(19) + "Z") }.getOrNull() }
 
@@ -316,7 +319,8 @@ class JellyfinClient(
                          overview = or(i.Overview, null), contentRating = or(i.OfficialRating, show?.OfficialRating),
                          directors = or(i.people("Director"), show?.people("Director")) ?: emptyList(),
                          actors = (or(i.people("Actor"), show?.people("Actor")) ?: emptyList()).take(6),
-                         libraryID = parent, addedAt = i.added, watched = i.Played == true)
+                         libraryID = parent, addedAt = i.added, watched = i.Played == true,
+                         rating = if (isEpisode) null else i.CommunityRating, favorite = i.IsFavorite == true || show?.IsFavorite == true)
     }
 
     /**

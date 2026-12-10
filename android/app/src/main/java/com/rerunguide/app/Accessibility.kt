@@ -43,7 +43,8 @@ private val AppModel.focusDescription: String
             is Overlay.info -> {
                 val (ch, slot) = program(o.key) ?: return "Program info"
                 val acts = infoActions(o.key)
-                return describe(ch, slot) + (if (focusIndex in acts.indices) ". ${acts[focusIndex].label}" else "")
+                val more = listOfNotNull(slot.item.spokenStars, slot.item.castLine).joinToString("") { ". $it" }
+                return describe(ch, slot) + more + (if (focusIndex in acts.indices) ". ${acts[focusIndex].label}" else "")
             }
             Overlay.newChannel -> {
                 if (newChannelStep == 0) {

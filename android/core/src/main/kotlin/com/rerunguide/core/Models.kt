@@ -1,5 +1,6 @@
 package com.rerunguide.core
 
+import kotlin.math.floor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
@@ -65,6 +66,11 @@ data class MediaItem(
      * "Unwatched". `fromJson` requires the key, so a library cache written before it is unreadable and refetched.
      */
     val watched: Boolean = false,
+    /** The server's rating, 0 to 10: Plex audienceRating, else rating; Emby and Jellyfin CommunityRating. Films only. */
+    val rating: Double? = null,
+    /** The signed-in user's favorite: Emby and Jellyfin IsFavorite, on the item or its show; Plex, rated four stars or
+     *  more, the film or the episode's show. `fromJson` requires the key, as `watched`'s. */
+    val favorite: Boolean = false,
 ) {
     enum class Kind {
         movie, episode;
@@ -94,6 +100,29 @@ data class MediaItem(
             Kind.movie -> listOfNotNull(year?.toString(), contentRating, "${(runtime / 60).toInt()} min").joinToString(" · ")
         }
 
+    /** The rating in half stars, five stars to the 10: floor(rating + 0.5), written so in every port (a .5 goes up, where
+     *  rounding to even would not); null under half a star. */
+    val halfStars: Int? get() = rating?.let { floor(it + 0.5).toInt() }?.takeIf { it >= 1 }?.coerceAtMost(10)
+
+    /** "★★★½", or null when unrated. */
+    val stars: String? get() = halfStars?.let { "★".repeat(it / 2) + if (it % 2 == 1) "½" else "" }
+
+    /** The stars as they are spoken: "3 and a half stars", "1 star", "Half a star". */
+    val spokenStars: String?
+        get() {
+            val n = halfStars ?: return null
+            val whole = n / 2; val half = n % 2 == 1
+            return if (whole == 0) "Half a star" else "$whole${if (half) " and a half" else ""} star${if (whole == 1 && !half) "" else "s"}"
+        }
+
+    /** `infoLine` with the stars after it: the listings' line. */
+    val ratedInfoLine: String get() = stars?.let { if (infoLine.isEmpty()) it else "$infoLine · $it" } ?: infoLine
+    /** `ratedInfoLine` as it is spoken, the glyphs in words. */
+    val spokenInfoLine: String get() = spokenStars?.let { if (infoLine.isEmpty()) it else "$infoLine, $it" } ?: infoLine
+
+    /** "With Heath Ledger, Julia Stiles, Joseph Gordon-Levitt": the leads; null without a cast. */
+    val castLine: String? get() = if (actors.isEmpty()) null else "With " + actors.take(leadActors).joinToString(", ")
+
     /** Added in the last `newDays` days and not watched yet: the guide tags it NEW. */
     fun isNew(at: Instant = Instant.now()): Boolean =
         !watched && (addedAt?.let { it >= at.minusSeconds(newDays * 86_400L) } ?: false)
@@ -111,11 +140,13 @@ data class MediaItem(
         .putOpt("year", year).put("genres", JSONArray(genres)).put("runtime", runtime).putOpt("artworkPath", artworkPath)
         .putOpt("backdropPath", backdropPath).putOpt("overview", overview).putOpt("contentRating", contentRating)
         .put("directors", JSONArray(directors)).put("actors", JSONArray(actors)).putOpt("libraryID", libraryID)
-        .putOpt("addedAt", addedAt?.epochSeconds).put("watched", watched)
+        .putOpt("addedAt", addedAt?.epochSeconds).put("watched", watched).putOpt("rating", rating).put("favorite", favorite)
 
     companion object {
         /** How many days after the server added it an unwatched item still counts as new. */
         const val newDays = 14
+        /** How many of the billed cast count as leads: the cast line names them, and Search makes channels of them. */
+        const val leadActors = 3
 
         /**
          * A film's title with its cut, "Watchmen (Directors Cut)": two cuts are two films, on screen and to the scheduler
@@ -141,7 +172,7 @@ data class MediaItem(
             backdropPath = o.stringOrNull("backdropPath"), overview = o.stringOrNull("overview"),
             contentRating = o.stringOrNull("contentRating"), directors = o.strings("directors"), actors = o.strings("actors"),
             libraryID = o.stringOrNull("libraryID"), addedAt = o.doubleOrNull("addedAt")?.let(::instantOf),
-            watched = o.getBoolean("watched"),
+            watched = o.getBoolean("watched"), rating = o.doubleOrNull("rating"), favorite = o.getBoolean("favorite"),
         )
     }
 }
@@ -516,6 +547,9 @@ fun JSONObject.stringOrNull(key: String): String? = if (has(key) && !isNull(key)
 fun JSONObject.intOrNull(key: String): Int? = if (has(key) && !isNull(key)) getInt(key) else null
 internal fun JSONObject.longOrNull(key: String): Long? = if (has(key) && !isNull(key)) getLong(key) else null
 internal fun JSONObject.doubleOrNull(key: String): Double? = if (has(key) && !isNull(key)) getDouble(key) else null
+/** A number a server may send as a string, or as anything else: null then, never a failed page of a library. "NaN" and
+ *  "Infinity" are no number either (Android's org.json parses them), as in the other ports. */
+internal fun JSONObject.lenientDouble(key: String): Double? = optDouble(key).takeIf { it.isFinite() }
 fun JSONObject.boolOrNull(key: String): Boolean? = if (has(key) && !isNull(key)) getBoolean(key) else null
 internal fun JSONObject.objectOrNull(key: String): JSONObject? = if (has(key) && !isNull(key)) getJSONObject(key) else null
 internal fun JSONObject.arrayOrNull(key: String): JSONArray? = if (has(key) && !isNull(key)) getJSONArray(key) else null

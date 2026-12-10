@@ -717,8 +717,10 @@ class GuideGeneratorTests {
         val item = MediaItem(id = "m", kind = MediaItem.Kind.movie, title = "M", runtime = 5400.0, watched = true)
         val json = item.toJson()
         assertEquals(item, MediaItem.fromJson(JSONObject(json.toString())))
-        json.remove("watched")
-        assertThrows(JSONException::class.java) { MediaItem.fromJson(json) }
+        for (key in listOf("watched", "favorite")) {   // `favorite` too: a cache from before it is loaded afresh once, which fills in the stars
+            val old = JSONObject(json.toString()).apply { remove(key) }
+            assertThrows(JSONException::class.java) { MediaItem.fromJson(old) }
+        }
         val chips = JSONArray(listOf(RuleChip.unwatched, RuleChip.movies).map { it.toJson() })
         assertEquals("""[{"unwatched":{}},{"movies":{}}]""", chips.toString())
         assertEquals(listOf(RuleChip.unwatched, RuleChip.movies), chips.objects().map { RuleChip.fromJson(it) })

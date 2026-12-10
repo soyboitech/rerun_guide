@@ -186,8 +186,9 @@ private fun Panel(info: WatchInfo, now: Instant, width: Float) {
                     PText("· ${ch.tag}", t.pBody(14), t.mute, Modifier.weight(1f, fill = false), maxLines = 1)
                 }
                 PText(t.heading(item.displayTitle), t.pHeading(titleSize).copy(letterSpacing = t.headingTracking.em), t.ink, maxLines = 3)
-                PText(item.withNewTag(if (item.kind == MediaItem.Kind.episode) "“${item.title}”" + (if (item.seasonEpisode.isEmpty()) "" else " · ${item.seasonEpisode}") else item.infoLine, now),
-                    t.pBody(15), t.mute, maxLines = 2)
+                PText(item.withNewTag(if (item.kind == MediaItem.Kind.episode) "“${item.title}”" + (if (item.seasonEpisode.isEmpty()) "" else " · ${item.seasonEpisode}") else item.ratedInfoLine, now),
+                    t.pBody(15), t.mute, Modifier.clearAndSetSemantics { contentDescription = item.withNewTag(if (item.kind == MediaItem.Kind.episode)
+                        "“${item.title}”" + (if (item.seasonEpisode.isEmpty()) "" else ", ${item.seasonEpisode}") else item.spokenInfoLine, now) }, maxLines = 2)
             }
             Rocker(info)
         }

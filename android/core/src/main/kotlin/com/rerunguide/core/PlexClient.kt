@@ -323,11 +323,19 @@ class PlexClient(
         val Genre: List<String>? = tags(o, "Genre")
         val Director: List<String>? = tags(o, "Director")
         val Role: List<String>? = tags(o, "Role")
+        /** 0 to 10. Lenient: one odd value must not fail the whole page. */
+        val audienceRating: Double? = o.lenientDouble("audienceRating")
+        val rating: Double? = o.lenientDouble("rating")
+        /** This account's own rating, 0 to 10; absent = not rated. */
+        val userRating: Double? = o.lenientDouble("userRating")
         val genres: List<String> get() = Genre ?: emptyList()
         val directors: List<String> get() = Director ?: emptyList()
         val actors: List<String> get() = (Role ?: emptyList()).take(6)
         val runtime: Double? get() = duration?.let { if (it > 0) it.toDouble() / 1000 else null }
         val watched: Boolean get() = (viewCount ?: 0) > 0
+        val score: Double? get() = audienceRating ?: rating
+        /** Rated four stars or more: Plex's favorite. */
+        val loved: Boolean get() = (userRating ?: 0.0) >= 8
     }
     /** `/library/metadata/{key}` → Media[0].Part[0].Stream[]; streamType 1 video, 2 audio, 3 subtitle. */
     private class Stream(o: JSONObject) {
@@ -434,7 +442,7 @@ class PlexClient(
         return MediaItem(id = m.ratingKey, kind = MediaItem.Kind.movie, title = MediaItem.title(m.title ?: "Untitled", m.editionTitle), year = m.year, genres = m.genres,
                          runtime = runtime, artworkPath = m.thumb, backdropPath = m.art, overview = m.summary,
                          contentRating = m.contentRating, directors = m.directors, actors = m.actors,
-                         libraryID = section, addedAt = added, watched = m.watched)
+                         libraryID = section, addedAt = added, watched = m.watched, rating = m.score, favorite = m.loved)
     }
 
     private fun episode(e: Metadata, show: Metadata?, section: String): MediaItem? {
@@ -445,7 +453,8 @@ class PlexClient(
                          genres = show?.genres ?: emptyList(), runtime = runtime, artworkPath = e.grandparentThumb ?: e.thumb,
                          backdropPath = e.grandparentArt ?: e.art, overview = e.summary,
                          contentRating = show?.contentRating, directors = show?.directors ?: emptyList(),
-                         actors = show?.actors ?: emptyList(), libraryID = section, addedAt = added, watched = e.watched)
+                         actors = show?.actors ?: emptyList(), libraryID = section, addedAt = added, watched = e.watched,
+                         favorite = show?.loved == true)
     }
 
     /**
