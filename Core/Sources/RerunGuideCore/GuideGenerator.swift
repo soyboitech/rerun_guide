@@ -105,6 +105,12 @@ public enum ChannelBuilder {
         if Holiday.allCases.contains(where: { h in library.lazy.filter(h.has).count >= max(minItems, Holiday.minFilms) }) {
             all.append(def("holiday", "Holiday Special", "Films for the nearest holiday", [.holiday]))
         }
+        // Last of all, so they renumber nothing either: the viewer's favorites (`MediaItem.favorite`), films and TV.
+        for (id, name, tag, rule) in [("favorites:movies", "Viewer’s Choice", "Your favorite films", [RuleChip.favorite, .movies]),
+                                      ("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", [RuleChip.favorite, .tv])] {
+            let items = library.filter { i in rule.allSatisfy { matches($0, i, now: now) } }
+            if items.count >= minItems { all.append(def(id, name, tag, rule, order: isOneShow(items) ? .inOrder : .shuffle)) }
+        }
         var n = 0
         for i in all.indices {
             n = i == 0 ? 2 : n + 1 + Int(StableHash.fnv1a(all[i].id) % 3)
@@ -218,6 +224,7 @@ public enum ChannelBuilder {
         case .anyGenre(let gs): return item.genres.contains { gs.contains($0) }
         case .keywords(let ws): return mentions(item, any: ws)
         case .unwatched: return !item.watched
+        case .favorite: return item.favorite
         case .holiday: return Holiday.isGroundhogDay(item) || Holiday.allCases.contains { $0.has(item) }
         }
     }
@@ -415,11 +422,11 @@ public enum GuideGenerator {
     }
 
     /// Who gives way to whom: In order channels never do, then turns channels (they swap), then shuffle and newest first
-    /// (they take the next free item), and last the "what's new" channels and any with an Unwatched chip: their items are
-    /// this device's own finds and the signed-in user's watched state, so a new find or a finished film moves nothing
-    /// before them.
+    /// (they take the next free item), and last the "what's new" channels and any with an Unwatched or a favorite chip:
+    /// their items are this device's own finds and the signed-in user's watched state and favorites, so a new find, a
+    /// finished film or a new favorite moves nothing before them.
     static func tier(_ ch: Channel) -> Int {
-        ChannelBuilder.isFresh(ch.definition) || ch.definition.rule.contains(.unwatched) ? 3 : !isContinuous(ch) ? 2 : ch.order == .inOrder ? 0 : 1
+        ChannelBuilder.isFresh(ch.definition) || ch.definition.rule.contains(.unwatched) || ch.definition.rule.contains(.favorite) ? 3 : !isContinuous(ch) ? 2 : ch.order == .inOrder ? 0 : 1
     }
 
     /// The lineup by (tier, number, id), hidden channels and channel 99 included. What a channel airs can move only the

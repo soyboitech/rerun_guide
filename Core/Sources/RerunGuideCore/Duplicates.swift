@@ -55,7 +55,7 @@ public enum Duplicates {
     }
 }
 
-private extension MediaItem {
+extension MediaItem {
     func with(watched: Bool, addedAt: Date?, seriesID: String?, favorite: Bool) -> MediaItem {
         MediaItem(id: id, kind: kind, title: title, seriesTitle: seriesTitle, seriesID: seriesID, season: season, episode: episode,
                   year: year, genres: genres, runtime: runtime, artworkPath: artworkPath, backdropPath: backdropPath, overview: overview,

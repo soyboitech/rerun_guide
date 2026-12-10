@@ -740,6 +740,37 @@ extension GuideGeneratorTests {
         XCTAssertEqual(Array(ids.prefix(2)), ["lead:just-added", "lead:unwatched"])
     }
 
+    /// Viewer’s Choice: the viewer's favorites on two channels, films and TV, from 4 items as every automatic channel. They
+    /// come last, after the holiday channel, so no other channel's number moves; one show's episodes play In order, and
+    /// both give way to every other channel, as Unwatched does.
+    func testViewersChoice() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func fav(_ lib: [MediaItem], _ ids: Set<String>) -> [MediaItem] {
+            lib.map { ids.contains($0.id) || ids.contains($0.seriesID ?? "") ? $0.with(watched: $0.watched, addedAt: $0.addedAt, seriesID: $0.seriesID, favorite: true) : $0 }
+        }
+        let base = DemoMediaServer.items + (0..<4).map {
+            MediaItem(id: "xmas\($0)", kind: .movie, title: "Film \($0)", runtime: 5400, overview: "Santa Claus is stuck in the chimney.")
+        }
+        let plain = ChannelBuilder.automaticChannels(from: base, now: now)
+        XCTAssertEqual(plain.last?.id, "holiday")
+        XCTAssertEqual(ChannelBuilder.automaticChannels(from: fav(base, ["m1", "m2", "m3"]), now: now).map(\.id), plain.map(\.id))   // 3 is too few
+        let lib = fav(base, ["m1", "m2", "m3", "m4", "smh"])
+        let defs = ChannelBuilder.automaticChannels(from: lib, now: now)
+        XCTAssertEqual(defs.suffix(3).map(\.id), ["holiday", "favorites:movies", "favorites:tv"])
+        let before = Dictionary(uniqueKeysWithValues: plain.map { ($0.id, $0.number) })
+        for d in defs where before[d.id] != nil { XCTAssertEqual(d.number, before[d.id], d.id) }   // the holiday channel's too
+        let films = defs[defs.count - 2], tv = defs[defs.count - 1]
+        XCTAssertEqual([films.name, films.tag, tv.name, tv.tag], ["Viewer’s Choice", "Your favorite films", "Viewer’s Choice TV", "Your favorite shows"])
+        XCTAssertEqual(films.rule, [.favorite, .movies]); XCTAssertEqual(tv.rule, [.favorite, .tv])
+        XCTAssertEqual([films.order, tv.order], [.shuffle, .inOrder])   // one show's episodes, as a marathon
+        let chans = ChannelBuilder.channels([films, tv], in: lib, now: now)
+        XCTAssertEqual(chans[0].items.map(\.id).sorted(), ["m1", "m2", "m3", "m4"])
+        XCTAssertEqual(chans[1].items.count, 8); XCTAssertTrue(chans[1].items.allSatisfy { $0.seriesID == "smh" })
+        XCTAssertEqual(chans.map(GuideGenerator.tier), [3, 3])
+        XCTAssertEqual(RuleChip.favorite.label, "Favorites")
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode([RuleChip.favorite]), as: UTF8.self), #"[{"favorite":{}}]"#)
+    }
+
     /// `watched` is required when decoding, so a library cache written before it existed is unreadable (and refetched)
     /// instead of reading as all unwatched. The chip saves as {"unwatched":{}}, like the Kotlin and web ports.
     func testWatchedAndUnwatchedChipCoding() throws {

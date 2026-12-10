@@ -191,6 +191,8 @@ public enum RuleChip: Hashable, Codable, Sendable {
     case keywords([String])
     /// Not watched by the signed-in user (`MediaItem.watched`).
     case unwatched
+    /// The signed-in user's favorite (`MediaItem.favorite`).
+    case favorite
     /// A film for a holiday (`Holiday`): the holiday channel's rule. Which holiday's films air is the scheduler's pick, day by day.
     case holiday
 
@@ -209,6 +211,7 @@ public enum RuleChip: Hashable, Codable, Sendable {
         case .anyGenre(let gs): "Genre: " + gs.joined(separator: " / ")
         case .keywords(let ws): "Mentions: " + ws.prefix(4).joined(separator: ", ") + (ws.count > 4 ? "…" : "")
         case .unwatched: "Unwatched"
+        case .favorite: "Favorites"
         case .holiday: "Nearest holiday"
         }
     }

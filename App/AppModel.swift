@@ -874,10 +874,15 @@ final class AppModel {
             if let v = e.trailerBreaks { defs[i].trailerBreaks = v }
             if let v = e.tuneMode { defs[i].tuneMode = v }
         }
-        // The holiday channel, last of the automatic ones, steps past a custom channel's number as the lineup steps past 99.
-        if let i = defs.firstIndex(where: { $0.id == "holiday" }), edits["holiday"]?.number == nil {
-            let taken = Set(custom.map(\.number))
-            while taken.contains(defs[i].number) || defs[i].number == Channel.scrambledNumber { defs[i].number += 1 }
+        // The channels at the end of the automatic lineup (the holiday channel, then Viewer’s Choice) step past a
+        // custom channel's number, and past each other, as the lineup steps past 99.
+        var taken = Set(custom.map(\.number))
+        for id in ["holiday", "favorites:movies", "favorites:tv"] {
+            guard let i = defs.firstIndex(where: { $0.id == id }) else { continue }
+            if edits[id]?.number == nil {
+                while taken.contains(defs[i].number) || defs[i].number == Channel.scrambledNumber { defs[i].number += 1 }
+            }
+            taken.insert(defs[i].number)
         }
         defs += custom
         var resolved = ChannelBuilder.channels(defs, in: library, fresh: fresh)
