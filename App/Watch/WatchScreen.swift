@@ -77,7 +77,7 @@ struct WatchScreen: View {
         }
         .frame(width: 1920, height: 1080)
         .onDisappear {
-            handOff?.cancel(); model.cancelTimer("banner"); model.spotChanged(end: nil); loaded = nil; model.trailerOnAir = nil; Task { await model.server?.stopPlayback(session: "watch") }
+            handOff?.cancel(); model.cancelTimer("banner"); model.spotChanged(end: nil); loaded = nil; model.trailerOnAir = nil; model.stopWatch()
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
@@ -323,7 +323,10 @@ struct WatchScreen: View {
     /// (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url nil). A trailer
     /// that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them.
     private func load(_ key: LoadKey?, skipSpot: Bool = false, tries: TrailerTries = TrailerTries()) async {
-        guard let key, let ch = model.channel(key.channelID) else { return }
+        // The last stream's stop lands first (`stopWatch`), whichever load put it there; then a load cancelled meanwhile
+        // goes no further, not even to spend the house spot's turn.
+        if let stop = model.watchStop { await stop.value; if model.watchStop == stop { model.watchStop = nil } }
+        guard !Task.isCancelled, let key, let ch = model.channel(key.channelID) else { return }
         var result = Loaded(key: key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
         if ch.isScrambled { model.playbackTracks = []; loaded = result; return }   // channel 99 draws itself
         guard let server = model.server else {   // dropped: no address of a plain-http link checked out on this network

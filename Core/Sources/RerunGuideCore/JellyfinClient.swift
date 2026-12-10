@@ -313,9 +313,12 @@ public final class JellyfinClient: MediaServer, Sendable {
 
     /// Best-effort kill of the transcode last started for `session` (DELETE /Videos/ActiveEncodings; Jellyfin requires the
     /// PlaySessionId, Emby accepts it). A direct-play source stores an id too, which makes the DELETE a harmless no-op.
+    /// Gives up after 5 s: the guide's preview and the player's next load wait for it.
     public func stopPlayback(session: String) async {
         guard let id = sessions.withLock({ $0.removeValue(forKey: session) }) else { return }
-        _ = try? await HTTP.data(request("/Videos/ActiveEncodings", query: ["DeviceId": deviceID, "PlaySessionId": id], method: "DELETE"))
+        var stop = request("/Videos/ActiveEncodings", query: ["DeviceId": deviceID, "PlaySessionId": id], method: "DELETE")
+        stop.timeoutInterval = 5
+        _ = try? await HTTP.data(stop)
     }
 
     /// Both servers' "mark played" for this user: POST /Users/{id}/PlayedItems/{item}.

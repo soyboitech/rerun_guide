@@ -332,6 +332,13 @@ final class AppModel {
     /// Bumped on the way back from the Home screen: the guide's preview reloads on it (its stream was stopped).
     var foregroundSerial = 0
     @ObservationIgnored var backgrounded = false
+    /// Set by `toGuide`, taken by the guide's preview: its first load skips the 1.5 s wait for a focus to settle (the
+    /// focus is where it stays) and waits instead for what that wait covered (`watchStop`, the audio). The time of the
+    /// Back, for a Debug log of the preview's first frame.
+    @ObservationIgnored var previewNow: Date? = nil
+    /// The stop of the player's stream, kept so the guide's preview and the player's next load can wait for it: Plex
+    /// names the next stream by the same session, and a stop still on its way would end it. `stopWatch` starts it.
+    @ObservationIgnored var watchStop: Task<Void, Never>? = nil
     /// The player is in picture in picture (iPhone, iPad): away from the app but still playing, so not `backgrounded`.
     @ObservationIgnored var pip = false
     /// A started-over program that was playing when the app left: it was held at its position and plays on return.
@@ -789,6 +796,14 @@ final class AppModel {
         if sleep != nil { sleep = nil; toast("Sleep timer off.") }   // the guide's preview keeps the TV awake
         screen = .guide; overlay = nil; focusIndex = 0; editingField = nil; fullScreen = false
         windowOffset = 0; remoteHeld = false; bannerVisible = false; bannerFocus = -1; trackMenu = nil; rewind = nil
+        stopWatch(); previewNow = .now
+    }
+
+    /// Stops the player's stream: the way back to the guide, and the player going away (which then finds this one).
+    /// The player's next load lets go of it once it has landed.
+    func stopWatch() {
+        guard watchStop == nil, let server else { return }
+        watchStop = Task { await server.stopPlayback(session: "watch") }
     }
 
     // MARK: Channels

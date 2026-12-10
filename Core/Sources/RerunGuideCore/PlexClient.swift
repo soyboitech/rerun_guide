@@ -504,9 +504,11 @@ public final class PlexClient: MediaServer, Sendable {
     }
 
     /// Best-effort `/video/:/transcode/universal/stop` for this device's `session`; PMS prunes stragglers itself.
+    /// Gives up after 5 s: the guide's preview and the player's next load wait for it.
     public func stopPlayback(session: String) async {
-        _ = try? await HTTP.data(request("/video/:/transcode/universal/stop",
-                                         query: [URLQueryItem(name: "session", value: "\(clientID)-\(session)")]))
+        var stop = request("/video/:/transcode/universal/stop", query: [URLQueryItem(name: "session", value: "\(clientID)-\(session)")])
+        stop.timeoutInterval = 5
+        _ = try? await HTTP.data(stop)
     }
 
     /// Plex's own "mark as played": PUT /:/scrobble, keyed by the item's ratingKey.

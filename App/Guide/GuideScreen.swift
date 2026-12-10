@@ -171,6 +171,8 @@ struct PreviewWindow: View {
     @State private var player: AVPlayer? = nil   // made by the first reload(), not on every body evaluation
     @State private var ready = false
     @State private var load: Task<Void, Never>? = nil
+    @State private var audioOff: Task<Void, Never>? = nil   // the player's disconnect from the system audio (27 and later)
+    @State private var backAt: Date? = nil   // Debug: the Back whose preview has not played yet
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     /// App/Portrait: this many points wide at 16:9 with the phone layout over it (iOS handoff §1.2), instead of the TV's
@@ -188,7 +190,12 @@ struct PreviewWindow: View {
             if p == .background { load?.cancel(); ready = false; player?.pause(); player?.replaceCurrentItem(with: nil) }
         }
         .onReceive(player?.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).eraseToAnyPublisher()
-                   ?? Empty<AVPlayer.TimeControlStatus, Never>().eraseToAnyPublisher()) { ready = $0 == .playing }
+                   ?? Empty<AVPlayer.TimeControlStatus, Never>().eraseToAnyPublisher()) { status in
+            ready = status == .playing
+            #if DEBUG
+            if ready, let b = backAt { NSLog("Preview: playing %.2f s after Back", Date.now.timeIntervalSince(b)); backAt = nil }
+            #endif
+        }
         // The demo's sample is shorter than any slot: it plays again from its start, as the player loops it.
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification).receive(on: DispatchQueue.main)) { n in
             guard model.server?.kind == .demo, let p = player, (n.object as? AVPlayerItem) === p.currentItem else { return }
@@ -379,28 +386,46 @@ struct PreviewWindow: View {
     /// Muted, and on iOS and tvOS 27 (not Mac Catalyst, which lacks the call) off the system audio altogether. A muted
     /// player still renders its audio, and the likely cause of a preview that froze, then raced to catch up, is that audio
     /// stumbling (a route or format change between programs) while the clock ran on. Off the system audio it plays none
-    /// and never touches the audio session. The disconnect completes asynchronously and is not awaited: the first reload()
-    /// makes the player 1.5 s or more before an item can load. ponytail: older systems keep the muted audio path; disable
-    /// the item's audio track there if the freeze shows on them.
-    private static func makePlayer() -> AVPlayer {
+    /// and never touches the audio session. The disconnect completes asynchronously: the task ends when it has, and the
+    /// first load waits for it (the 1.5 s wait covers it, the way back from the player does not have one). ponytail: older
+    /// systems keep the muted audio path; disable the item's audio track there if the freeze shows on them.
+    private static func makePlayer() -> (AVPlayer, Task<Void, Never>?) {
         let p = AVPlayer()
         p.isMuted = true
         #if !targetEnvironment(macCatalyst)
-        if #available(iOS 27, tvOS 27, *) { p.setDisconnectedFromSystemAudio(true) }
+        if #available(iOS 27, tvOS 27, *) {
+            return (p, Task { await withCheckedContinuation { done in p.setDisconnectedFromSystemAudio(true) { done.resume() } } })
+        }
         #endif
-        return p
+        return (p, nil)
+    }
+
+    /// `work`, or `limit` if that comes first (`work` runs on: it is a task of its own). A cancelled caller stops waiting.
+    private static func wait(atMost limit: Duration, for work: @escaping @Sendable () async -> Void) async {
+        let (first, done) = AsyncStream<Void>.makeStream()
+        Task { await work(); done.yield() }
+        Task { try? await Task.sleep(for: limit); done.yield() }
+        for await _ in first { break }
     }
 
     private func reload() {
+        // First, and only a fresh one: a flag left here would skip a later focus move's wait.
+        let back = model.previewNow.flatMap { Date.now.timeIntervalSince($0) < 2 ? $0 : nil }; model.previewNow = nil
         if gi.ch.isScrambled { load?.cancel(); player?.pause(); player?.replaceCurrentItem(with: nil); return }   // nothing to stream
         // Accessibility › Motion › Auto-Play Video Previews off: no stream starts, the backdrop stays.
         if !UIAccessibility.isVideoAutoplayEnabled { load?.cancel(); ready = false; player?.pause(); player?.replaceCurrentItem(with: nil); return }
         load?.cancel()
         let gi = gi
-        let player = self.player ?? Self.makePlayer()   // made before the wait: its audio disconnect finishes asynchronously
-        self.player = player
+        if self.player == nil { (self.player, audioOff) = Self.makePlayer() }   // made before the wait: its audio disconnect is asynchronous
+        guard let player = self.player else { return }
+        let stop = model.watchStop, off = audioOff
+        backAt = back
         load = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1500))   // wait for the focus to settle: each load starts a server transcode
+            if back != nil {   // back from the player: the focus is where it stays; wait for what the 1.5 s covered, never longer
+                await Self.wait(atMost: .milliseconds(1500)) { await stop?.value; await AppAudio.settled(); await off?.value }
+            } else {
+                try? await Task.sleep(for: .milliseconds(1500))   // wait for the focus to settle: each load starts a server transcode
+            }
             guard !Task.isCancelled else { return }
             ready = false; player.pause(); player.replaceCurrentItem(with: nil)
             let now = Date.now

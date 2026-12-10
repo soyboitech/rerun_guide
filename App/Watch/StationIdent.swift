@@ -49,6 +49,10 @@ enum AppAudio {
         }
     }
 
+    /// Returns once what is queued for the session has run: the switch back to mixing on the way out of the player, which
+    /// the guide's muted preview waits for where it still renders audio (before 27, the Mac).
+    static func settled() async { await withCheckedContinuation { done in queue.async { done.resume() } } }
+
     /// Whether another app's non-mixable sound plays now (music, a call, Siri), read on `queue` and handed to `done` on
     /// main. Not `isOtherAudioPlaying`: that counts sound that mixes with ours too (a game's, a white-noise app's), which
     /// never stopped the program and would keep it waiting.
