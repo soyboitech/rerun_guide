@@ -1,6 +1,7 @@
 // Port of android/app AppModelSearch.kt: Options › Search. Find a film or a show, see when it's on next, open it, or
 // make a channel of it.
 import { ChannelBuilder } from '../core/GuideGenerator'
+import { MediaItem } from '../core/Models'
 import { TitleSearch } from '../core/TitleSearch'
 import { Instant, now } from '../core/Time'
 import { AppModel, Overlay } from './AppModel'
@@ -35,7 +36,7 @@ declare module './AppModel' {
   }
 }
 
-Object.assign(AppModel, { leadActors: 3 })
+Object.assign(AppModel, { leadActors: MediaItem.leadActors })
 
 Object.defineProperty(AppModel.prototype, 'titleIndex', {
   get(this: AppModel): TitleSearch.Index {

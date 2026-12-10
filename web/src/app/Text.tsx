@@ -11,7 +11,7 @@ import { Fonts, TextStyle } from './Theme'
  * ponytail: "short" = under a quarter of the box width (`style.width` or `style.maxWidth`), estimated at 0.5 em per
  * character; measure with a canvas if a real orphan or a wrongly moved word shows up.
  */
-export function Para(props: { text: string; style: JSX.CSSProperties & TextStyle; maxLines?: number; class?: string }) {
+export function Para(props: { text: string; style: JSX.CSSProperties & TextStyle; maxLines?: number; class?: string; after?: JSX.Element | null }) {
   const { text, style, maxLines } = props
   const box = typeof style.width === 'number' ? style.width : typeof style.maxWidth === 'number' ? style.maxWidth : null
   let shown = text
@@ -23,7 +23,7 @@ export function Para(props: { text: string; style: JSX.CSSProperties & TextStyle
   }
   const clamp: JSX.CSSProperties = maxLines == null ? {}
     : { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: maxLines, overflow: 'hidden' }
-  return <div class={props.class} style={{ whiteSpace: 'pre-line', ...clamp, ...style }}>{shown}</div>
+  return <div class={props.class} style={{ whiteSpace: 'pre-line', ...clamp, ...style }}>{shown}{props.after}</div>
 }
 
 /** Natural line height in em, from the bundled TTFs' hhea metrics (no line gap): Hanken Grotesk 1.303, Bricolage
@@ -87,4 +87,23 @@ export const Clock = {
     const hs = spoken ? `${h} hour${h === 1 ? '' : 's'}` : `${h} hr`, ms = spoken ? `${r} minute${r === 1 ? '' : 's'}` : `${r} min`
     return 'Starts in ' + (h === 0 ? ms : r === 0 ? hs : `${hs} ${ms}`)
   },
+}
+
+const STAR = 'M10 1L12.35 7.26L19.04 7.56L13.8 11.74L15.58 18.19L10 14.5L4.42 18.19L6.2 11.74L0.96 7.56L7.65 7.26Z'
+
+/**
+ * " · ★★★½" after a listing's line (`MediaItem.halfStars`), the stars drawn: no TV's font is trusted with the glyph (the
+ * ½ is in every bundled face). Nothing when unrated. Spoken text says the stars in words (`MediaItem.spokenStars`).
+ */
+export function Stars({ n }: { n: number | null }) {
+  if (n == null) return null
+  return (
+    <span aria-hidden="true">
+      {' · '}
+      {Array.from({ length: Math.floor(n / 2) }, (_, i) => (
+        <svg key={i} width="0.85em" height="0.85em" viewBox="0 0 20 20" style={{ verticalAlign: '-0.08em' }}><path d={STAR} fill="currentColor" /></svg>
+      ))}
+      {n % 2 === 1 ? '½' : ''}
+    </span>
+  )
 }

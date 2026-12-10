@@ -123,6 +123,8 @@ export const objectOrNull = (o: JSONObject, key: string): JSONObject | null => {
 export const arrayOrNull = (o: JSONObject, key: string): JSONArray | null => { const v = value(o, key); return v == null ? null : asArray(v) }
 
 // org.json `opt*`: the fallback for a missing key, JSON null or a value of the wrong type.
+/** A number a server may send as a string, or as anything else: null then, never a failed page of a library. */
+export function lenientDouble(o: JSONObject, key: string): number | null { try { return doubleOrNull(o, key) } catch { return null } }
 export function optString(o: JSONObject, key: string, fallback = ''): string { try { return stringOrNull(o, key) ?? fallback } catch { return fallback } }
 export function optInt(o: JSONObject, key: string, fallback = 0): number { try { return intOrNull(o, key) ?? fallback } catch { return fallback } }
 export function optBoolean(o: JSONObject, key: string, fallback = false): boolean { try { return boolOrNull(o, key) ?? fallback } catch { return fallback } }

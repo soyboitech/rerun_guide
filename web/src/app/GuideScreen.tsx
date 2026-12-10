@@ -16,7 +16,7 @@ import { RemoteImage } from './RemoteImage'
 import { RerunLoader } from './RerunLoader'
 import { ScrambleView } from './Scramble'
 import { ScrollBar, at, scrollBars } from './Stage'
-import { Clock, Para, lineSpacing } from './Text'
+import { Clock, Para, Stars, lineSpacing } from './Text'
 import { Fonts, TextStyle, Theme, channelColor, colorHex, hex, useTheme } from './Theme'
 
 /** The guide. Shows the bouncing face instead while attract mode runs with one picked. */
@@ -542,7 +542,7 @@ function InfoLate(props: { gi: GuideInfo; style: JSX.CSSProperties }) {
       <Para text={gi.title} style={{
         ...t.heading(titleSize), ...lineHeightTrim(titleSize), letterSpacing: '-0.025em', color: t.ink, paddingTop: 12, maxWidth: 1096,
       }} />
-      <Txt s={gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now)} style={{ ...t.body(32), marginTop: 12 }} color={t.mute} />
+      <Txt s={gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now)} style={{ ...t.body(32), marginTop: 12 }} color={t.mute} stars={gi.slot.item.halfStars} />
       <Row gap={20} style={{ alignItems: 'center', marginTop: 20 }}>
         <div style={{ width: 300, height: 6, borderRadius: 999, background: t.line }}>
           <div style={{ width: 300 * gi.progress, height: 6, borderRadius: 999, background: t.accent }} />
@@ -579,7 +579,7 @@ function InfoMidnight(props: { gi: GuideInfo; style: JSX.CSSProperties }) {
         </Row>
       </div>
       <Para text={gi.title} style={{ ...t.heading(titleSize, 700), ...lineHeightTrim(titleSize), color: t.ink, paddingTop: 14, maxWidth: 858 }} />
-      <Txt s={gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now)} style={{ ...t.body(32, 600), marginTop: 10 }} color={t.accent} />
+      <Txt s={gi.slot.item.withNewTag(gi.slot.item.infoLine, gi.now)} style={{ ...t.body(32, 600), marginTop: 10 }} color={t.accent} stars={gi.slot.item.halfStars} />
       <Row gap={18} style={{ alignItems: 'center', marginTop: 20 }}>
         <Txt s={gi.timeRange} style={s} color={t.ink} />
         <Txt s={gi.statusLabel} style={{ ...t.body(24, 800), letterSpacing: '0.1em', background: badge, padding: '4px 12px 3px' }} color={t.accentInk} />
@@ -1075,10 +1075,10 @@ function guideCellSub(item: MediaItem, mm: boolean): string {
 
 /** `Text(s).font(style).foregroundStyle(color)` at the face's natural line height; `lines` 1 or 2 truncate with an
  *  ellipsis like SwiftUI. */
-function Txt(props: { s: string; style: TextStyle | (TextStyle & JSX.CSSProperties); color: string; lines?: 1 | 2 }) {
+function Txt(props: { s: string; style: TextStyle | (TextStyle & JSX.CSSProperties); color: string; lines?: 1 | 2; stars?: number | null }) {
   return (
     <div class={props.lines === 1 ? 'ellipsis' : props.lines === 2 ? 'clamp2' : undefined}
-      style={{ ...natural(props.style), color: props.color }}>{props.s}</div>
+      style={{ ...natural(props.style), color: props.color }}>{props.s}<Stars n={props.stars ?? null} /></div>
   )
 }
 

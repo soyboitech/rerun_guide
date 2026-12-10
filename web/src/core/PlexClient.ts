@@ -2,7 +2,7 @@
 // `firstAnswering` and `PlexAuth.server`), and `bestAddress` always takes the TV path (ClientDevice.device is never "Android…").
 import {
   JSONObject, asArray, asObject, boolOrNull, getBoolean, getInt, getJSONObject, getString, intOrNull, longOrNull, objects,
-  objectsOrNull, optBoolean, putOpt, stableSort, stringOrNull,
+  lenientDouble, objectsOrNull, optBoolean, putOpt, stableSort, stringOrNull,
 } from './Lang'
 import {
   ClientDevice, HTTP, MediaServer, MediaServerError, URLRequest, isCancellation, percentEncode, queryString, runCatchingNonCancel,
@@ -408,6 +408,11 @@ class Metadata {
   readonly Genre: string[] | null
   readonly Director: string[] | null
   readonly Role: string[] | null
+  /** 0 to 10. Lenient: one odd value must not fail the whole page. */
+  readonly audienceRating: number | null
+  readonly rating: number | null
+  /** This account's own rating, 0 to 10; absent = not rated. */
+  readonly userRating: number | null
 
   constructor(o: JSONObject) {
     this.ratingKey = getString(o, 'ratingKey')
@@ -431,6 +436,9 @@ class Metadata {
     this.Genre = tags(o, 'Genre')
     this.Director = tags(o, 'Director')
     this.Role = tags(o, 'Role')
+    this.audienceRating = lenientDouble(o, 'audienceRating')
+    this.rating = lenientDouble(o, 'rating')
+    this.userRating = lenientDouble(o, 'userRating')
   }
 
   get genres(): string[] { return this.Genre ?? [] }
@@ -438,6 +446,9 @@ class Metadata {
   get actors(): string[] { return (this.Role ?? []).slice(0, 6) }
   get runtime(): number | null { return this.duration != null && this.duration > 0 ? this.duration / 1000 : null }
   get watched(): boolean { return (this.viewCount ?? 0) > 0 }
+  get score(): number | null { return this.audienceRating ?? this.rating }
+  /** Rated four stars or more: Plex's favorite. */
+  get loved(): boolean { return (this.userRating ?? 0) >= 8 }
 }
 const metadata = (o: JSONObject) => new Metadata(o)
 const showOf = (e: Metadata, showByKey: Map<string, Metadata>) =>
@@ -606,6 +617,7 @@ export class PlexClient extends MediaServer {
       id: m.ratingKey, kind: 'movie', title: MediaItem.title(m.title ?? 'Untitled', m.editionTitle), year: m.year, genres: m.genres,
       runtime, artworkPath: m.thumb, backdropPath: m.art, overview: m.summary, contentRating: m.contentRating,
       directors: m.directors, actors: m.actors, libraryID: section, addedAt: m.addedAt, watched: m.watched,
+      rating: m.score, favorite: m.loved,
     })
   }
 
@@ -618,6 +630,7 @@ export class PlexClient extends MediaServer {
       genres: show?.genres ?? [], runtime, artworkPath: e.grandparentThumb ?? e.thumb,
       backdropPath: e.grandparentArt ?? e.art, overview: e.summary, contentRating: show?.contentRating,
       directors: show?.directors ?? [], actors: show?.actors ?? [], libraryID: section, addedAt: e.addedAt, watched: e.watched,
+      favorite: show?.loved === true,
     })
   }
 

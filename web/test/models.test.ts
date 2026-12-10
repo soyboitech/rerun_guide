@@ -57,7 +57,7 @@ test('persisted JSON round trips, missing keys take the defaults', () => {
   for (const m of [full, ...Channel.scrambled.items]) assert.deepEqual(MediaItem.fromJson(JSON.parse(JSON.stringify(m.toJson()))), m)
   assert.equal(JSON.stringify(Channel.scrambled.items[0].toJson()), '{"id":"scrambled-0","kind":"movie","title":"Late Night Feature",' +
     '"year":1986,"genres":[],"runtime":3600,"overview":"Nothing comes in clearly on 99.","contentRating":"NR",' +
-    '"directors":[],"actors":[],"watched":false}')
+    '"directors":[],"actors":[],"watched":false,"favorite":false}')
 
   const t = new TrackSelection('2', TrackSelection.Subtitle.track('5'))
   assert.deepEqual(TrackSelection.fromJson(JSON.parse(JSON.stringify(t.toJson()))), t)

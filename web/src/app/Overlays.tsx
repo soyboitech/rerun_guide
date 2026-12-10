@@ -12,7 +12,7 @@ import { tapSelects } from './AppModelTouch'
 import { backgroundTap, onPoint, onTouch, useSticky } from './Platform'
 import { RemoteImage } from './RemoteImage'
 import { STAGE_H, STAGE_W, ScrollBar, at, scrollBars } from './Stage'
-import { Clock, Para, lineSpacing, textWidth } from './Text'
+import { Clock, Para, Stars, lineSpacing, textWidth } from './Text'
 import { Theme, ThemeID, channelColor, colorHex, useTheme } from './Theme'
 
 const stage = at(0, 0, STAGE_W, STAGE_H)
@@ -143,7 +143,9 @@ function InfoSheet({ ch, slot, now, k }: { ch: Channel; slot: Slot; now: Instant
             </div>
             <Para text={t.heading(slot.item.displayTitle)}
               style={{ ...natural(t.heading(76)), color: t.ink, letterSpacing: t.tracking(t.headingTracking), maxWidth: INFO_TEXT_W }} />
-            <Para text={slot.item.withNewTag(slot.item.infoLine, now)} style={{ ...natural(t.body(32)), color: t.mute, maxWidth: INFO_TEXT_W }} />
+            <Para text={slot.item.withNewTag(slot.item.infoLine, now)} style={{ ...natural(t.body(32)), color: t.mute, maxWidth: INFO_TEXT_W }}
+              after={<Stars n={slot.item.halfStars} />} />
+            {slot.item.castLine != null && <div class="ellipsis" style={{ ...natural(t.body(28)), color: t.mute, maxWidth: INFO_TEXT_W }}>{slot.item.castLine}</div>}
             <div style={{ ...natural(t.body(28)), color: t.dim }}>{`${Clock.range(slot.start, slot.end)} · ${statusText(slot, st, now)}`}</div>
             {slot.item.overview != null && <Para text={slot.item.overview} style={{ ...lineSpacing(t.body(30), 8), color: t.mute, maxWidth: INFO_TEXT_W }} />}
           </Column>

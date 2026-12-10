@@ -63,6 +63,8 @@ export interface MediaItemInit {
   libraryID?: string | null
   addedAt?: Instant | null
   watched?: boolean
+  rating?: number | null
+  favorite?: boolean
 }
 
 /** One playable thing from the library. Server-agnostic. */
@@ -97,6 +99,13 @@ export class MediaItem {
    * "Unwatched". Required in the JSON, so a library cache written before it is unreadable and refetched.
    */
   readonly watched: boolean
+  /** The server's rating, 0 to 10: Plex audienceRating, else rating; Emby and Jellyfin CommunityRating. Films only. */
+  readonly rating: number | null
+  /**
+   * The signed-in user's favorite: Emby and Jellyfin IsFavorite, on the item or its show; Plex, rated four stars or
+   * more, the film or the episode's show. Required in the JSON, as `watched`.
+   */
+  readonly favorite: boolean
 
   constructor(p: MediaItemInit) {
     this.id = p.id
@@ -118,6 +127,8 @@ export class MediaItem {
     this.libraryID = p.libraryID ?? null
     this.addedAt = p.addedAt ?? null
     this.watched = p.watched ?? false
+    this.rating = p.rating ?? null
+    this.favorite = p.favorite ?? false
   }
 
   copy(changes: Partial<MediaItemInit>): MediaItem {
@@ -148,6 +159,32 @@ export class MediaItem {
       ? [`“${this.title}”`, this.seasonEpisode || null, this.year != null ? String(this.year) : null]
       : [this.year != null ? String(this.year) : null, this.contentRating, `${Math.trunc(this.runtime / 60)} min`]
     return parts.filter(p => p != null).join(' · ')
+  }
+
+  /**
+   * The rating in half stars, five stars to the 10: floor(rating + 0.5), written so in every port (a .5 goes up, where
+   * rounding to even would not); null under half a star.
+   */
+  get halfStars(): number | null {
+    if (this.rating == null) return null
+    const n = Math.floor(this.rating + 0.5)
+    return n >= 1 ? Math.min(n, 10) : null
+  }
+
+  /** The stars as they are spoken: "3 and a half stars", "1 star", "Half a star". */
+  get spokenStars(): string | null {
+    const n = this.halfStars
+    if (n == null) return null
+    const whole = Math.floor(n / 2), half = n % 2 === 1
+    return whole === 0 ? 'Half a star' : `${whole}${half ? ' and a half' : ''} star${whole === 1 && !half ? '' : 's'}`
+  }
+
+  /** How many of the billed cast count as leads: the cast line names them, and Search makes channels of them. */
+  static readonly leadActors = 3
+
+  /** "With Heath Ledger, Julia Stiles, Joseph Gordon-Levitt": the leads; null without a cast. */
+  get castLine(): string | null {
+    return this.actors.length === 0 ? null : 'With ' + this.actors.slice(0, MediaItem.leadActors).join(', ')
   }
 
   /** How many days after the server added it an unwatched item still counts as new. */
@@ -184,6 +221,8 @@ export class MediaItem {
     putOpt(o, 'libraryID', this.libraryID)
     putOpt(o, 'addedAt', this.addedAt)
     o.watched = this.watched
+    putOpt(o, 'rating', this.rating)
+    o.favorite = this.favorite
     return o
   }
 
@@ -213,7 +252,8 @@ export class MediaItem {
       artworkPath: stringOrNull(o, 'artworkPath'), backdropPath: stringOrNull(o, 'backdropPath'),
       overview: stringOrNull(o, 'overview'), contentRating: stringOrNull(o, 'contentRating'),
       directors: strings(o, 'directors'), actors: strings(o, 'actors'), libraryID: stringOrNull(o, 'libraryID'),
-      addedAt: doubleOrNull(o, 'addedAt'), watched: getBoolean(o, 'watched'),
+      addedAt: doubleOrNull(o, 'addedAt'), watched: getBoolean(o, 'watched'), rating: doubleOrNull(o, 'rating'),
+      favorite: getBoolean(o, 'favorite'),
     })
   }
 

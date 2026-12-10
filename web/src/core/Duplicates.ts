@@ -5,7 +5,7 @@ import { TitleSearch } from './TitleSearch'
 /**
  * The same film or episode in two of the user's libraries ("Movies" and "4K Movies", a kids' library) comes back from
  * the server as two items, and would count and air twice. The library keeps one of each: the first in library order
- * (the one that plays), watched if any copy is, added when the first copy was (a copy with no date counts as old, so a
+ * (the one that plays), watched and a favorite if any copy is, added when the first copy was (a copy with no date counts as old, so a
  * new copy doesn't make the film new). A show whose episodes turn up in two libraries becomes one show. Cuts stay apart
  * (their title carries the cut), and so do films with no year.
  */
@@ -49,6 +49,7 @@ export const Duplicates = {
       const first = out[i]
       out[i] = first.copy({
         watched: first.watched || item.watched,
+        favorite: first.favorite || item.favorite,
         addedAt: first.addedAt == null || item.addedAt == null ? null : Math.min(first.addedAt, item.addedAt),
       })
       // The copy's show and the kept one's are one show: under whichever turned up first, so libraries that come

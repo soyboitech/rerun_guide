@@ -2,7 +2,7 @@
 // in and `subtitleInPlaylist` is always false (no textTracks code on the TVs; see `deviceProfile`).
 import {
   JSONException, JSONObject, arrayOrNull, asArray, asObject, boolOrNull, getBoolean, getInt, getJSONArray, getJSONObject, getString,
-  has, intOrNull, longOrNull, objectOrNull, objects, objectsOrNull, replaceAll, stableSort, stringOrNull, strings, toIntOrNull,
+  has, intOrNull, lenientDouble, longOrNull, objectOrNull, objects, objectsOrNull, replaceAll, stableSort, stringOrNull, strings, toIntOrNull,
 } from './Lang'
 import {
   ClientDevice, HTTP, MediaServer, MediaServerError, URLRequest, isCancellation, queryString, runCatchingNonCancel,
@@ -13,7 +13,7 @@ import { PlexAddress, PlexServer } from './PlexClient'
 
 const SERIES_FIELDS = 'Genres,People,OfficialRating'
 const FETCHES: readonly (readonly [string, string])[] = [
-  ['Movie', 'Genres,People,Overview,ProductionYear,OfficialRating,DateCreated,Path'],
+  ['Movie', 'Genres,People,Overview,ProductionYear,OfficialRating,DateCreated,Path,CommunityRating'],
   ['Episode', 'Overview,SeriesPrimaryImage,ProductionYear,OfficialRating,DateCreated'],
 ]
 
@@ -54,7 +54,9 @@ class Item {
   /** The file, for a film's cut ({edition-…}); movies only. */
   readonly Path: string | null
   /** This user's state. Both servers send it on /Users/{id}/Items unless EnableUserData=false (verified on Emby 4.10). */
-  readonly UserData: { readonly Played: boolean | null } | null
+  readonly UserData: { readonly Played: boolean | null; readonly IsFavorite: boolean | null } | null
+  /** 0 to 10, films. Emby sends it only when Fields asks for it. */
+  readonly CommunityRating: number | null
 
   constructor(o: JSONObject) {
     this.Id = getString(o, 'Id')
@@ -78,7 +80,8 @@ class Item {
     this.DateCreated = stringOrNull(o, 'DateCreated')
     this.Path = stringOrNull(o, 'Path')
     const userData = objectOrNull(o, 'UserData')
-    this.UserData = userData == null ? null : { Played: boolOrNull(userData, 'Played') }
+    this.UserData = userData == null ? null : { Played: boolOrNull(userData, 'Played'), IsFavorite: boolOrNull(userData, 'IsFavorite') }
+    this.CommunityRating = lenientDouble(o, 'CommunityRating')
   }
 
   /** Emby writes 7 fractional digits ("2026-02-12T08:00:00.0000000Z"); keep the whole seconds, as the Swift client does. */
@@ -408,6 +411,7 @@ export class JellyfinClient extends MediaServer {
       directors: or(i.people('Director'), show?.people('Director')) ?? [],
       actors: (or(i.people('Actor'), show?.people('Actor')) ?? []).slice(0, 6),
       libraryID: parent, addedAt: i.added, watched: i.UserData?.Played === true,
+      rating: isEpisode ? null : i.CommunityRating, favorite: i.UserData?.IsFavorite === true || show?.UserData?.IsFavorite === true,
     })
   }
 

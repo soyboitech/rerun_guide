@@ -89,7 +89,8 @@ Object.defineProperty(AppModel.prototype, 'focusDescription', {
           const p = this.program(o.key)
           if (p == null) return 'Program info'
           const acts = this.infoActions(o.key)
-          return describe(this, p.channel, p.slot) + (inRange(this.focusIndex, acts) ? `. ${acts[this.focusIndex].label}` : '')
+          const more = [p.slot.item.spokenStars, p.slot.item.castLine].filter(s => s != null).map(s => `. ${s}`).join('')
+          return describe(this, p.channel, p.slot) + more + (inRange(this.focusIndex, acts) ? `. ${acts[this.focusIndex].label}` : '')
         }
         case 'newChannel': {
           if (this.newChannelStep === 0) {

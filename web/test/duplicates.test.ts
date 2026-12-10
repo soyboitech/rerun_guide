@@ -7,9 +7,9 @@ import { ChannelBuilder } from '../src/core/GuideGenerator'
 import { ChannelDefinition, LibrarySection, MediaItem, RuleChip } from '../src/core/Models'
 import * as Time from '../src/core/Time'
 
-const film = (id: string, title: string, year: number | null, o: { lib?: string; watched?: boolean; added?: number } = {}) => new MediaItem({
+const film = (id: string, title: string, year: number | null, o: { lib?: string; watched?: boolean; added?: number; favorite?: boolean } = {}) => new MediaItem({
   id, kind: 'movie', title, year, genres: ['Drama'], runtime: 6000, directors: ['Dee Rector'], libraryID: o.lib ?? 'movies', addedAt: o.added,
-  watched: o.watched,
+  watched: o.watched, favorite: o.favorite,
 })
 const ep = (id: string, show: string, sid: string, s: number, e: number, title: string, lib = 'tv', year = 1990) => new MediaItem({
   id, kind: 'episode', title, seriesTitle: show, seriesID: sid, season: s, episode: e, year, genres: ['Comedy'], runtime: 1320, libraryID: lib,
@@ -23,6 +23,8 @@ test('film copies', () => {
   assert.equal(merged[0].libraryID, 'movies')
   assert.equal(merged[0].watched, true)
   assert.equal(merged[0].addedAt, 1_000)
+  // A favorite if either copy is: here the one merged away.
+  assert.equal(Duplicates.merge([film('m1', 'The Thing', 1982), film('u1', 'The Thing', 1982, { lib: '4k', favorite: true })])[0].favorite, true)
   // The 4K copy came first: it stays, and still dates from the older copy.
   const other = Duplicates.merge([film('u1', 'The Thing', 1982, { lib: '4k', added: 2_000 }), film('m1', 'The Thing', 1982, { added: 1_000 })])
   assert.deepEqual(ids(other), ['u1'])
