@@ -1,5 +1,6 @@
 // Port of android/core MediaServer.kt. `fetch` replaces HttpURLConnection: it follows redirects itself (301/302/303 turn
 // a POST into a GET, 307/308 keep it, as URLSession does), so Kotlin's redirect loop is gone.
+import type { ChannelBuilder } from './GuideGenerator'
 import { MediaItem, LibrarySection, MediaTrack, PlaybackSource, ServerKind, TrackSelection } from './Models'
 
 /**
@@ -53,6 +54,11 @@ export abstract class MediaServer {
   async markWatched(item: MediaItem): Promise<void> {}
   /** Absolute, authenticated URL for a server-relative artwork path, or null. */
   abstract artworkURL(path: string | null | undefined): string | null
+  /** The server's playlists or collections (`kind`; every other kind has none), for the New channel picker: each one's
+   *  name, id and size. Where a server keeps collections by library, those of `sections` (null = every library). */
+  async lists(kind: ChannelBuilder.CandidateKind, sections: readonly LibrarySection[] | null): Promise<ChannelBuilder.Candidate[]> { return [] }
+  /** What a playlist or collection holds, in its order (`ChannelBuilder.listItems` finds it in the library). */
+  async members(id: string, kind: ChannelBuilder.CandidateKind): Promise<ListMember[]> { return [] }
   /** Wide art for the preview window, falling back to the poster. */
   backdropURL(item: MediaItem): string | null { return this.artworkURL(item.backdropPath ?? item.artworkPath) }
   /**
@@ -63,6 +69,14 @@ export abstract class MediaServer {
   /** Web: a drawn subtitle or none leaves the stream as it is (Jellyfin/Emby ask for subtitle -1 either way), so switching
    *  between them needs no reload. */
   readonly drawsSubtitles: boolean = false
+}
+
+/** One entry of a playlist or collection as the server lists it: a film or an episode, or a whole show (a Plex collection
+ *  can hold shows). */
+export type ListMember = { readonly kind: 'item'; readonly item: MediaItem } | { readonly kind: 'show'; readonly id: string; readonly title: string }
+export const ListMember = {
+  item: (item: MediaItem): ListMember => ({ kind: 'item', item }),
+  show: (id: string, title: string): ListMember => ({ kind: 'show', id, title }),
 }
 
 /** Kotlin's sealed MediaServerError: `throw MediaServerError.http(code, body)`, `e instanceof MediaServerError && e.kind === 'http'`. */

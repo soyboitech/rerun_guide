@@ -33,10 +33,10 @@ test('fresh items only reach the new channels', () => {
 /** A Plex server with a 4K library, as far as the check can tell: counts its section lists, answers `recent`. */
 class Server extends DemoMediaServer {
   readonly kind: ServerKind = 'plex'
-  lists = 0
+  sectionLists = 0
   recent: MediaItem[] = []
   async libraries(): Promise<LibrarySection[]> {
-    this.lists++
+    this.sectionLists++
     return [{ id: 'movies', title: 'Movies', kind: 'movies', itemCount: 2 }, { id: '4k', title: '4K Movies', kind: 'movies', itemCount: 1 }]
   }
   async recentlyAdded(): Promise<MediaItem[]> { return this.recent }
@@ -59,7 +59,7 @@ test('the open-the-app check', async () => {
     server.recent = [film('k1', '4k', 'The Thing')]
     await m.checkRecentlyAdded()
     await m.checkRecentlyAdded()
-    assert.equal(server.lists, 1)
+    assert.equal(server.sectionLists, 1)
     assert.equal(merges, 2)   // the first check's two; the second saw the same newest items
     assert.equal(m.freshItems.length, 0)
     server.recent = [film('n1', 'movies', 'Tron'), film('k1', '4k', 'The Thing')]
@@ -72,7 +72,7 @@ test('the open-the-app check', async () => {
     server.recent = [film('k2', '4k', 'Diner')]
     await m.checkRecentlyAdded()
     assert.equal(m.freshItems.length, 0)
-    assert.equal(server.lists, 1)
+    assert.equal(server.sectionLists, 1)
   } finally {
     Duplicates.merge = merge
   }

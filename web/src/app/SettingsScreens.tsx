@@ -206,7 +206,7 @@ export function ChannelsScreen() {
 
       <div style={{ ...at(96, 240, 760, 784), overflow: 'hidden' }}>{/* rows scrolled out of view take no clicks */}
         <div style={{ ...at(0, 0, 760, 784), transform: `translateY(${-ty}px)`, transition: 'transform 220ms ease-in-out' }}>
-          <ChannelRow key="+" n="+" name="New channel" tag="From a director, an actor, or one show" badge="" state={rowState(0)} colors={colors}
+          <ChannelRow key="+" n="+" name="New channel" tag="From a person, a show, a playlist or a collection" badge="" state={rowState(0)} colors={colors}
             style={at(0, 0, 760, 88)} attrs={tapSelects(model, () => { model.channelSelection = null; model.channelColumn = 0 })} />
           {list.map((c, i) => (
             <ChannelRow key={c.id} n={String(c.number)} name={c.name || 'Untitled'} tag={c.definition.rule.map(RuleChip.label).join(' · ')}
@@ -258,7 +258,7 @@ function NewChannelIntro() {
       <div style={{ height: 72, display: 'flex', alignItems: 'center' }}>
         <div style={{ ...natural(t.heading(72)), color: t.ink, letterSpacing: t.tracking(t.headingTracking) }}>{t.heading('Start a channel')}</div>
       </div>
-      <Para text="Name a director, an actor, or a single show. Rerun Guide rounds up everything that matches in your library and gives it the next free number."
+      <Para text="Name a director, an actor or a single show, or pick a playlist or a collection from your server. Rerun Guide rounds up everything that matches in your library and gives it the next free number."
         style={{ ...lineSpacing(t.body(32), 8), color: t.mute, maxWidth: 820 }} />
       <GlyphText before="Press " glyph="ok" after=" to start." style={{ ...natural(t.body(28)), color: t.dim, paddingTop: 12 }}
         onGlyph={() => model.press('select')} />

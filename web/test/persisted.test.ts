@@ -41,8 +41,47 @@ test('the JSON is the Kotlin toJson shape: same keys in the same order, nulls le
     '"settings":{"crtLines":true,"autoScroll":true,"idleSeconds":8,"tuneMode":"live","trailerBreaks":true,"maxBitrateKbps":0,' +
     '"stationIdents":true,"attractMinutes":3,"subtitleMode":"forced","screensaver":"wall","houseSpots":true,"matchContent":false,' +
     '"autoOff":true},' +
-    '"channelEdits":{},"customChannels":[],"guideFilter":"all","version":2}')
+    '"channelEdits":{},"customChannels":[],"listChannels":[],"guideFilter":"all","version":2}')
   assert.equal(new ServerConfig('jellyfin', 'http://h:8096', 'Den', 'u1').link, 'jellyfin|http://h:8096|u1')
+})
+
+/** A playlist or collection channel is saved under `listChannels`, so a build that cannot read its chip still reads the
+ *  rest of the state; it comes back among the custom channels, one definition at a time. */
+test('list channels: a key of their own, read leniently', () => {
+  const plain = new ChannelDefinition({ id: 'custom:1', number: 50, name: 'Columbo', tag: 'Marathon',
+    rule: [RuleChip.series('s1', 'Columbo')], order: 'inOrder', isCustom: true })
+  const listed = new ChannelDefinition({ id: 'custom:2', number: 51, name: 'Bond', tag: 'Playlist',
+    rule: [RuleChip.playlist('p1', 'Bond')], order: 'inOrder', isCustom: true })
+  const pixar = new ChannelDefinition({ id: 'custom:3', number: 52, name: 'Pixar', tag: 'Collection',
+    rule: [RuleChip.collection('c1', 'Pixar')], order: 'inOrder', isCustom: true })
+  const p = Persisted.make({ customChannels: [plain, listed, pixar] })
+  const o = JSON.parse(JSON.stringify(Persisted.toJson(p)))
+  assert.deepEqual([o.customChannels.map((d: { id: string }) => d.id), o.listChannels.map((d: { id: string }) => d.id)],
+    [['custom:1'], ['custom:2', 'custom:3']])
+  assert.deepEqual(decode(p), p)
+  // A chip from a newer build leaves out that channel; a listChannels that is no array, none of them. Never the rest.
+  o.listChannels.push({ ...o.listChannels[0], id: 'custom:4', rule: [{ teleport: {} }] })
+  assert.deepEqual(Persisted.fromJson(o).customChannels, [plain, listed, pixar])
+  assert.deepEqual(Persisted.fromJson({ ...o, listChannels: 'x' }).customChannels, [plain])
+})
+
+/** A list channel airs its row of the model's table (`lists`): when it is made, after a rename, and in a full resolve.
+ *  Web only, as below. */
+test('a list channel airs its row of the table', () => {
+  const m = new AppModel()
+  m.later = () => {}
+  m.library = DemoMediaServer.items
+  m.lists = new Map([['pl', ['m3', 'm1']]])
+  const d = new ChannelDefinition({ id: 'custom:l', number: 60, name: 'Mix', tag: 'Playlist',
+    rule: [RuleChip.playlist('pl', 'Mix')], order: 'inOrder', isCustom: true })
+  m.addCustomChannel(d)
+  assert.deepEqual(m.channel(d.id)?.items.map(it => it.id), ['m3', 'm1'])
+  m.updateChannel(d.id, c => c.copy({ name: 'Two' }))
+  assert.deepEqual([m.channel(d.id)?.name, m.channel(d.id)?.items.map(it => it.id)], ['Two', ['m3', 'm1']])
+  const aired = (lists?: ReadonlyMap<string, readonly string[]>) =>
+    AppModel.resolve(m.library, [], new Map(), [d], lists).channels.find(c => c.id === d.id)?.items.map(it => it.id)
+  assert.deepEqual(aired(m.lists), ['m3', 'm1'])
+  assert.equal(aired(), undefined)   // no row: nothing to air, so no channel
 })
 
 test('a corrupt profile or an unknown enum name starts over, as Kotlin does', () => {

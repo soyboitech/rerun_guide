@@ -2,7 +2,7 @@
 // module that imports Models). Enums are string unions spelled like the Kotlin constants, with their members on a
 // same-named object; sealed interfaces are unions on `kind`; data classes with getters are classes with `copy()`.
 import {
-  JSONException, JSONObject, asObject, doubleOrNull, getBoolean, getDouble, getInt, getJSONObject, getString, intOrNull,
+  JSONArray, JSONException, JSONObject, asObject, doubleOrNull, getBoolean, getDouble, getInt, getJSONObject, getString, intOrNull,
   objects, optBoolean, optInt, optJSONArray, optString, putOpt, stringOrNull, strings,
 } from './Lang'
 import { Instant, now } from './Time'
@@ -313,6 +313,9 @@ export type RuleChip =
   | { readonly kind: 'favorite' }
   /** A film for a holiday (`Holiday`): the holiday channel's rule. Which holiday's films air is the scheduler's pick, day by day. */
   | { readonly kind: 'holiday' }
+  /** A playlist or a collection on the server: the channel airs what it holds, in its order (`ChannelBuilder.listItems`). */
+  | { readonly kind: 'playlist'; readonly id: string; readonly title: string }
+  | { readonly kind: 'collection'; readonly id: string; readonly title: string }
 
 export const RuleChip = {
   genre: (value: string): RuleChip => ({ kind: 'genre', value }),
@@ -329,6 +332,8 @@ export const RuleChip = {
   unwatched: { kind: 'unwatched' } as RuleChip,
   favorite: { kind: 'favorite' } as RuleChip,
   holiday: { kind: 'holiday' } as RuleChip,
+  playlist: (id: string, title: string): RuleChip => ({ kind: 'playlist', id, title }),
+  collection: (id: string, title: string): RuleChip => ({ kind: 'collection', id, title }),
 
   /** Chip text as shown in the channel editor: "Genre: Sitcom", "1975–1999", "Director: Steven Spielberg", "TV". */
   label(c: RuleChip): string {
@@ -347,7 +352,14 @@ export const RuleChip = {
       case 'unwatched': return 'Unwatched'
       case 'favorite': return 'Favorites'
       case 'holiday': return 'Nearest holiday'
+      case 'playlist': return `Playlist: ${c.title}`
+      case 'collection': return `Collection: ${c.title}`
     }
+  },
+
+  /** The playlist or collection a chip names: its key in the app's table of what each list airs. null for any other chip. */
+  listID(c: RuleChip): string | null {
+    return c.kind === 'playlist' || c.kind === 'collection' ? c.id : null
   },
 
   /** Swift's synthesized enum Codable shape: {"genre":{"_0":"Comedy"}}, {"series":{"id":…,"title":…}}, {"movies":{}}. */
@@ -368,6 +380,8 @@ export const RuleChip = {
       case 'unwatched': return wrap({})
       case 'favorite': return wrap({})
       case 'holiday': return wrap({})
+      case 'playlist': return wrap({ id: c.id, title: c.title })
+      case 'collection': return wrap({ id: c.id, title: c.title })
     }
   },
 
@@ -391,6 +405,8 @@ export const RuleChip = {
       case 'unwatched': return RuleChip.unwatched
       case 'favorite': return RuleChip.favorite
       case 'holiday': return RuleChip.holiday
+      case 'playlist': return RuleChip.playlist(getString(v, 'id'), getString(v, 'title'))
+      case 'collection': return RuleChip.collection(getString(v, 'id'), getString(v, 'title'))
       default: throw new JSONException(`RuleChip: unknown case ${k}`)
     }
   },
@@ -446,6 +462,15 @@ export class ChannelDefinition {
     return Number(StableHash.fnv1a(this.id) % BigInt(360))
   }
 
+  /** The playlist or collection the channel airs (`RuleChip.listID`), if any. */
+  get listID(): string | null {
+    for (const c of this.rule) {
+      const id = RuleChip.listID(c)
+      if (id != null) return id
+    }
+    return null
+  }
+
   toJson(): JSONObject {
     return putOpt({
       id: this.id, number: this.number, name: this.name, tag: this.tag, rule: this.rule.map(RuleChip.toJson),
@@ -463,6 +488,18 @@ export class ChannelDefinition {
       tuneMode: TuneMode.from(stringOrNull(o, 'tuneMode')),
     })
   }
+}
+
+/** Saved definitions read one at a time: one this build cannot read (a chip from a newer build) is skipped, never the
+ *  whole array. */
+export const LenientDefinitions = {
+  fromJson(a: JSONArray): ChannelDefinition[] {
+    const out: ChannelDefinition[] = []
+    for (const o of a) {
+      try { out.push(ChannelDefinition.fromJson(asObject(o))) } catch { /* not this build's: left out */ }
+    }
+    return out
+  },
 }
 
 let scrambledChannel: Channel | null = null

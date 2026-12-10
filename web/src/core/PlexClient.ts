@@ -4,8 +4,9 @@ import {
   JSONObject, asArray, asObject, boolOrNull, getBoolean, getInt, getJSONObject, getString, intOrNull, longOrNull, objects,
   lenientDouble, objectsOrNull, optBoolean, putOpt, stableSort, stringOrNull,
 } from './Lang'
+import type { ChannelBuilder } from './GuideGenerator'
 import {
-  ClientDevice, HTTP, MediaServer, MediaServerError, URLRequest, isCancellation, percentEncode, queryString, runCatchingNonCancel,
+  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, URLRequest, isCancellation, percentEncode, queryString, runCatchingNonCancel,
 } from './MediaServer'
 import { LibrarySection, MediaItem, MediaTrack, PlaybackSource, ServerKind, TrackSelection, swiftCompare } from './Models'
 
@@ -413,6 +414,11 @@ class Metadata {
   readonly rating: number | null
   /** This account's own rating, 0 to 10; absent = not rated. */
   readonly userRating: number | null
+  /** In a playlist or collection: "movie", "episode", "show", "season". A playlist's size is `leafCount`, a collection's
+   *  `childCount`. */
+  readonly type: string | null
+  readonly leafCount: number | null
+  readonly childCount: number | null
 
   constructor(o: JSONObject) {
     this.ratingKey = getString(o, 'ratingKey')
@@ -439,6 +445,9 @@ class Metadata {
     this.audienceRating = lenientDouble(o, 'audienceRating')
     this.rating = lenientDouble(o, 'rating')
     this.userRating = lenientDouble(o, 'userRating')
+    this.type = stringOrNull(o, 'type')
+    this.leafCount = intOrNull(o, 'leafCount')
+    this.childCount = intOrNull(o, 'childCount')
   }
 
   get genres(): string[] { return this.Genre ?? [] }
@@ -635,29 +644,82 @@ export class PlexClient extends MediaServer {
   }
 
   /**
-   * `/library/sections/{key}/all?type=` 500 at a time: page 0 learns `totalSize`, the rest load 4 at a time, joined in page
-   * order. `excludeElements=Media` drops the Media/Part/Stream subtree (the bulk of an episode's JSON); everything `Metadata`
-   * decodes, `duration` included, is an attribute or tag of the item itself.
+   * Every item of a section of one type (1 film, 2 show, 4 episode). `excludeElements=Media` drops the Media/Part/Stream
+   * subtree (the bulk of an episode's JSON); everything `Metadata` decodes, `duration` included, is an attribute or tag
+   * of the item itself.
    */
-  private async all(key: string, type: number): Promise<Metadata[]> {
-    const first = await this.page(key, type, 0)
+  private all(key: string, type: number): Promise<Metadata[]> {
+    return this.allAt(`/library/sections/${key}/all`, PlexClient.ofType(type))
+  }
+  private static ofType(type: number, sort: string | null = null): [string, string][] {
+    const query: [string, string][] = [['type', `${type}`], ['excludeElements', 'Media']]
+    if (sort != null) query.push(['sort', sort])
+    return query
+  }
+
+  /**
+   * Every item of a library section at `path`, 500 at a time: page 0 learns `totalSize`, the rest load 4 at a time,
+   * joined in page order.
+   */
+  private async allAt(path: string, query: readonly (readonly [string, string])[]): Promise<Metadata[]> {
+    const first = await this.pageAt(path, query, 0)
     const out = first.Metadata ?? []
     // ponytail: a server's totalSize is capped at 2M items so a bad one can't allocate pages without end; raise it if a library is bigger.
     const starts: number[] = []
     for (let s = 500; s < Math.min(first.totalSize ?? 0, 2_000_000); s += 500) starts.push(s)
     if (out.length === 0 || starts.length === 0) return out
     // ponytail: 4 in flight per call; movies, shows and episodes fetch in parallel, so the browser's 6-per-host limit is the real ceiling.
-    const pages = await inPool(starts, 4, async s => (await this.page(key, type, s)).Metadata ?? [])
+    const pages = await inPool(starts, 4, async s => (await this.pageAt(path, query, s)).Metadata ?? [])
     return out.concat(...pages)
   }
 
-  private async page(key: string, type: number, start: number, size = 500, sort: string | null = null): Promise<Container<Metadata>> {
-    const query: [string, string][] = [['type', `${type}`], ['excludeElements', 'Media']]
-    if (sort != null) query.push(['sort', sort])
-    const req = this.request(`/library/sections/${key}/all`, query)
+  /**
+   * Every item of a playlist or a collection, or the lists themselves, 500 at a time, each page from where the last one
+   * ended, until `totalSize` is reached or a page comes back empty: Plex's documentation asks for a long list in pages
+   * and promises neither a `totalSize` nor full pages.
+   */
+  private async list(path: string, query: readonly (readonly [string, string])[]): Promise<Metadata[]> {
+    const out: Metadata[] = []
+    while (out.length < 100_000) {   // ponytail: at most 100k items, so a server that never runs dry can't keep this reading
+      const p = await this.pageAt(path, query, out.length)
+      const more = p.Metadata ?? []
+      out.push(...more)
+      if (more.length === 0 || out.length >= (p.totalSize ?? Infinity)) break
+    }
+    return out
+  }
+
+  private page(key: string, type: number, start: number, size = 500, sort: string | null = null): Promise<Container<Metadata>> {
+    return this.pageAt(`/library/sections/${key}/all`, PlexClient.ofType(type, sort), start, size)
+  }
+  private pageAt(path: string, query: readonly (readonly [string, string])[], start: number, size = 500): Promise<Container<Metadata>> {
+    const req = this.request(path, query)
     req.setValue(`${start}`, 'X-Plex-Container-Start')
     req.setValue(`${size}`, 'X-Plex-Container-Size')
     return HTTP.json(req, o => container(o, metadata))
+  }
+
+  // MARK: Playlists and collections
+
+  async lists(kind: ChannelBuilder.CandidateKind, sections: readonly LibrarySection[] | null): Promise<ChannelBuilder.Candidate[]> {
+    let found: Metadata[] = []
+    if (kind === 'playlist') found = await this.list('/playlists', [['playlistType', 'video']])
+    else if (kind === 'collection') {
+      for (const d of await this.directories(sections)) found = found.concat(await this.list(`/library/sections/${d.key}/collections`, []))
+    }
+    return found.map(m => ({ name: m.title ?? 'Untitled', id: m.ratingKey, count: m.leafCount ?? m.childCount ?? 0 }))
+  }
+
+  /** Films and episodes as items, shows as shows. Only the id and what `Duplicates.key` reads matter here, so an episode
+   *  is read without its show. */
+  async members(id: string, kind: ChannelBuilder.CandidateKind): Promise<ListMember[]> {
+    const path = kind === 'playlist' ? `/playlists/${id}/items` : `/library/collections/${id}/children`
+    return (await this.list(path, [['excludeElements', 'Media']])).map((m): ListMember | null => {
+      const item = m.type === 'movie' ? this.movie(m, '') : m.type === 'episode' ? this.episode(m, null, '') : null
+      if (item != null) return ListMember.item(item)
+      // ponytail: a season in a collection is skipped; its show's episodes would do, if one turns up
+      return m.type === 'show' ? ListMember.show(m.ratingKey, m.title ?? '') : null
+    }).filter(notNull)
   }
 
   /** First part's id and streams of `/library/metadata/{key}`; throws when the item has no playable part. */

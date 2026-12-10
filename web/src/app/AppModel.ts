@@ -10,8 +10,8 @@ import {
 } from '../core/Lang'
 import { MediaServer, MediaServerError, isCancellation, runCatchingNonCancel } from '../core/MediaServer'
 import {
-  Channel, ChannelDefinition, LibrarySection, MediaItem, MediaTrack, PlayOrder, ProgramStatus, ServerKind, Slot,
-  StableHash, TrackSelection, TuneMode, isO3Language, swiftCompare,
+  Channel, ChannelDefinition, LenientDefinitions, LibrarySection, MediaItem, MediaTrack, PlayOrder, ProgramStatus, RuleChip,
+  ServerKind, Slot, StableHash, TrackSelection, TuneMode, isO3Language, swiftCompare,
 } from '../core/Models'
 import * as Time from '../core/Time'
 import { Instant } from '../core/Time'
@@ -318,7 +318,11 @@ export const Persisted = {
     p.channelEdits.forEach((v, k) => { edits[k] = ChannelEdit.toJson(v) })
     const o: JSONObject = {
       profiles: p.profiles.map(it => it.toJson()), currentProfileID: p.currentProfileID, settings: Settings.toJson(p.settings),
-      channelEdits: edits, customChannels: p.customChannels.map(it => it.toJson()),
+      channelEdits: edits, customChannels: p.customChannels.filter(it => it.listID == null).map(it => it.toJson()),
+      // The custom channels that air a playlist or a collection, under a key of their own, so a build that does not know
+      // those chips still reads the rest of the state (a chip it cannot read fails it whole). Read back into
+      // `customChannels`, one definition at a time (`LenientDefinitions`).
+      listChannels: p.customChannels.filter(it => it.listID != null).map(it => it.toJson()),
     }
     putOpt(o, 'selectedLibraryIDs', p.selectedLibraryIDs?.slice())
     putOpt(o, 'serverConfig', p.serverConfig?.toJson())
@@ -334,6 +338,7 @@ export const Persisted = {
     const settings = optJSONObject(o, 'settings')
     const edits = optJSONObject(o, 'channelEdits')
     const custom = optJSONArray(o, 'customChannels')
+    const listed = optJSONArray(o, 'listChannels')
     const libraries = optJSONArray(o, 'selectedLibraryIDs')
     const server = optJSONObject(o, 'serverConfig')
     const filter = stringOrNull(o, 'guideFilter')
@@ -342,7 +347,8 @@ export const Persisted = {
       currentProfileID: stringOrNull(o, 'currentProfileID') ?? d.currentProfileID,
       settings: settings == null ? d.settings : Settings.fromJson(settings),
       channelEdits: edits == null ? d.channelEdits : new Map(Object.keys(edits).map(k => [k, ChannelEdit.fromJson(getJSONObject(edits, k))] as [string, ChannelEdit])),
-      customChannels: custom == null ? d.customChannels : objects(custom).map(it => ChannelDefinition.fromJson(it)),
+      customChannels: (custom == null ? d.customChannels : objects(custom).map(it => ChannelDefinition.fromJson(it)))
+        .concat(listed == null ? [] : LenientDefinitions.fromJson(listed)),
       selectedLibraryIDs: libraries == null ? null : strings(libraries),
       serverConfig: server == null ? null : ServerConfig.fromJson(server),
       lastChannelID: stringOrNull(o, 'lastChannelID'),
@@ -503,10 +509,19 @@ export class AppModel {
   autoDefinitions: readonly ChannelDefinition[] = []
   /** Candidates for the New-channel picker, computed once when the kind is chosen (otherwise a 20k-item scan would run per press). */
   candidateCache: readonly ChannelBuilder.Candidate[] = []
+  /** The library ids each playlist or collection channel airs, by list (`ChannelBuilder.listItems`): read when such a
+   *  channel is made and again with every full library load, and cached beside the library (`ListCache`). Replaced,
+   *  never changed in place. */
+  lists: ReadonlyMap<string, readonly string[]> = new Map()
+  /** The New channel picker's server requests (`askLists`, `askMembers`): a count that Back and the picker opening move
+   *  on, so a late answer is dropped, and whether one is out (Select waits for it). */
+  listAsk = 0
+  listAsking = false
   private libraryGen = 0
   private freshState: readonly MediaItem[] = []
   /** Items the open-the-app check (`checkRecentlyAdded`) found since the last full load. Only the "what's new" channels
-   *  see them (`ChannelBuilder.isFresh`); the next full load folds them into `library`. */
+   *  (`ChannelBuilder.isFresh`) and the list channels, whose rows name what they air, see them; the next full load folds
+   *  them into `library`. */
   get freshItems(): readonly MediaItem[] { return this.freshState }
   set freshItems(v: readonly MediaItem[]) { this.freshState = v; this.searchIndex = null }
   private checkingRecent = false
@@ -687,14 +702,14 @@ export class AppModel {
   /** ponytail: on the main thread (Kotlin uses Dispatchers.Default: a library refresh evaluates every rule chip against
    *  thousands of items); a Web Worker if a big library stalls the TV. */
   static async resolveChannels(library: readonly MediaItem[], fresh: readonly MediaItem[], edits: ReadonlyMap<string, ChannelEdit>,
-                               custom: readonly ChannelDefinition[]): Promise<Resolved> {
-    return AppModel.resolve(library, fresh, edits, custom)
+                               custom: readonly ChannelDefinition[], lists: ReadonlyMap<string, readonly string[]> = new Map()): Promise<Resolved> {
+    return AppModel.resolve(library, fresh, edits, custom, lists)
   }
 
   /** The lineup (which automatic channels exist, and their numbers) comes from `library` alone, so newly found items
    *  never renumber it; `fresh` only adds to the "what's new" channels. */
   static resolve(library: readonly MediaItem[], fresh: readonly MediaItem[], edits: ReadonlyMap<string, ChannelEdit>,
-                 custom: readonly ChannelDefinition[]): Resolved {
+                 custom: readonly ChannelDefinition[], lists: ReadonlyMap<string, readonly string[]> = new Map()): Resolved {
     const auto = ChannelBuilder.automaticChannels(library)
     const defs = auto.map(d => {
       const e = edits.get(d.id)
@@ -717,7 +732,7 @@ export class AppModel {
       }
       taken.add(defs[i].number)
     }
-    let resolved: readonly Channel[] = ChannelBuilder.channels(defs.concat(custom), library, fresh, Time.now())
+    let resolved: readonly Channel[] = ChannelBuilder.channels(defs.concat(custom), library, fresh, Time.now(), lists)
     if (library.length > 0) resolved = resolved.concat(AppModel.scrambled(edits.get(Channel.scrambledID)))   // channel 99 rides along with any real lineup
     return { auto, channels: stableSort(resolved, byNumber) }
   }
@@ -1151,9 +1166,9 @@ export class AppModel {
   /** Automatic channels from the library + user edits + custom channels, resolved and sorted by number. */
   async rebuildChannelsAsync(): Promise<void> {
     const gen = ++this.rebuildGen   // a newer rebuild (a full load landing mid-way) must not be overwritten
-    let r = await AppModel.resolveChannels(this.library, this.freshItems, this.persisted.channelEdits, this.persisted.customChannels)
+    let r = await AppModel.resolveChannels(this.library, this.freshItems, this.persisted.channelEdits, this.persisted.customChannels, this.lists)
     if (gen !== this.rebuildGen) return
-    if (this.migrateGenreIDs(r)) r = await AppModel.resolveChannels(this.library, this.freshItems, this.persisted.channelEdits, this.persisted.customChannels)
+    if (this.migrateGenreIDs(r)) r = await AppModel.resolveChannels(this.library, this.freshItems, this.persisted.channelEdits, this.persisted.customChannels, this.lists)
     if (gen !== this.rebuildGen) return
     this.autoDefinitions = r.auto; this.channels = r.channels
     if (this.screen === 'guide') this.holdForLaunch()   // the lineup came in under the guide's loader
@@ -1183,7 +1198,7 @@ export class AppModel {
   private splice(d: ChannelDefinition): void {
     const others = this.channels.filter(c => c.id !== d.id)
     const one = d.id === Channel.scrambledID ? [AppModel.scrambled(this.persisted.channelEdits.get(d.id))]
-      : ChannelBuilder.channels([d], this.library, this.freshItems, Time.now())
+      : ChannelBuilder.channels([d], this.library, this.freshItems, Time.now(), this.lists)
     this.channels = stableSort(others.concat(one), byNumber)
   }
 
@@ -1307,7 +1322,7 @@ export class AppModel {
     this.username = ''; this.password = ''   // a shared TV mustn't offer the next person this sign-in
     Keychain.set(token, 'token')
     this.persisted = { ...this.persisted, serverConfig: config }; this.save()
-    this.libraryGen += 1; this.freshItems = []
+    this.libraryGen += 1; this.freshItems = []; this.lists = new Map()   // the new link reads its own (`loadLibrary`)
     this.server = server
   }
 
@@ -1371,7 +1386,7 @@ export class AppModel {
     this.persisted = { ...this.persisted, serverConfig: null, selectedLibraryIDs: null }; this.save()
     this.server = null; this.library = []; this.channels = []; this.librarySections = []; this.freshItems = []
     this.username = ''; this.password = ''; this.pendingToken = null; this.foundServers = []   // the plex.tv token and server tokens too
-    LibraryCache.clear()
+    LibraryCache.clear(); ListCache.clear(); this.lists = new Map()
     // Android also empties its decoded-artwork cache here; the browser's image cache is keyed by URL, and every artwork
     // URL carries the old token, so nothing is ever shown from it again.
     this.go('welcome')
@@ -1391,6 +1406,11 @@ export class AppModel {
     if (server == null) return
     const gen = ++this.libraryGen
     const link = this.persisted.serverConfig?.link ?? ''
+    if (this.lists.size === 0) {
+      const lists = await cancellable(signal, ListCache.load(link))
+      if (gen !== this.libraryGen) return
+      if (lists != null && this.lists.size === 0) this.lists = lists
+    }
     if (this.library.length === 0) {
       const cached = await cancellable(signal, LibraryCache.load(link))
       if (cached != null) {
@@ -1403,7 +1423,9 @@ export class AppModel {
     }
     if (!refresh) return
     const age = LibraryCache.age
-    if (!force && this.library.length > 0 && age != null && age < 6 * 3600) { this.libraryLoading = false; return }   // start() set it
+    // A list channel with nothing in the table (its entry purged with the cache) loads at once, to read its list again.
+    const listMissing = this.persisted.customChannels.some(d => d.listID != null && !this.lists.has(d.listID))
+    if (!force && !listMissing && this.library.length > 0 && age != null && age < 6 * 3600) { this.libraryLoading = false; return }   // start() set it
     this.libraryLoading = true; this.libraryError = null
     try {
       const sections = await cancellable(signal, server.libraries())
@@ -1426,6 +1448,8 @@ export class AppModel {
         if (this.persisted.serverConfig?.link !== link) LibraryCache.clear()
         return
       }
+      await this.refreshLists(server, link, chosen, gen)
+      if (gen !== this.libraryGen) return
       await this.rebuildChannelsAsync(); this.applyTuneOverride()
     } catch (e) {
       if (isCancellation(e)) throw e
@@ -1439,6 +1463,47 @@ export class AppModel {
       if (this.channels.length > 0 && err != null) this.toast(err)   // the cache is on screen, so the guide's empty-state line never shows
     }
     this.libraryLoading = false
+  }
+
+  /** With a full load: what each playlist and collection on the air holds now. Only a list this server lists is read: a
+   *  channel made on another server (signed out, then into this one) keeps that server's id, which here could name any
+   *  list, season or folder. A list that fails, or has nothing left that can air, keeps what it had; one with nothing yet
+   *  gets an empty row, so it is read again at the next full load and not at every launch (`listMissing`). One that no
+   *  channel airs any more is forgotten. */
+  private async refreshLists(server: MediaServer, link: string, sections: readonly LibrarySection[] | null, gen: number): Promise<void> {
+    const chips = new Map<string, RuleChip>()
+    for (const d of this.persisted.customChannels) for (const c of d.rule) {
+      const id = RuleChip.listID(c)
+      if (id != null && !chips.has(id)) chips.set(id, c)
+    }
+    if (chips.size === 0 && this.lists.size === 0) return
+    const read = new Map<string, string[]>(), onServer = new Map<ChannelBuilder.CandidateKind, Set<string>>()
+    for (const [id, chip] of chips) {
+      const kind = chip.kind === 'playlist' ? 'playlist' : 'collection'
+      // ponytail: a list of the same kind with the same id on the new server passes for the old one; a link kept with
+      // each list channel would tell them apart.
+      let listed = onServer.get(kind)
+      if (listed == null) {
+        const found = await runCatchingNonCancel(() => server.lists(kind, sections))   // failed: no list of this kind is read
+        if (gen !== this.libraryGen) return
+        listed = new Set()
+        for (const c of found ?? []) if (c.id != null) listed.add(c.id)
+        onServer.set(kind, listed)
+      }
+      if (!listed.has(id)) continue
+      const members = await runCatchingNonCancel(() => server.members(id, kind))
+      if (gen !== this.libraryGen) return   // after a failed request too: a sign-out or a new link must not get this link's rows
+      const ids = members == null ? [] : ChannelBuilder.listItems(members, this.library)
+      if (ids.length > 0) read.set(id, ids)
+    }
+    // Merged, not replaced: a channel made while this read keeps its row.
+    const used = new Set(this.persisted.customChannels.map(d => d.listID))
+    const next = new Map<string, readonly string[]>()
+    this.lists.forEach((ids, id) => { if (used.has(id)) next.set(id, ids) })
+    read.forEach((ids, id) => { if (used.has(id)) next.set(id, ids) })
+    used.forEach(id => { if (id != null && !next.has(id)) next.set(id, []) })
+    this.lists = next
+    void ListCache.save(next, link)
   }
 
   /** Opening the app (launch, or back from the Home screen): ask the server for what's been added since the last full
@@ -1569,5 +1634,33 @@ export const LibraryCache = {
   get age(): number | null {
     const at = Number(defaults.get('libraryCachedAt') ?? NaN)
     return isFinite(at) ? (Date.now() - at) / 1000 : null
+  },
+}
+
+/** What each playlist or collection channel airs (`AppModel.lists`), in a small entry of its own beside the library cache:
+ *  in the library's, every save would re-encode the whole library and restart its six-hour clock. */
+export const ListCache = {
+  /** null: no entry yet, an unreadable one, or another link's. */
+  async load(link: string): Promise<Map<string, readonly string[]> | null> {
+    try {
+      const s = await cacheStore.get('lists')
+      if (typeof s !== 'string') return null
+      const o = asObject(JSON.parse(s))
+      if (getString(o, 'link') !== link) return null
+      const lists = getJSONObject(o, 'lists')
+      return new Map(Object.keys(lists).map(k => [k, strings(getJSONArray(lists, k))] as [string, readonly string[]]))
+    } catch (e) {
+      return null
+    }
+  },
+
+  async save(lists: ReadonlyMap<string, readonly string[]>, link: string): Promise<void> {
+    const o: JSONObject = {}
+    lists.forEach((ids, id) => { o[id] = ids.slice() })
+    try { await cacheStore.set('lists', JSON.stringify({ link, lists: o })) } catch (e) { console.warn('ListCache save', e) }
+  },
+
+  clear(): void {
+    cacheStore.delete('lists').catch(() => {})
   },
 }

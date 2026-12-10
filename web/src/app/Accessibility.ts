@@ -100,7 +100,7 @@ Object.defineProperty(AppModel.prototype, 'focusDescription', {
           const items = this.candidateCache
           if (!inRange(this.focusIndex, items)) return 'New channel. Nothing to pick'
           const c = items[this.focusIndex]
-          return `New channel. ${c.name}, ${c.count} ${this.newChannelType === 'series' ? 'episodes' : 'films'}`
+          return `New channel. ${c.name}, ${ChannelBuilder.CandidateKind.countLine(this.newChannelType ?? 'director', c.count)}`
         }
         case 'makeChannel': {
           const e = this.searchSelection
@@ -186,7 +186,7 @@ Object.defineProperty(AppModel.prototype, 'focusDescription', {
       }
       case 'channels': {
         const ch = this.selectedChannel
-        if (ch == null) return 'New channel, From a director, an actor, or one show'
+        if (ch == null) return 'New channel, From a person, a show, a playlist or a collection'
         const head = `Channel ${ch.number} ${ch.name}`
         const watch = '. Play Pause watches it'   // either column
         const field = ChannelField.entries[this.channelFieldIndex] as ChannelField | undefined

@@ -1,7 +1,9 @@
 // Port of android/core GuideGenerator.kt: ChannelBuilder, SeededGenerator, `shuffled(using:)`, GuideGenerator and Holiday.
 // Kotlin overloads get the README's names: `scheduleRange`, `channelsFrom` / `channelsOf`, `nextBelow`. The calendar is the
 // device's time zone (core/Time.ts), so Kotlin's `calendar: ZoneId` parameters are gone.
+import { Duplicates } from './Duplicates'
 import { compareValues, stableSort } from './Lang'
+import type { ListMember } from './MediaServer'
 import {
   Channel, ChannelDefinition, MediaItem, PlayOrder, ProgramStatus, RuleChip, Slot, StableHash, swiftCompare,
 } from './Models'
@@ -234,8 +236,11 @@ function retroName(genre: string, kind: ChannelBuilder.ShelfKind): readonly [str
  * Items matching every chip of the rule, in the sequence the channel's `order` wants
  * (`inOrder`: season/episode then year; `newestFirst`: year descending; `shuffle`: library order, shuffled per day by the scheduler,
  * or on the tape with the shows taking turns when it is episodes of two or more shows).
+ * A playlist or collection chip takes its items from `lists` (the list's library ids, `listItems`), and In order is the
+ * list's own order; the rule's other chips still narrow them.
  */
-function resolve(definition: ChannelDefinition, library: readonly MediaItem[], now: Instant = Time.now()): MediaItem[] {
+function resolve(definition: ChannelDefinition, library: readonly MediaItem[], now: Instant = Time.now(),
+                 lists: ReadonlyMap<string, readonly string[]> = new Map()): MediaItem[] {
   // A marathon whose show's copies were merged under another library's (`Duplicates`) follows it by title.
   // ponytail: a show gone from the library hands its chip to another of the same name, if any; say so if it bites.
   const rule = definition.rule.map(chip => {
@@ -243,10 +248,20 @@ function resolve(definition: ChannelDefinition, library: readonly MediaItem[], n
     const moved = library.find(it => it.seriesTitle === chip.title && it.seriesID != null)?.seriesID
     return moved == null ? chip : RuleChip.series(moved, chip.title)
   })
-  const items = library.filter(item => rule.every(c => matches(c, item, now)))
+  const list = definition.listID
+  let items: MediaItem[]
+  if (list != null) {
+    const byID = new Map<string, MediaItem>()
+    for (const it of library) if (!byID.has(it.id)) byID.set(it.id, it)
+    items = []
+    for (const id of lists.get(list) ?? []) {
+      const item = byID.get(id)
+      if (item != null && rule.every(c => RuleChip.listID(c) != null || matches(c, item, now))) items.push(item)
+    }
+  } else items = library.filter(item => rule.every(c => matches(c, item, now)))
   switch (definition.order) {
     case 'shuffle': return items
-    case 'inOrder': return stableSort(items, episodeOrder)
+    case 'inOrder': return list == null ? stableSort(items, episodeOrder) : items
     case 'newestFirst': return stableSort(items, (a, b) => compareValues(b.year ?? 0, a.year ?? 0) || swiftCompare(b.title, a.title))
   }
 }
@@ -273,6 +288,7 @@ function matches(chip: RuleChip, item: MediaItem, now: Instant = Time.now()): bo
     case 'unwatched': return !item.watched
     case 'favorite': return item.favorite
     case 'holiday': return Holiday.isGroundhogDay(item) || Holiday.entries.some(h => Holiday.has(h, item))
+    case 'playlist': case 'collection': return false   // `resolve` takes a list's items from its table, not by matching
   }
 }
 
@@ -338,21 +354,23 @@ function isFresh(d: ChannelDefinition): boolean {
 
 /**
  * `channelsFrom(definitions, library, now)`, with `fresh` (newly added items not yet in `library`) given to the `isFresh`
- * channels only: every other channel keeps resolving from `library`, so its lineup for the day holds still until the next
- * full load.
+ * channels and to the list channels, whose rows name what they air (a list made of new titles airs them at once): every
+ * other channel keeps resolving from `library`, so its lineup for the day holds still until the next full load.
  */
 function channels(definitions: readonly ChannelDefinition[], library: readonly MediaItem[], fresh: readonly MediaItem[],
-                  now: Instant = Time.now()): Channel[] {
-  if (fresh.length === 0) return channelsFrom(definitions, library, now)
-  return channelsFrom(definitions.filter(d => !isFresh(d)), library, now)
-    .concat(channelsFrom(definitions.filter(isFresh), library.concat(fresh), now))
+                  now: Instant = Time.now(), lists: ReadonlyMap<string, readonly string[]> = new Map()): Channel[] {
+  if (fresh.length === 0) return channelsFrom(definitions, library, now, lists)
+  const wide = (d: ChannelDefinition) => isFresh(d) || d.listID != null
+  return channelsFrom(definitions.filter(d => !wide(d)), library, now, lists)
+    .concat(channelsFrom(definitions.filter(wide), library.concat(fresh), now, lists))
 }
 
 /** Kotlin `channels(definitions, library, now)`: resolve definitions against the library, dropping channels with nothing to air. */
-function channelsFrom(definitions: readonly ChannelDefinition[], library: readonly MediaItem[], now: Instant = Time.now()): Channel[] {
+function channelsFrom(definitions: readonly ChannelDefinition[], library: readonly MediaItem[], now: Instant = Time.now(),
+                      lists: ReadonlyMap<string, readonly string[]> = new Map()): Channel[] {
   const out: Channel[] = []
   for (const d of definitions) {
-    const items = resolve(d, library, now)
+    const items = resolve(d, library, now, lists)
     if (items.length > 0) out.push(new Channel(d, items))
   }
   return out
@@ -374,12 +392,41 @@ function candidates(kind: ChannelBuilder.CandidateKind, library: readonly MediaI
     switch (kind) {
       case 'director': if (item.kind === 'movie') for (const d of item.directors) bump(d, null); break
       case 'actor': if (item.kind === 'movie') for (const a of item.actors) bump(a, null); break
-      case 'series': { const t = item.seriesTitle; if (item.kind === 'episode' && t != null) bump(t, item.seriesID) }
+      case 'series': { const t = item.seriesTitle; if (item.kind === 'episode' && t != null) bump(t, item.seriesID); break }
+      case 'playlist': case 'collection': break   // the server lists them
     }
   }
   const out: ChannelBuilder.Candidate[] = []
   counts.forEach(([id, count], name) => { if (count >= minItems) out.push({ name, id, count }) })
   return stableSort(out, (a, b) => a.count !== b.count ? b.count - a.count : swiftCompare(a.name, b.name))
+}
+
+/**
+ * The library ids a playlist or collection airs, in its order: a member by its id, else by `Duplicates.key` (the copy
+ * the merge kept, maybe another library's); a show as its episodes in order (by its id, else its title). What is not
+ * in the libraries on the air is left out, and nothing airs twice.
+ */
+function listItems(members: readonly ListMember[], library: readonly MediaItem[]): string[] {
+  const byID = new Map<string, MediaItem>(), byKey = new Map<string, MediaItem>()
+  for (const it of library) {
+    if (!byID.has(it.id)) byID.set(it.id, it)
+    const k = Duplicates.key(it)
+    if (k != null && !byKey.has(k)) byKey.set(k, it)
+  }
+  const out: string[] = [], seen = new Set<string>()
+  for (const m of members) {
+    let found: MediaItem[]
+    if (m.kind === 'item') {
+      const k = Duplicates.key(m.item)
+      const it = byID.get(m.item.id) ?? (k == null ? undefined : byKey.get(k))
+      found = it == null ? [] : [it]
+    } else {
+      const byShow = library.filter(it => it.kind === 'episode' && it.seriesID === m.id)
+      found = stableSort(byShow.length > 0 ? byShow : library.filter(it => it.kind === 'episode' && it.seriesTitle === m.title), episodeOrder)
+    }
+    for (const it of found) if (!seen.has(it.id)) { seen.add(it.id); out.push(it.id) }
+  }
+  return out
 }
 
 function decadeTag(genre: string, years: readonly number[]): string {
@@ -393,17 +440,56 @@ function decadeTag(genre: string, years: readonly number[]): string {
 
 export const ChannelBuilder = {
   automaticChannels, retroName, resolve, episodeOrder, matches, mentions, monsterWords, monsterGenres, isFresh,
-  channels, channelsFrom, channelsOf, candidates, decadeTag,
+  channels, channelsFrom, channelsOf, candidates, listItems, decadeTag,
   CandidateKind: {
-    entries: ['director', 'actor', 'series'] as readonly ChannelBuilder.CandidateKind[],
+    entries: ['director', 'actor', 'series', 'playlist', 'collection'] as readonly ChannelBuilder.CandidateKind[],
     rawValue(k: ChannelBuilder.CandidateKind): string {
-      return k === 'director' ? 'Director' : k === 'actor' ? 'Actor' : 'Show marathon'
+      switch (k) {
+        case 'director': return 'Director'
+        case 'actor': return 'Actor'
+        case 'series': return 'Show marathon'
+        case 'playlist': return 'Playlist'
+        case 'collection': return 'Collection'
+      }
+    },
+    /** Listed by the server (`MediaServer.lists`), not counted in the library. */
+    fromServer(k: ChannelBuilder.CandidateKind): boolean { return k === 'playlist' || k === 'collection' },
+    /** The card's line in the picker's first step. */
+    blurb(k: ChannelBuilder.CandidateKind): string {
+      switch (k) {
+        case 'director': return 'One filmmaker, back to back.'
+        case 'actor': return 'Follow one face through your library.'
+        case 'series': return 'One series, every episode in order.'
+        case 'playlist': return 'A playlist from your server, in its order.'
+        case 'collection': return 'A collection from your server, start to finish.'
+      }
+    },
+    /** The second step's title, and the line under it. */
+    pickTitle(k: ChannelBuilder.CandidateKind): string {
+      switch (k) {
+        case 'director': return 'Pick a director'
+        case 'actor': return 'Pick an actor'
+        case 'series': return 'Pick a show'
+        case 'playlist': return 'Pick a playlist'
+        case 'collection': return 'Pick a collection'
+      }
+    },
+    pickLine(k: ChannelBuilder.CandidateKind): string {
+      return k === 'playlist' ? 'The video playlists on your server.'
+        : k === 'collection' ? 'The collections on your server.'
+        : 'Only names with enough in your library to fill an evening are listed.'
+    },
+    /** A card's line in the second step: "12 films in your library", or "12 titles" for a server's list. */
+    countLine(k: ChannelBuilder.CandidateKind, n: number): string {
+      return k === 'series' ? `${n} episodes in your library`
+        : k === 'playlist' || k === 'collection' ? (n === 1 ? '1 title' : `${n} titles`)
+        : `${n} films in your library`
     },
   },
 }
 export namespace ChannelBuilder {
   export type ShelfKind = 'movies' | 'tv' | 'mixed'
-  export type CandidateKind = 'director' | 'actor' | 'series'
+  export type CandidateKind = 'director' | 'actor' | 'series' | 'playlist' | 'collection'
   export interface Candidate {
     readonly name: string
     readonly id: string | null

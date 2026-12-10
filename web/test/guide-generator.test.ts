@@ -642,7 +642,10 @@ test('candidates', () => {
   assert.deepEqual(series.map(it => `${it.name} ${it.count}`), ['Cul-de-Sac Confidential 8', 'Precinct 9 at Nine 8', 'Strip Mall Heroes 8'])
   assert.deepEqual(series.map(it => it.id), ['cds', 'p9', 'smh'])
   assert.ok(directors.every(it => it.id == null))
-  assert.deepEqual(ChannelBuilder.CandidateKind.entries.map(ChannelBuilder.CandidateKind.rawValue), ['Director', 'Actor', 'Show marathon'])
+  assert.deepEqual(ChannelBuilder.CandidateKind.entries.map(ChannelBuilder.CandidateKind.rawValue),
+    ['Director', 'Actor', 'Show marathon', 'Playlist', 'Collection'])
+  // The server lists those two: the library counts none.
+  assert.equal(ChannelBuilder.candidates('playlist', demo).length + ChannelBuilder.candidates('collection', demo).length, 0)
 })
 
 // MARK: Demo server

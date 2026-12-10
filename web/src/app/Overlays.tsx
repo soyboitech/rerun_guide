@@ -167,8 +167,7 @@ export function NewChannelOverlay() {
   // ponytail: 2-row window around the focus (4 rows of 240 don't fit the stage); upgrade: animated row scroll.
   const first = useSticky(Math.max(0, Math.min(Math.trunc(model.focusIndex / 3) - 1, rows - 2)) * 3)
   const kind = model.newChannelType
-  const title = model.newChannelStep !== 1 || kind == null ? 'Build it from…'
-    : kind === 'director' ? 'Pick a director' : kind === 'actor' ? 'Pick an actor' : 'Pick a show'
+  const title = model.newChannelStep !== 1 || kind == null ? 'Build it from…' : ChannelBuilder.CandidateKind.pickTitle(kind)
   const textW = 1440 - 2 * 64
   return (
     <div style={centered}>
@@ -178,7 +177,7 @@ export function NewChannelOverlay() {
         <Column gap={18} style={{ position: 'relative', background: t.panel, borderRadius: t.radius, padding: 64 }}>
           <div style={{ ...natural(t.body(26, 700)), color: t.accent, letterSpacing: t.tracking(0.14) }}>NEW CHANNEL</div>
           <Para text={t.heading(title)} style={{ ...natural(t.heading(76)), color: t.ink, letterSpacing: t.tracking(t.headingTracking), maxWidth: textW }} />
-          <Para text={model.newChannelStep === 1 ? 'Only names with enough in your library to fill an evening are listed.'
+          <Para text={model.newChannelStep === 1 ? ChannelBuilder.CandidateKind.pickLine(kind ?? 'director')
             : 'Rerun Guide finds everything that matches and puts it on a schedule.'}
             style={{ ...natural(t.body(30)), color: t.mute, maxWidth: textW }} />
           <div style={{ position: 'relative', marginTop: 28, alignSelf: 'stretch' }}>
@@ -256,12 +255,10 @@ function NewChannelRows({ first, count, style, row }: { first: number; count: nu
 }
 
 function newChannelCards(model: AppModel): [string, string][] {
-  if (model.newChannelStep === 0) {
-    const desc = ['One filmmaker, back to back.', 'Follow one face through your library.', 'One series, every episode in order.']
-    return ChannelBuilder.CandidateKind.entries.map((k, i): [string, string] => [ChannelBuilder.CandidateKind.rawValue(k), desc[i]])
-  }
-  const unit = model.newChannelType === 'series' ? 'episodes' : 'films'
-  return model.candidateCache.map((c): [string, string] => [c.name, `${c.count} ${unit} in your library`])
+  const k = ChannelBuilder.CandidateKind
+  if (model.newChannelStep === 0) return k.entries.map((kind): [string, string] => [k.rawValue(kind), k.blurb(kind)])
+  const kind = model.newChannelType ?? 'director'
+  return model.candidateCache.map((c): [string, string] => [c.name, k.countLine(kind, c.count)])
 }
 
 function NewChannelCard({ c, focused, attrs }: { c: [string, string]; focused: boolean; attrs: { onClick: (e: MouseEvent) => void } }) {

@@ -4,8 +4,9 @@ import {
   JSONException, JSONObject, arrayOrNull, asArray, asObject, boolOrNull, getBoolean, getInt, getJSONArray, getJSONObject, getString,
   has, intOrNull, lenientDouble, longOrNull, objectOrNull, objects, objectsOrNull, replaceAll, stableSort, stringOrNull, strings, toIntOrNull,
 } from './Lang'
+import { ChannelBuilder } from './GuideGenerator'
 import {
-  ClientDevice, HTTP, MediaServer, MediaServerError, URLRequest, isCancellation, queryString, runCatchingNonCancel,
+  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, URLRequest, isCancellation, queryString, runCatchingNonCancel,
 } from './MediaServer'
 import { LibrarySection, MediaItem, MediaTrack, PlaybackSource, ServerKind, TrackSelection, swiftCompare } from './Models'
 import { Instant } from './Time'
@@ -57,6 +58,9 @@ class Item {
   readonly UserData: { readonly Played: boolean | null; readonly IsFavorite: boolean | null } | null
   /** 0 to 10, films. Emby sends it only when Fields asks for it. */
   readonly CommunityRating: number | null
+  /** A playlist's or collection's size (Jellyfin sends it only when Fields asks for it), and a playlist's "Video" or "Audio". */
+  readonly ChildCount: number | null
+  readonly MediaType: string | null
 
   constructor(o: JSONObject) {
     this.Id = getString(o, 'Id')
@@ -82,6 +86,8 @@ class Item {
     const userData = objectOrNull(o, 'UserData')
     this.UserData = userData == null ? null : { Played: boolOrNull(userData, 'Played'), IsFavorite: boolOrNull(userData, 'IsFavorite') }
     this.CommunityRating = lenientDouble(o, 'CommunityRating')
+    this.ChildCount = intOrNull(o, 'ChildCount')
+    this.MediaType = stringOrNull(o, 'MediaType')
   }
 
   /** Emby writes 7 fractional digits ("2026-02-12T08:00:00.0000000Z"); keep the whole seconds, as the Swift client does. */
@@ -413,6 +419,34 @@ export class JellyfinClient extends MediaServer {
       libraryID: parent, addedAt: i.added, watched: i.UserData?.Played === true,
       rating: isEpisode ? null : i.CommunityRating, favorite: i.UserData?.IsFavorite === true || show?.UserData?.IsFavorite === true,
     })
+  }
+
+  /** Playlists, or collections ("BoxSet"): a music playlist is no channel. These servers keep collections apart from the
+   *  libraries, so `sections` plays no part. */
+  async lists(kind: ChannelBuilder.CandidateKind, sections: readonly LibrarySection[] | null): Promise<ChannelBuilder.Candidate[]> {
+    if (!ChannelBuilder.CandidateKind.fromServer(kind)) return []
+    return (await this.items(kind === 'playlist' ? 'Playlist' : 'BoxSet', 'ChildCount')).filter(i => i.MediaType !== 'Audio')
+      .map(i => ({ name: i.Name ?? 'Untitled', id: i.Id, count: i.ChildCount ?? 0 }))
+  }
+
+  /** In the list's own order: a query of its own, since `items` sorts by name. Only what `listItems` matches on is asked
+   *  for: Emby leaves the year out unless asked, and a film's cut is read from its path. */
+  async members(id: string, kind: ChannelBuilder.CandidateKind): Promise<ListMember[]> {
+    let all: Item[] = []
+    for (;;) {
+      const query: Query = { Fields: 'ProductionYear,Path', StartIndex: `${all.length}`, Limit: '500' }
+      if (kind === 'playlist') query.UserId = this.userID; else query.ParentId = id
+      const p = await HTTP.json(this.request(kind === 'playlist' ? `/Playlists/${id}/Items` : `/Users/${this.userID}/Items`, query), page)
+      all = all.concat(p.Items)
+      if (p.Items.length === 0 || all.length >= p.TotalRecordCount) break
+    }
+    const out: ListMember[] = []
+    for (const i of all) {
+      const item = i.Type === 'Movie' || i.Type === 'Episode' ? this.mediaItem(i, new Map(), null) : null
+      if (item != null) out.push(ListMember.item(item))
+      else if (i.Type === 'Series') out.push(ListMember.show(i.Id, i.Name ?? ''))
+    }
+    return out
   }
 
   /**

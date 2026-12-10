@@ -266,7 +266,10 @@ AppModel.prototype.pressChannels = function (this: AppModel, cmd: RemoteCommand)
       case 'up': case 'down': this.channelMove(cmd === 'down' ? 1 : -1); break
       case 'back': this.go('guide'); break
       case 'right': case 'select':
-        if (idx === 0) { this.overlay = Overlay.newChannel; this.newChannelStep = 0; this.newChannelType = null; this.focusIndex = 0 }
+        if (idx === 0) {
+          this.overlay = Overlay.newChannel; this.newChannelStep = 0; this.newChannelType = null; this.focusIndex = 0
+          this.listAsk += 1; this.listAsking = false
+        }
         else { this.channelColumn = 1; this.channelFieldIndex = 0 }
         break
     }
