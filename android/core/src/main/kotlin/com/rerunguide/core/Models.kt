@@ -211,6 +211,8 @@ sealed interface RuleChip {
     data class keywords(val words: List<String>) : RuleChip
     /** Not watched by the signed-in user (`MediaItem.watched`). */
     data object unwatched : RuleChip
+    /** The signed-in user's favorite (`MediaItem.favorite`). */
+    data object favorite : RuleChip
     /** A film for a holiday (`Holiday`): the holiday channel's rule. Which holiday's films air is the scheduler's pick, day by day. */
     data object holiday : RuleChip
 
@@ -229,6 +231,7 @@ sealed interface RuleChip {
             is anyGenre -> "Genre: " + genres.joinToString(" / ")
             is keywords -> "Mentions: " + words.take(4).joinToString(", ") + (if (words.size > 4) "…" else "")
             unwatched -> "Unwatched"
+            favorite -> "Favorites"
             holiday -> "Nearest holiday"
         }
 
@@ -246,6 +249,7 @@ sealed interface RuleChip {
         is anyGenre -> wrap("anyGenre", JSONObject().put("_0", JSONArray(genres)))
         is keywords -> wrap("keywords", JSONObject().put("_0", JSONArray(words)))
         unwatched -> wrap("unwatched", JSONObject())
+        favorite -> wrap("favorite", JSONObject())
         holiday -> wrap("holiday", JSONObject())
     }
 
@@ -268,6 +272,7 @@ sealed interface RuleChip {
                 "anyGenre" -> anyGenre(v.strings("_0"))
                 "keywords" -> keywords(v.strings("_0"))
                 "unwatched" -> unwatched
+                "favorite" -> favorite
                 "holiday" -> holiday
                 else -> throw org.json.JSONException("RuleChip: unknown case $case")
             }

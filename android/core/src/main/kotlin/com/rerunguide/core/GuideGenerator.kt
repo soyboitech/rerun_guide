@@ -125,6 +125,14 @@ object ChannelBuilder {
         if (Holiday.entries.any { h -> library.count(h::has) >= maxOf(minItems, Holiday.minFilms) }) {
             all.add(def("holiday", "Holiday Special", "Films for the nearest holiday", listOf(RuleChip.holiday)))
         }
+        // Last of all, so they renumber nothing either: the viewer's favorites (`MediaItem.favorite`), films and TV.
+        for ((id, name, tag, rule) in listOf(
+            Lead("favorites:movies", "Viewer’s Choice", "Your favorite films", listOf(RuleChip.favorite, RuleChip.movies), PlayOrder.shuffle),
+            Lead("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", listOf(RuleChip.favorite, RuleChip.tv), PlayOrder.shuffle),
+        )) {
+            val items = library.filter { i -> rule.all { matches(it, i, now) } }
+            if (items.size >= minItems) all.add(def(id, name, tag, rule, order = if (isOneShow(items)) PlayOrder.inOrder else PlayOrder.shuffle))
+        }
         var n = 0
         for (i in all.indices) {
             n = if (i == 0) 2 else n + 1 + (StableHash.fnv1a(all[i].id) % 3u).toInt()
@@ -246,6 +254,7 @@ object ChannelBuilder {
         is RuleChip.anyGenre -> item.genres.any { it in chip.genres }
         is RuleChip.keywords -> mentions(item, chip.words)
         RuleChip.unwatched -> !item.watched
+        RuleChip.favorite -> item.favorite
         RuleChip.holiday -> Holiday.isGroundhogDay(item) || Holiday.entries.any { it.has(item) }
     }
 
@@ -480,10 +489,11 @@ object GuideGenerator {
         RuleChip.holiday !in ch.definition.rule && (ch.order == PlayOrder.inOrder || (ch.order == PlayOrder.shuffle && takesTurns(ch)))
 
     /** Who gives way to whom: In order channels never do, then turns channels, then shuffle and newest first, and last
-     *  the "what's new" channels and any with an Unwatched chip: their items are this device's own finds and the
-     *  signed-in user's watched state, so a new find or a finished film moves nothing before them. */
+     *  the "what's new" channels and any with an Unwatched or a favorite chip: their items are this device's own finds
+     *  and the signed-in user's watched state and favorites, so a new find, a finished film or a new favorite moves
+     *  nothing before them. */
     internal fun tier(ch: Channel): Int =
-        if (ChannelBuilder.isFresh(ch.definition) || RuleChip.unwatched in ch.definition.rule) 3 else if (!isContinuous(ch)) 2
+        if (ChannelBuilder.isFresh(ch.definition) || RuleChip.unwatched in ch.definition.rule || RuleChip.favorite in ch.definition.rule) 3 else if (!isContinuous(ch)) 2
         else if (ch.order == PlayOrder.inOrder) 0 else 1
 
     /** The lineup by (tier, number, id), hidden channels and channel 99 included. What a channel airs can move only the

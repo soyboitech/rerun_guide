@@ -689,6 +689,36 @@ class GuideGeneratorTests {
      * Unwatched airs the films this account hasn't seen, never a watched one or an episode, right after Just Added,
      * once there are `minItems` of them.
      */
+    /** Viewer’s Choice: the viewer's favorites on two channels, films and TV, from 4 items as every automatic channel.
+     *  They come last, after the holiday channel, so no other channel's number moves; one show's episodes play In
+     *  order, and both give way to every other channel, as Unwatched does. */
+    @Test fun testViewersChoice() {
+        val now = instantOf(1_800_000_000.0)
+        fun fav(lib: List<MediaItem>, ids: Set<String>) = lib.map { if (it.id in ids || it.seriesID in ids) it.copy(favorite = true) else it }
+        val base = DemoMediaServer.items + (0 until 4).map {
+            MediaItem(id = "xmas$it", kind = MediaItem.Kind.movie, title = "Film $it", runtime = 5400.0, overview = "Santa Claus is stuck in the chimney.")
+        }
+        val plain = ChannelBuilder.automaticChannels(base, now = now)
+        assertEquals("holiday", plain.last().id)
+        assertEquals(plain.map { it.id }, ChannelBuilder.automaticChannels(fav(base, setOf("m1", "m2", "m3")), now = now).map { it.id })   // 3 is too few
+        val lib = fav(base, setOf("m1", "m2", "m3", "m4", "smh"))
+        val defs = ChannelBuilder.automaticChannels(lib, now = now)
+        assertEquals(listOf("holiday", "favorites:movies", "favorites:tv"), defs.takeLast(3).map { it.id })
+        val before = plain.associate { it.id to it.number }
+        for (d in defs) before[d.id]?.let { assertEquals(d.id, it, d.number) }   // the holiday channel's too
+        val (films, tv) = defs.takeLast(2)
+        assertEquals(listOf("Viewer’s Choice", "Your favorite films", "Viewer’s Choice TV", "Your favorite shows"), listOf(films.name, films.tag, tv.name, tv.tag))
+        assertEquals(listOf(RuleChip.favorite, RuleChip.movies), films.rule); assertEquals(listOf(RuleChip.favorite, RuleChip.tv), tv.rule)
+        assertEquals(listOf(PlayOrder.shuffle, PlayOrder.inOrder), listOf(films.order, tv.order))   // one show's episodes, as a marathon
+        val chans = ChannelBuilder.channels(listOf(films, tv), lib, now)
+        assertEquals(listOf("m1", "m2", "m3", "m4"), chans[0].items.map { it.id }.sorted())
+        assertEquals(8, chans[1].items.size); assertTrue(chans[1].items.all { it.seriesID == "smh" })
+        assertEquals(listOf(3, 3), chans.map { GuideGenerator.tier(it) })
+        assertEquals("Favorites", RuleChip.favorite.label)
+        assertEquals("""{"favorite":{}}""", RuleChip.favorite.toJson().toString())
+        assertEquals(RuleChip.favorite, RuleChip.fromJson(JSONObject("""{"favorite":{}}""")))
+    }
+
     @Test fun testUnwatchedChannel() {
         val now = instantOf(1_800_000_000.0)
         fun film(id: String, watched: Boolean, added: Instant? = null) =

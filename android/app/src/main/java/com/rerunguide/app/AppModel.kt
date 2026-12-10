@@ -607,13 +607,18 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
                     trailerBreaks = e.trailerBreaks ?: d.trailerBreaks, tuneMode = e.tuneMode ?: d.tuneMode,
                 )
             }.toMutableList()
-            // The holiday channel, last of the automatic ones, steps past a custom channel's number as the lineup steps past 99.
-            val i = defs.indexOfFirst { it.id == "holiday" }
-            if (i >= 0 && edits["holiday"]?.number == null) {
-                val taken = custom.map { it.number }.toSet()
-                var n = defs[i].number
-                while (n in taken || n == Channel.scrambledNumber) n += 1
-                defs[i] = defs[i].copy(number = n)
+            // The channels at the end of the automatic lineup (the holiday channel, then Viewer’s Choice) step past a
+            // custom channel's number, and past each other, as the lineup steps past 99.
+            val taken = custom.map { it.number }.toMutableSet()
+            for (id in listOf("holiday", "favorites:movies", "favorites:tv")) {
+                val i = defs.indexOfFirst { it.id == id }
+                if (i < 0) continue
+                if (edits[id]?.number == null) {
+                    var n = defs[i].number
+                    while (n in taken || n == Channel.scrambledNumber) n += 1
+                    defs[i] = defs[i].copy(number = n)
+                }
+                taken.add(defs[i].number)
             }
             val resolved = ChannelBuilder.channels(defs + custom, library, fresh).toMutableList()
             if (library.isNotEmpty()) resolved.add(scrambled(edits[Channel.scrambledID]))   // channel 99 rides along with any real lineup
