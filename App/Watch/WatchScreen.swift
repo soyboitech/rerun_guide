@@ -323,8 +323,11 @@ struct WatchScreen: View {
     /// (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url nil). A trailer
     /// that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them.
     private func load(_ key: LoadKey?, skipSpot: Bool = false, tries: TrailerTries = TrailerTries()) async {
-        // The last stream's stop lands first (`stopWatch`), whichever load put it there; then a load cancelled meanwhile
-        // goes no further, not even to spend the house spot's turn.
+        // The last program's progress report ends first if this is no longer it (`endReport`), and the reports land, then
+        // the last stream's stop (`stopWatch`), whichever load put them there; then a load cancelled meanwhile goes no
+        // further, not even to spend the house spot's turn.
+        model.endReport()
+        if let reports = model.reportTail { await reports.value }
         if let stop = model.watchStop { await stop.value; if model.watchStop == stop { model.watchStop = nil } }
         guard !Task.isCancelled, let key, let ch = model.channel(key.channelID) else { return }
         var result = Loaded(key: key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)

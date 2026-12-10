@@ -8,6 +8,16 @@ final class PlexAddressTests: XCTestCase {
     final class Stub: URLProtocol {
         nonisolated(unsafe) static var routes: [String: String] = [:]
         nonisolated(unsafe) static var seen: [URLRequest] = []
+        /// `seen`'s bodies, in step: URLSession hands a body over as a stream.
+        nonisolated(unsafe) static var bodies: [Data] = []
+        static func body(of r: URLRequest) -> Data {
+            if let d = r.httpBody { return d }
+            guard let s = r.httpBodyStream else { return Data() }
+            s.open(); defer { s.close() }
+            var d = Data(), buf = [UInt8](repeating: 0, count: 4096)
+            while case let n = s.read(&buf, maxLength: buf.count), n > 0 { d.append(buf, count: n) }
+            return d
+        }
         /// Answers given in turn for "host/path" (the last one again and again), ahead of `routes`; and a wait before the
         /// answer for "host/path".
         nonisolated(unsafe) static var turns: [String: [String]] = [:]
@@ -21,7 +31,7 @@ final class PlexAddressTests: XCTestCase {
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func stopLoading() {}
         override func startLoading() {
-            Self.seen.append(request)
+            Self.seen.append(request); Self.bodies.append(Self.body(of: request))
             let page = request.value(forHTTPHeaderField: "X-Plex-Container-Start").map { "#" + $0 } ?? ""
             let key = "\(request.url?.host ?? "")\(request.url?.path ?? "")"
             guard let url = request.url, let body = Self.turn(key) ?? Self.routes[key + page] ?? Self.routes[key] else {

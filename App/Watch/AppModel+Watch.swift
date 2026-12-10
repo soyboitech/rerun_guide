@@ -204,9 +204,15 @@ extension AppModel {
             pauseArtAt = nil   // held, not paused by the viewer: no art behind the Home screen
         } else if playback?.mode == .live, playback?.markDue == false { playback?.fromStart = false }   // a caught-up start-over rejoins live on the way back: no longer from the beginning
         cancelTimer("seek"); closeEntry()   // a typed number doesn't tune behind the Home screen
+        // A program held for the Home screen says paused, once, and its reports go on when the app comes back: a trip to
+        // the Home screen is not a new play. One that is live again by now isn't held: its report ends here. So does one
+        // past the 90 % mark: on Plex only its stop counts it (left paused, it was not counted in 12 minutes, measured).
+        endReport(force: reporting?.marked == true)
+        if var r = reporting, !r.paused, let info = watchInfo() { r.position = info.position; r.paused = true; r.sent = .now; reporting = r; send(.paused, r) }
         guard let server else { return }
-        let task = BackgroundTask.begin("stop-streams")   // the app is suspended in seconds; finish the two requests first
-        Task { await server.stopPlayback(session: "watch"); await server.stopPlayback(session: "preview"); task.end() }
+        let task = BackgroundTask.begin("stop-streams")   // the app is suspended in seconds; finish the requests first
+        let reports = reportTail
+        Task { await server.stopPlayback(session: "watch"); await server.stopPlayback(session: "preview"); await reports?.value; task.end() }
         // A plain-http Plex link may come back on another network, where the guide's artwork and preview would carry the
         // token before the return's pick finishes. Dropped now, that pick rebuilds it once its address checks out.
         if plainHTTPLink { self.server = nil }
@@ -220,7 +226,8 @@ extension AppModel {
 
     /// The player went into picture in picture (iPhone, iPad: Home while it plays) or out of it. The app is away meanwhile
     /// (and may sleep through a network change while the window is paused): a plain-http link's client goes, as in
-    /// `enteredBackground` (the window plays on: past start.m3u8 its requests carry no token), and address picks wait.
+    /// `enteredBackground` (the window plays on: past start.m3u8 its requests carry no token), its progress report ended
+    /// first (no later report could reach the link), and address picks wait.
     /// Closed while the app is still away, its stream stops as on any other way out (a plain-http link's server can't be
     /// asked to: it ends the stream once nothing pulls it). Brought back paused (the window's own
     /// pause, behind the clock), or after a call stopped it in the window, or on a plain-http link, it comes back as from
@@ -234,7 +241,7 @@ extension AppModel {
             // a second) ends here. Left held, it would last as long as the window, and end by starting the program again
             // where the call came in.
             if var pb = playback, pb.held { pb.held = false; pb.paused = false; pb.startedAt = .now; playback = pb; followEndOfProgram() }
-            if plainHTTPLink { server = nil }
+            if plainHTTPLink { endReport(force: true); server = nil }
             return
         }
         guard was else { return }
@@ -634,6 +641,7 @@ extension AppModel {
     /// The prototype's onTick: a started-over program that has caught up (`watchInfo`) goes back to live. Also marks a
     /// program started from its beginning watched on the server once it has played to 90%.
     func watchTick(at now: Date = .now) {
+        defer { reportTick(at: now) }   // after the 90 % mark below, on every way out of the tick
         guard screen == .watch, var pb = playback, let info = watchInfo(at: now) else { return }
         // The sleep timer, before the caught-up rule below so nothing overwrites its pause in the same tick. Behind the
         // Home screen the tick may still run (Android, the web): the deadline waits for the return.
@@ -659,6 +667,7 @@ extension AppModel {
         // none, or under the second a tick takes to see one) is its own program again at another place under the same
         // load key: the stream is asked to move.
         if pb.mode == .start, info.live, !info.isBreak, !backgrounded {
+            endReport()   // while the playback still says where its program got to
             if info.slot == pb.slot, info.slot.duration - info.slot.item.runtime < 1 { tunes += 1 }
             pb = Playback(channelID: pb.channelID, mode: .live, programStart: info.slot.start, slot: info.slot)
             playback = pb
@@ -674,11 +683,75 @@ extension AppModel {
             if let server {
                 playback?.fromStart = false
                 let item = info.slot.item
-                Task { do { try await server.markWatched(item) } catch { print("markWatched:", error) } }
+                // A report on this program carries the whole length in its stop from here, one that ends in this very
+                // tick too (a skip to the live edge). Plex counts a viewing itself when that stop comes past 90 % (measured
+                // on PMS 1.43): with this mark too, twice.
+                let reported = reporting?.channelID == info.channel.id && reporting?.slot == info.slot
+                if reported { reporting?.marked = true }
+                if server.kind != .plex || !reported {
+                    Task { do { try await server.markWatched(item) } catch { print("markWatched:", error) } }
+                }
             } else if !pb.markDue { playback?.markDue = true }
         }
     }
+
+    /// Progress reports for a program started from its beginning (Start over, Watch now, the guide's Play, the "Start
+    /// from the beginning" tune mode), as the servers' own apps send them, so the server's Continue Watching keeps its
+    /// place. Live viewing is never reported. Nothing goes out before the program has played 5 % of its length (30 s
+    /// at least), so channel surfing leaves no marks; then the start, while it plays (a start can't say paused), where it
+    /// is every 10 s while it plays and at once on a pause or a play, and the stop (`endReport`). One report per viewing
+    /// (`reportedSlot`). Nothing while paused (on Jellyfin each report keeps a paused transcode alive) nor behind the
+    /// Home screen, where the tick may still run (Android, the web).
+    private func reportTick(at now: Date) {
+        endReport()
+        guard screen == .watch, !backgrounded, let pb = playback, let info = watchInfo(at: now) else { return }
+        if var r = reporting {
+            r.position = info.position
+            if r.paused != pb.paused || !pb.paused && now.timeIntervalSince(r.sent) >= 10 {
+                r.paused = pb.paused; r.sent = now; send(pb.paused ? .paused : .playing, r)
+            }
+            reporting = r; reportedSlot = r.slot   // a Start over before the mark keeps it: still this viewing's
+        } else if pb.fromStart, !pb.paused, info.slot == pb.slot, reportedSlot != info.slot, !info.live, !info.isBreak,
+                  !info.channel.isScrambled, server != nil, info.position >= max(30, 0.05 * info.slot.item.runtime) {
+            let r = ProgressReport(channelID: info.channel.id, slot: info.slot, position: info.position, paused: false, sent: now)
+            reporting = r; reportedSlot = r.slot; send(.start, r)
+        }
+    }
+
+    /// Ends the progress report once what is tuned is no longer its program from the beginning: another channel or
+    /// program, its break, live again (Back to live, Watch live, a skip to the live edge, caught up), or the player gone
+    /// (`force`: `stopWatch`, and a plain-http link going with picture in picture; a viewing that goes on, under a
+    /// screen made again, then has a report of its own). Start over, a pause and the other skips keep it; Start over past
+    /// the app's own 90 % mark ends it, so the viewing to the mark counts, and the new one has a report of its own. The
+    /// stop says where the program is while it is still the playback, up to its end, so a missed tick leaves no old
+    /// place; else where it was at the last tick, so the last place before it went live. Once the mark has fired, it
+    /// says its whole length, so a server keeps no place in a program the app has just marked watched. Runs first thing
+    /// in every load, on the way Home, in the tick (a skip seeks inside the stream: no load) and as a caught-up program
+    /// goes live.
+    func endReport(force: Bool = false) {
+        guard let r = reporting else { return }
+        if !force, screen == .watch, let info = watchInfo(), info.channel.id == r.channelID, info.slot == r.slot, !info.isBreak, !info.live,
+           !r.marked || playback?.fromStart != true { return }
+        reporting = nil
+        if force { reportedSlot = nil }
+        var at = r.position
+        if let pb = playback, pb.mode == .start, pb.channelID == r.channelID, pb.slot == r.slot {
+            at = min(pb.offset + (pb.paused ? 0 : Date.now.timeIntervalSince(pb.startedAt)), r.slot.item.runtime)
+        }
+        send(.stop, r, at: r.marked ? r.slot.item.runtime : at)
+    }
+
+    /// Puts a report on the chain: it goes once the one before it is done. A cancelled load can't cut it short.
+    private func send(_ event: PlaybackReport, _ r: ProgressReport, at position: TimeInterval? = nil) {
+        guard let server else { return }
+        let before = reportTail, item = r.slot.item, at = position ?? r.position
+        reportTail = Task { await before?.value; await server.report(event, item: item, position: at, session: "watch") }
+    }
 }
+
+/// A progress report under way (`AppModel.reportTick`): its program's channel and slot; where it was at the last tick;
+/// whether the app's 90 % mark has fired (`watchTick` says so); whether the last report said paused, and when it went.
+struct ProgressReport { let channelID: String; let slot: Slot; var position: TimeInterval; var marked = false; var paused: Bool; var sent: Date }
 
 /// The banner's open Audio or Subtitles list: which, and the row the remote is on.
 struct TrackMenu: Equatable { let kind: MediaTrack.Kind; var focus: Int }

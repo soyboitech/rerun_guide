@@ -16,9 +16,15 @@ public final class JellyfinClient: MediaServer, Sendable {
 
     /// `session` label → PlaySessionId of the transcode last started for it, so the next load (or stopPlayback) can kill it.
     private let sessions = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
-    /// MediaSources[0].Id per item, filled by `tracks(for:)`. Emby (verified on 4.10) only honours AudioStreamIndex /
-    /// SubtitleStreamIndex when the PlaybackInfo query also names the MediaSourceId; Jellyfin doesn't mind it.
+    /// MediaSources[0].Id per item, filled by `tracks(for:)` and by each stream made. Emby (verified on 4.10) only honours
+    /// AudioStreamIndex / SubtitleStreamIndex when the PlaybackInfo query also names the MediaSourceId; Jellyfin doesn't
+    /// mind it. Progress reports name it too.
     private let sourceIDs = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+    /// The audio and subtitle stream indices that play, per item, for its progress reports: those the stream was asked
+    /// with, else the source's defaults for this account (subtitle -1: none). Kept apart from `sessions`, which a
+    /// reload or Home clears while the reports go on.
+    private let played = OSAllocatedUnfairLock<[String: Played]>(initialState: [:])
+    private struct Played: Sendable { let audio: Int?; let subtitle: Int }
 
     public init(baseURL: URL, token: String, userID: String, deviceID: String, kind: ServerKind, serverName: String = "", maxBitrateKbps: Int = 0) {
         self.maxBitrateKbps = maxBitrateKbps
@@ -358,6 +364,30 @@ public final class JellyfinClient: MediaServer, Sendable {
         _ = try? await HTTP.data(stop)
     }
 
+    /// POST /Sessions/Playing, …/Progress and …/Stopped, as both servers' own apps send them. Start and progress name the
+    /// play session and the audio and subtitle that play: Jellyfin (up to 10.11) stores a report's two indices as the
+    /// account's choice for the item, a missing one included. The stop names no play session: Jellyfin would end its
+    /// transcode, and the app stops its own streams.
+    public func report(_ event: PlaybackReport, item: MediaItem, position: TimeInterval, session: String) async {
+        var o: [String: Any] = ["ItemId": item.id, "PositionTicks": Int64(position * 10_000_000)]
+        if let sid = sourceIDs.withLock({ $0[item.id] }) { o["MediaSourceId"] = sid }
+        if event != .stop {
+            if let play = sessions.withLock({ $0[session] }) { o["PlaySessionId"] = play }
+            let p = played.withLock { $0[item.id] }
+            if let a = p?.audio { o["AudioStreamIndex"] = a }
+            o["SubtitleStreamIndex"] = p?.subtitle ?? -1
+        }
+        if event == .playing || event == .paused { o["IsPaused"] = event == .paused; o["EventName"] = event == .paused ? "Pause" : "TimeUpdate" }
+        let path = switch event {
+        case .start: "/Sessions/Playing"
+        case .playing, .paused: "/Sessions/Playing/Progress"
+        case .stop: "/Sessions/Playing/Stopped"
+        }
+        var r = request(path, method: "POST", body: try? JSONSerialization.data(withJSONObject: o, options: .sortedKeys))
+        r.timeoutInterval = 5
+        _ = try? await HTTP.data(r)
+    }
+
     /// Both servers' "mark played" for this user: POST /Users/{id}/PlayedItems/{item}.
     public func markWatched(_ item: MediaItem) async throws {
         _ = try await HTTP.data(request("/Users/\(userID)/PlayedItems/\(item.id)", method: "POST"))
@@ -365,7 +395,10 @@ public final class JellyfinClient: MediaServer, Sendable {
 
     private func playbackSource(itemID: String, startingAt offset: TimeInterval, session: String, tracks: TrackSelection = TrackSelection()) async throws -> PlaybackSource {
         struct Stream: Decodable { let `Type`: String?; let Codec: String? }
-        struct Source: Decodable { let Id: String; let SupportsDirectPlay: Bool?; let SupportsDirectStream: Bool?; let TranscodingUrl: String?; let MediaStreams: [Stream]? }
+        struct Source: Decodable {
+            let Id: String; let SupportsDirectPlay: Bool?; let SupportsDirectStream: Bool?; let TranscodingUrl: String?; let MediaStreams: [Stream]?
+            let DefaultAudioStreamIndex: Int?; let DefaultSubtitleStreamIndex: Int?
+        }
         struct Info: Decodable { let MediaSources: [Source]?; let PlaySessionId: String?; let ErrorCode: String? }
         await stopPlayback(session: session)   // a reload replaces this purpose's transcode instead of adding one
         // 0 = original, sent as 120 Mbps (no real cap). ponytail: the muted 788-px guide preview is capped at 4 Mbps
@@ -412,6 +445,14 @@ public final class JellyfinClient: MediaServer, Sendable {
         sessions.withLock { $0[session] = play }
         if let why = Self.refusal(info.ErrorCode) { throw MediaServerError.refused(why) }
         guard let src = info.MediaSources?.first else { throw MediaServerError.invalidResponse("no MediaSources for \(itemID)") }
+        let subtitle: Int
+        switch tracks.subtitle {
+        case .track(let id): subtitle = Int(id) ?? -1
+        case .off: subtitle = -1
+        case .auto: subtitle = src.DefaultSubtitleStreamIndex ?? -1
+        }
+        sourceIDs.withLock { $0[itemID] = src.Id }
+        played.withLock { $0[itemID] = Played(audio: tracks.audioID.flatMap(Int.init) ?? src.DefaultAudioStreamIndex, subtitle: subtitle) }
         // An audio pick turns direct play off, and for a file that needs nothing done (an mp4 with its one AAC track) Emby
         // then answers "direct stream" with no TranscodingUrl: play the file as it is.
         // ponytail: a non-default audio pick on such a file plays its default audio; send it to HLS if that ever matters.

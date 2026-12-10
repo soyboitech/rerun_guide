@@ -43,6 +43,10 @@ public protocol MediaServer: Sendable {
     /// Marks `item` (an episode itself, not its show) watched for the signed-in user, as the server's own "mark as
     /// watched" does. No-op for the demo.
     func markWatched(_ item: MediaItem) async throws
+    /// Tells the server where the viewer is in `item`, as its own apps do, so its Continue Watching keeps the place
+    /// (`AppModel.reportTick`: a program started from its beginning). `session`: the stream's label, as in
+    /// `playbackSource`. Best effort, given up after 5 s. No-op for the demo.
+    func report(_ event: PlaybackReport, item: MediaItem, position: TimeInterval, session: String) async
     /// Absolute, authenticated URL for a server-relative artwork path, or nil.
     func artworkURL(path: String?) -> URL?
     /// The server's playlists or collections (`kind`; every other kind has none), for the New channel picker: each one's
@@ -51,6 +55,9 @@ public protocol MediaServer: Sendable {
     /// What a playlist or collection holds, in its order (`ChannelBuilder.listItems` finds it in the library).
     func members(of id: String, _ kind: ChannelBuilder.CandidateKind) async throws -> [ListMember]
 }
+
+/// A progress report (`MediaServer.report`): the program started, is at a place playing or paused, or was left.
+public enum PlaybackReport: Sendable { case start, playing, paused, stop }
 
 /// One entry of a playlist or collection as the server lists it: a film or an episode, or a whole show (a Plex collection
 /// can hold shows).
@@ -68,6 +75,7 @@ public extension MediaServer {
     }
     func stopPlayback(session: String) async {}
     func markWatched(_ item: MediaItem) async throws {}
+    func report(_ event: PlaybackReport, item: MediaItem, position: TimeInterval, session: String) async {}
     func lists(_ kind: ChannelBuilder.CandidateKind, in sections: [LibrarySection]?) async throws -> [ChannelBuilder.Candidate] { [] }
     func members(of id: String, _ kind: ChannelBuilder.CandidateKind) async throws -> [ListMember] { [] }
     /// Wide art for the preview window, falling back to the poster.

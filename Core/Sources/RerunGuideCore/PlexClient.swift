@@ -644,6 +644,19 @@ public final class PlexClient: MediaServer, Sendable {
         _ = try? await HTTP.data(stop)
     }
 
+    /// Plex's own `/:/timeline`, as its apps send it while a program plays: the item, its state, the place and the length
+    /// in ms. `X-Plex-Session-Identifier` is the transcode's own session, so if a stop ever ends a stream, it is this one.
+    public func report(_ event: PlaybackReport, item: MediaItem, position: TimeInterval, session: String) async {
+        let state = switch event { case .start, .playing: "playing"; case .paused: "paused"; case .stop: "stopped" }
+        var r = request("/:/timeline", query: [
+            ("ratingKey", item.id), ("key", "/library/metadata/\(item.id)"), ("identifier", "com.plexapp.plugins.library"),
+            ("state", state), ("time", "\(Int(position * 1000))"), ("duration", "\(Int(item.runtime * 1000))"),
+        ].map { URLQueryItem(name: $0, value: $1) })
+        r.setValue("\(clientID)-\(session)", forHTTPHeaderField: "X-Plex-Session-Identifier")
+        r.timeoutInterval = 5
+        _ = try? await HTTP.data(r)
+    }
+
     /// Plex's own "mark as played": PUT /:/scrobble, keyed by the item's ratingKey.
     public func markWatched(_ item: MediaItem) async throws {
         var put = request("/:/scrobble", query: [URLQueryItem(name: "identifier", value: "com.plexapp.plugins.library"),
