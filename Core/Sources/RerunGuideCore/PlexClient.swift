@@ -550,7 +550,8 @@ public final class PlexClient: MediaServer, Sendable {
                 title = names.contains { t.localizedCaseInsensitiveContains($0) } ? t : d.localizedCaseInsensitiveContains(t) ? d : "\(t) · \(d)"
             }
             return MediaTrack(id: String(s.id), kind: kind, language: s.languageCode, title: title,
-                              isDefault: s.default ?? false, isForced: s.forced ?? false, isHearingImpaired: s.hearingImpaired ?? false)
+                              isDefault: s.default ?? false, isForced: s.forced ?? false, isHearingImpaired: s.hearingImpaired ?? false,
+                              isSelected: s.selected ?? false)
         }
     }
 

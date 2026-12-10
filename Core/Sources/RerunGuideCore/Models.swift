@@ -325,10 +325,14 @@ public struct MediaTrack: Identifiable, Hashable, Sendable {
     public let isForced: Bool
     /// SDH (subtitles for the deaf and hard of hearing): the server's flag, or "SDH" as a word in a subtitle's title.
     public let isHearingImpaired: Bool
+    /// The one the server plays for this account when nothing is asked: Plex's selected stream, Emby and Jellyfin's
+    /// default audio for the account (`DefaultAudioStreamIndex`), which need not be the file's default.
+    public let isSelected: Bool
 
     public init(id: String, kind: Kind, language: String?, title: String, isDefault: Bool = false, isForced: Bool = false,
-                isHearingImpaired: Bool = false) {
+                isHearingImpaired: Bool = false, isSelected: Bool = false) {
         self.id = id; self.kind = kind; self.language = language; self.title = title; self.isDefault = isDefault; self.isForced = isForced
+        self.isSelected = isSelected
         self.isHearingImpaired = isHearingImpaired
             || kind == .subtitle && title.range(of: #"\bSDH\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
@@ -372,41 +376,61 @@ public struct TrackSelection: Hashable, Sendable {
     public init(audioID: String? = nil, subtitle: Subtitle = .auto) { self.audioID = audioID; self.subtitle = subtitle }
     public var isDefault: Bool { audioID == nil && subtitle == .auto }
 
-    /// The Settings preferences matched against an item's tracks. `subtitleMode` "off" / "on" / anything else = "Forced
-    /// only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice), Emby/Jellyfin get
-    /// the forced track asked for by index, or none, so the server account's subtitle preference never decides. A forced
-    /// track counts only in `subtitleLanguage`, else `deviceLanguage`, else the language of the audio that will play
-    /// (picked, else the item's default); a foreign forced track is never shown. `captions` (the device's closed
-    /// captions are always on) makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without subtitle
-    /// tracks = server default.
-    /// Audio in `audioLanguage` is a main track, the server's default first, never a commentary or a description; none
-    /// = server default. `audioDescription` (the device asks for audio descriptions) takes a description track first, in
-    /// `audioLanguage` or else the language of the item's default track.
+    /// The Settings preferences matched against an item's tracks. `subtitleMode` "off" / "on" / "foreign" / anything else
+    /// = "Forced only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice),
+    /// Emby/Jellyfin get the forced track asked for by index, or none, so the server account's subtitle preference never
+    /// decides. A forced track counts only in `subtitleLanguage`, else one of `deviceLanguages` in their order, else the
+    /// language of the audio that will play; a foreign forced track is never shown. "foreign" is "on" while the audio that
+    /// will play is in a known language that is neither `subtitleLanguage` nor one of `deviceLanguages` (`audioLanguage`
+    /// is a taste, not a language understood), with a full track in the first of those languages that has one, the one
+    /// not for the hard of hearing first; with none, or with audio the viewer understands, it is Forced only. The audio
+    /// that will play: `pickedAudio` (the banner's), else the one picked below, else the one the server plays for this
+    /// account (`isSelected`), else the default, else the first. `captions` (the device's closed captions are always on)
+    /// makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without subtitle tracks = server default.
+    /// Audio: `pickedAudio`; else in `audioLanguage` a main track, the server's default first, never a commentary or a
+    /// description; with none of those, on Emby/Jellyfin the account's own track when it isn't the file's default (a file played
+    /// directly would play its default, whatever the account chose); none = server default. `audioDescription` (the
+    /// device asks for audio descriptions) takes a description track first, in `audioLanguage` or else the language of
+    /// the track the server plays.
     public static func preferred(for tracks: [MediaTrack], server: ServerKind?, audioLanguage: String?,
-                                 subtitleMode: String, subtitleLanguage: String, deviceLanguage: String? = nil,
-                                 captions: Bool = false, audioDescription: Bool = false) -> TrackSelection {
+                                 subtitleMode: String, subtitleLanguage: String, deviceLanguages: [String] = [],
+                                 captions: Bool = false, audioDescription: Bool = false, pickedAudio: String? = nil) -> TrackSelection {
         var sel = TrackSelection()
         let audio = tracks.filter { $0.kind == .audio }
-        let spoken = audio.filter { MediaTrack.sameLanguage($0.language, audioLanguage ?? (audio.first(where: \.isDefault) ?? audio.first)?.language) }
-        if audioDescription, let d = spoken.first(where: \.isDescription) { sel.audioID = d.id }
+        let served = audio.first(where: \.isSelected) ?? audio.first(where: \.isDefault) ?? audio.first
+        let spoken = audio.filter { MediaTrack.sameLanguage($0.language, audioLanguage ?? served?.language) }
+        if let pickedAudio { sel.audioID = pickedAudio }
+        else if audioDescription, let d = spoken.first(where: \.isDescription) { sel.audioID = d.id }
         else if audioLanguage != nil {
             let main = spoken.filter { !$0.isCommentary && !$0.isDescription }
             sel.audioID = (main.first(where: \.isDefault) ?? main.first)?.id
         }
+        if sel.audioID == nil, server == .emby || server == .jellyfin, let s = served, s.isSelected, !s.isDefault { sel.audioID = s.id }
+        let playing = audio.first { $0.id == sel.audioID } ?? served
         let subs = tracks.filter { $0.kind == .subtitle }
-        switch captions ? "on" : subtitleMode {
+        let languages = [subtitleLanguage] + deviceLanguages
+        let understood = playing?.language.map { l in MediaTrack.terminology(l) == nil || languages.contains { MediaTrack.sameLanguage($0, l) } } ?? true
+        switch captions ? "on" : subtitleMode == "foreign" && understood ? "forced" : subtitleMode {
         case "off": sel.subtitle = .off
         case "on":
-            // The chosen language if the program has it (its SDH track first for captions), else any full subtitle track;
-            // forced-only tracks last.
-            let full = subs.filter { MediaTrack.sameLanguage($0.language, subtitleLanguage) && !$0.isForced }
-            let pick = (captions ? full.first(where: \.isHearingImpaired) : nil) ?? full.first ?? subs.first { !$0.isForced } ?? subs.first
+            // The chosen language if the program has it (its SDH track first for captions), else the device's next language
+            // that it has, else any full subtitle track; forced-only tracks last.
+            let pick = languages.lazy.compactMap { lang in
+                let full = subs.filter { MediaTrack.sameLanguage($0.language, lang) && !$0.isForced }
+                return (captions ? full.first(where: \.isHearingImpaired) : nil) ?? full.first
+            }.first ?? subs.first { !$0.isForced } ?? subs.first
             if let pick { sel.subtitle = .track(pick.id) }
+        case "foreign":
+            let pick = languages.lazy.compactMap { lang in
+                let full = subs.filter { MediaTrack.sameLanguage($0.language, lang) && !$0.isForced }
+                return full.first { !$0.isHearingImpaired } ?? full.first
+            }.first
+            if let pick { sel.subtitle = .track(pick.id); break }
+            fallthrough   // none in a language of the viewer's: Forced only
         default:
             guard server == .emby || server == .jellyfin else { break }
             let forced = subs.filter(\.isForced)
-            let playing = audio.first { $0.id == sel.audioID } ?? audio.first(where: \.isDefault) ?? audio.first
-            let pick = [subtitleLanguage, deviceLanguage, playing?.language].lazy
+            let pick = (languages.map { $0 as String? } + [playing?.language]).lazy
                 .compactMap { lang in forced.first { MediaTrack.sameLanguage($0.language, lang) } }.first
             sel.subtitle = pick.map { .track($0.id) } ?? .off
         }

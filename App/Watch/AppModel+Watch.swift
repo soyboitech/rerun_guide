@@ -507,7 +507,7 @@ extension AppModel {
         guard let item = watchInfo()?.slot.item else { return [] }
         let tracks = playbackTracks.filter { $0.kind == kind }, sel = trackSelection(for: playbackTracks, itemID: item.id)
         if kind == .audio {
-            let on = tracks.firstIndex { $0.id == sel.audioID } ?? tracks.firstIndex(where: \.isDefault) ?? 0
+            let on = tracks.firstIndex { $0.id == sel.audioID } ?? tracks.firstIndex(where: \.isSelected) ?? tracks.firstIndex(where: \.isDefault) ?? 0
             return tracks.enumerated().map { i, t in (Self.trackName(t, among: tracks), i == on, { $0.audioID = t.id }) }
         }
         guard !tracks.isEmpty else { return [] }
@@ -549,12 +549,21 @@ extension AppModel {
     /// Per-program override from the banner: the player reloads at the current position with the new tracks.
     /// The override holds for that program only (`itemID`, default the one on now). A subtitle the viewer changes is
     /// theirs from then on (`bySettings` cleared: on Plex it stays on the film, as in Plex's own apps); the subtitle
-    /// retry's Off (`viewer` false) keeps whose choice it was.
+    /// retry's Off (`viewer` false) keeps whose choice it was. Either one sets `subtitleSet`. Until then an Audio pick
+    /// takes the subtitle the Settings give for the audio just picked (Foreign language: the dub turns them off, the
+    /// original on again). On Plex, where the Settings' answer would be the film's selected subtitle, that is the track
+    /// being left (or one the account chose for itself), so it is Off instead.
     private func setTracks(itemID: String? = nil, viewer: Bool = true, _ change: (inout TrackSelection) -> Void) {
         guard playback != nil, let id = itemID ?? watchInfo()?.slot.item.id else { return }
-        var sel = trackSelection(for: playbackTracks, itemID: id); let was = sel.subtitle; change(&sel)
-        if viewer, sel.subtitle != was { sel.bySettings = false }
-        playback?.tracks = .init(itemID: id, selection: sel); tunes += 1
+        var sel = trackSelection(for: playbackTracks, itemID: id); let was = sel; change(&sel)
+        var set = playback?.tracks.map { $0.itemID == id && $0.subtitleSet } ?? false
+        if sel.subtitle != was.subtitle { set = true; if viewer { sel.bySettings = false } }
+        else if sel.audioID != was.audioID, !set {
+            var next = settingsTracks(for: playbackTracks, pickedAudio: sel.audioID).subtitle
+            if server?.kind == .plex, next == .auto, case .track = was.subtitle { next = .off }
+            sel.subtitle = next
+        }
+        playback?.tracks = .init(itemID: id, selection: sel, subtitleSet: set); tunes += 1
     }
 
     /// Program `itemID`, asked for with a subtitle, didn't start: reload it at the same position with subtitles off.

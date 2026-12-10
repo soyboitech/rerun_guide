@@ -120,8 +120,8 @@ extension AppModel {
             SettingsRow(key: .quality, label: "Streaming quality", value: s.maxBitrateKbps == 0 ? "Original" : "\(s.maxBitrateKbps / 1000) Mbps", desc: "Caps the stream the server sends. Lower it for remote servers or a slow connection."),
             SettingsRow(key: .match, label: "Match frame rate and HDR", value: on(s.matchContent), desc: "Switches the TV to each program’s own frame rate and dynamic range when it starts, if Match Content is on in the Apple TV’s Settings › Video and Audio. The picture goes black for a few seconds at each switch, and once more on the way back to the guide."),
             SettingsRow(key: .audio, label: "Audio language", value: MediaTrack.languageName(s.audioLanguage) ?? "Default", desc: "Picks this language’s audio track when a program has one. Otherwise the server’s default plays. Takes effect on the next program."),
-            SettingsRow(key: .subs, label: "Subtitles", value: Self.captionsAlwaysOn ? "On (Accessibility)" : ["off": "Off", "on": "On"][s.subtitleMode] ?? "Forced only", desc: "On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all. Closed captions turned on in this " + Platform.device + "’s Accessibility settings turn them on for every program, SDH first."),
-            SettingsRow(key: .subLang, label: "Subtitle language", value: MediaTrack.languageName(s.subtitleLanguage) ?? "Device language (\(MediaTrack.languageName(Self.deviceLanguage) ?? "English"))", desc: "Which subtitles to show when they’re on. If a program doesn’t have this language, the first full subtitle track plays instead."),
+            SettingsRow(key: .subs, label: "Subtitles", value: Self.captionsAlwaysOn ? "On (Accessibility)" : ["off": "Off", "on": "On", "foreign": "Foreign language"][s.subtitleMode] ?? "Forced only", desc: "Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Foreign language adds full subtitles when the audio is not in a language of yours. On shows them for every program that has them, in the language below. Off hides them all. Closed captions turned on in this " + Platform.device + "’s Accessibility settings turn them on for every program, SDH first."),
+            SettingsRow(key: .subLang, label: "Subtitle language", value: MediaTrack.languageName(s.subtitleLanguage) ?? "Device language (\(MediaTrack.languageName(Self.deviceLanguage) ?? "English"))", desc: "Which subtitles to show when they’re on. A program without this language gets them in the first of this \(Platform.device)’s languages that it has. Under On, with none of those, its first full subtitle track plays."),
             .head("Profiles"),
             SettingsRow(key: .profile, label: "Who’s watching", value: p.name, desc: "Each profile keeps its own lineup of channels."),
             .head("Library"),
@@ -158,7 +158,7 @@ extension AppModel {
         case .audio: settings.audioLanguage = Self.next(in: [nil] + Self.languages, after: settings.audioLanguage)   // `settings` saves on set
         case .subs:   // the device's closed captions win over the mode (`trackSelection`), which is kept for when they're off
             if Self.captionsAlwaysOn { toast("Closed captions are on in this \(Platform.device)’s Accessibility settings."); return }
-            settings.subtitleMode = Self.next(in: ["forced", "on", "off"], after: settings.subtitleMode)
+            settings.subtitleMode = Self.next(in: ["forced", "foreign", "on", "off"], after: settings.subtitleMode)
         case .subLang: settings.subtitleLanguage = Self.next(in: [nil] + Self.languages, after: settings.subtitleLanguage)
         case .profile:
             let i = persisted.profiles.firstIndex { $0.id == persisted.currentProfileID } ?? 0

@@ -128,7 +128,7 @@ final class RemoteWalkthroughTests: XCTestCase {
         press(.select)                                                             // back to Off
         press(.down); shot("43-settings-audio-language")
         press(.select); shot("44-settings-audio-english")
-        press(.down); press(.select); shot("45-settings-subtitles-on")
+        press(.down); press(.select, 2); shot("45-settings-subtitles-on")                // Forced only, Foreign language, On
         press(.down); shot("46-settings-subtitle-language")
         press(.up); press(.select); press(.select)                                 // back to Forced only
         press(.up); press(.select, 9)                                              // audio back to Default (10-state cycle)

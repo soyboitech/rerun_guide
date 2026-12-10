@@ -322,16 +322,19 @@ public final class JellyfinClient: MediaServer, Sendable {
     public func tracks(for item: MediaItem) async throws -> [MediaTrack] {
         struct Stream: Decodable { let Index: Int, `Type`: String, Codec: String?, Language: String?, Title: String?
             let DisplayTitle: String?, DisplayLanguage: String?, IsDefault: Bool?, IsForced: Bool?, IsHearingImpaired: Bool? }
-        struct Source: Decodable { let Id: String?; let MediaStreams: [Stream]? }
+        /// `DefaultAudioStreamIndex`: the audio the server plays for this account (its own pick, or the account's choice).
+        struct Source: Decodable { let Id: String?; let MediaStreams: [Stream]?; let DefaultAudioStreamIndex: Int? }
         struct Detail: Decodable { let MediaSources: [Source]? }
         let d: Detail = try await HTTP.json(request("/Users/\(userID)/Items/\(item.id)", query: ["Fields": "MediaStreams"]))
         if let sid = d.MediaSources?.first?.Id { sourceIDs.withLock { $0[item.id] = sid } }
+        let served = d.MediaSources?.first?.DefaultAudioStreamIndex
         return (d.MediaSources?.first?.MediaStreams ?? []).compactMap { s in
             let kind: MediaTrack.Kind
             switch s.`Type` { case "Audio": kind = .audio; case "Subtitle": kind = .subtitle; default: return nil }
             return MediaTrack(id: String(s.Index), kind: kind, language: s.Language,
                               title: s.DisplayTitle ?? s.Title ?? s.DisplayLanguage ?? s.Codec ?? "",
-                              isDefault: s.IsDefault ?? false, isForced: s.IsForced ?? false, isHearingImpaired: s.IsHearingImpaired ?? false)
+                              isDefault: s.IsDefault ?? false, isForced: s.IsForced ?? false, isHearingImpaired: s.IsHearingImpaired ?? false,
+                              isSelected: kind == .audio && s.Index == served)
         }
     }
 

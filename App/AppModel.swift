@@ -50,7 +50,8 @@ struct Settings: Codable {
     var stationIdents = true
     /// Attract mode: after this many minutes idle on the drifting guide the screen becomes a slow storefront wall; 0 = off.
     var attractMinutes = 3
-    /// Subtitles by default: "off" (none), "forced" (only the program's forced track, the way broadcasters do), "on".
+    /// Subtitles by default: "off" (none), "forced" (only the program's forced track, the way broadcasters do), "foreign"
+    /// (full subtitles while the audio is in a language the viewer doesn't speak, else as "forced"), "on".
     var subtitleMode = "forced"
     /// Which language to show when subtitles are on; nil = the device language, else the first subtitle track.
     var subtitleLanguage: String? = nil
@@ -175,8 +176,9 @@ struct Playback: Equatable {
     var slot: Slot? = nil
     /// Per-program track override from the banner picker (or the subtitle fallback), for `itemID` only; nil or another
     /// item = resolve from Settings. Kept by a re-tune to the same program (Start over, Back to live); any other tune drops it.
+    /// `subtitleSet`: the subtitle was set here (a Subtitles row, or the fallback's Off), so an Audio pick leaves it alone.
     var tracks: TrackOverride? = nil
-    struct TrackOverride: Equatable { let itemID: String; let selection: TrackSelection }
+    struct TrackOverride: Equatable { let itemID: String; let selection: TrackSelection; var subtitleSet = false }
     /// `slot` was started from its beginning (`tune` in `.start`), so at 90% `watchTick` marks it watched on the server
     /// and clears this. Play/Pause and the 10 s skips keep it on the same slot, Home from live drops it (unless `markDue`),
     /// any tune makes a new playback.
@@ -774,9 +776,14 @@ final class AppModel {
     /// the same channel never inherits the override (its stream indices belong to another file).
     func trackSelection(for tracks: [MediaTrack], itemID: String) -> TrackSelection {
         if let t = playback?.tracks, t.itemID == itemID { return t.selection }
+        return settingsTracks(for: tracks)
+    }
+
+    /// What the Settings choose for `tracks`; `pickedAudio`: with the audio the viewer picked in the banner.
+    func settingsTracks(for tracks: [MediaTrack], pickedAudio: String? = nil) -> TrackSelection {
         var sel = TrackSelection.preferred(for: tracks, server: server?.kind, audioLanguage: settings.audioLanguage, subtitleMode: settings.subtitleMode,
-                                           subtitleLanguage: settings.subtitleLanguage ?? Self.deviceLanguage, deviceLanguage: Self.deviceLanguage,
-                                           captions: Self.captionsAlwaysOn, audioDescription: Self.audioDescriptions)
+                                           subtitleLanguage: settings.subtitleLanguage ?? Self.deviceLanguage, deviceLanguages: Self.deviceLanguages,
+                                           captions: Self.captionsAlwaysOn, audioDescription: Self.audioDescriptions, pickedAudio: pickedAudio)
         sel.bySettings = true
         return sel
     }
@@ -790,12 +797,14 @@ final class AppModel {
             .contains(MAMediaCharacteristicDescribesVideoForAccessibility as String)
     }
 
-    /// The device's first language (Settings › General › Language & Region) as the ISO 639-2 code servers use ("eng",
-    /// "spa"). Not `Locale.current`, which follows the app's own localizations: English only, on every device.
-    static var deviceLanguage: String {
+    /// The device's languages in its order (Settings › General › Language & Region), as the ISO 639-2 codes servers use
+    /// ("eng", "spa"). Not `Locale.current`, which follows the app's own localizations: English only, on every device.
+    static var deviceLanguages: [String] {
         let codes = Locale.preferredLanguages.compactMap { Locale.Language(identifier: $0).languageCode?.identifier(.alpha3) }
-        return codes.first ?? "eng"
+        return codes.isEmpty ? ["eng"] : codes
     }
+    /// The first of them: the subtitle language unless the Settings name one.
+    static var deviceLanguage: String { deviceLanguages[0] }
 
     var lastChannel: Channel? {
         guard let id = persisted.lastChannelID, let ch = channel(id), !isHidden(id) else { return nil }

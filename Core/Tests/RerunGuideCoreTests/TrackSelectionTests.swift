@@ -18,10 +18,77 @@ final class TrackSelectionTests: XCTestCase {
         // No forced track in the subtitle language: the device language, then the playing audio's; never a foreign one.
         XCTAssertEqual(pick(tracks, .emby, "forced", "spa"), .track("3"))   // English audio
         XCTAssertEqual(TrackSelection.preferred(for: tracks, server: .emby, audioLanguage: nil, subtitleMode: "forced",
-                                                subtitleLanguage: "spa", deviceLanguage: "fra").subtitle, .track("2"))
+                                                subtitleLanguage: "spa", deviceLanguages: ["fra"]).subtitle, .track("2"))
         XCTAssertEqual(pick([tracks[1], tracks[2]], .emby, "forced", "spa"), .off)   // no audio track to go by
         XCTAssertEqual(pick([MediaTrack(id: "1", kind: .audio, language: "spa", title: "Spanish")] + tracks.dropFirst(), .emby, "forced", "spa"), .off)
         XCTAssertEqual(pick(Array(tracks.prefix(1)) + [tracks[3]], .emby), .off)   // no forced track: none
+    }
+
+    /// Foreign language: full subtitles in a language of the viewer's while the audio that will play is in another one,
+    /// else Forced only.
+    func testForeign() {
+        let ja = MediaTrack(id: "a1", kind: .audio, language: "jpn", title: "Japanese", isDefault: true)
+        let en = MediaTrack(id: "a2", kind: .audio, language: "eng", title: "English")
+        let enServed = MediaTrack(id: "a2", kind: .audio, language: "eng", title: "English", isSelected: true)
+        let sdh = MediaTrack(id: "s1", kind: .subtitle, language: "eng", title: "English (SDH)", isHearingImpaired: true)
+        let full = MediaTrack(id: "s2", kind: .subtitle, language: "eng", title: "English")
+        let forcedEn = MediaTrack(id: "s3", kind: .subtitle, language: "eng", title: "English (Forced)", isForced: true)
+        let fr = MediaTrack(id: "s4", kind: .subtitle, language: "fre", title: "French")
+        func foreign(_ t: [MediaTrack], _ server: ServerKind = .emby, device: [String] = ["eng"], picked: String? = nil,
+                     captions: Bool = false) -> TrackSelection {
+            TrackSelection.preferred(for: t, server: server, audioLanguage: nil, subtitleMode: "foreign", subtitleLanguage: "eng",
+                                     deviceLanguages: device, captions: captions, pickedAudio: picked)
+        }
+        // Japanese audio: the full English track, the SDH one only when it is all there is.
+        XCTAssertEqual(foreign([ja, sdh, full, forcedEn]).subtitle, .track("s2"))
+        XCTAssertEqual(foreign([ja, sdh, forcedEn]).subtitle, .track("s1"))
+        // None in the subtitle language: the device's next language that has one.
+        XCTAssertEqual(foreign([ja, fr], device: ["deu", "fra"]).subtitle, .track("s4"))
+        // None in any of them: Forced only (Emby: a forced track in a language of the viewer's, else none; Plex: the server's).
+        XCTAssertEqual(foreign([ja, fr, forcedEn]).subtitle, .track("s3"))
+        XCTAssertEqual(foreign([ja, fr]).subtitle, .off)
+        XCTAssertEqual(foreign([ja, fr], .plex).subtitle, .auto)
+        // Audio in one of the device's languages: Forced only. The Audio language setting is a taste, not a language understood.
+        XCTAssertEqual(foreign([ja, full], device: ["eng", "jpn"]).subtitle, .off)
+        XCTAssertEqual(TrackSelection.preferred(for: [ja, full], server: .emby, audioLanguage: "jpn", subtitleMode: "foreign",
+                                                subtitleLanguage: "eng", deviceLanguages: ["eng"]).subtitle, .track("s2"))
+        // A language the server doesn't know: Forced only.
+        XCTAssertEqual(foreign([MediaTrack(id: "a3", kind: .audio, language: "und", title: "Unknown"), full]).subtitle, .off)
+        // What will play decides: Plex's selected track over the default, the banner's pick over both.
+        XCTAssertEqual(foreign([ja, enServed, full], .plex).subtitle, .auto)
+        let picked = foreign([ja, enServed, full], .plex, picked: "a1")
+        XCTAssertEqual(picked.subtitle, .track("s2")); XCTAssertEqual(picked.audioID, "a1")
+        // Emby and Jellyfin: the account's own track, when it isn't the file's default, is asked for by name.
+        XCTAssertEqual(foreign([ja, enServed, full], .jellyfin).audioID, "a2")
+        XCTAssertNil(foreign([ja, full], .jellyfin).audioID)
+        XCTAssertNil(foreign([ja, enServed, full], .plex).audioID)
+        // Also when the Audio language setting finds no track of its own.
+        XCTAssertEqual(TrackSelection.preferred(for: [ja, enServed, full], server: .jellyfin, audioLanguage: "fre", subtitleMode: "foreign",
+                                                subtitleLanguage: "eng", deviceLanguages: ["eng"]).audioID, "a2")
+        // On too: the device's next language before any other full track.
+        XCTAssertEqual(TrackSelection.preferred(for: [en, fr, full], server: .emby, audioLanguage: nil, subtitleMode: "on",
+                                                subtitleLanguage: "deu", deviceLanguages: ["deu", "eng"]).subtitle, .track("s2"))
+        // Forced only looks through every device language, in order; captions still win over any mode.
+        let forcedFr = MediaTrack(id: "s5", kind: .subtitle, language: "fre", title: "French (Forced)", isForced: true)
+        XCTAssertEqual(TrackSelection.preferred(for: [en, forcedFr], server: .emby, audioLanguage: nil, subtitleMode: "forced",
+                                                subtitleLanguage: "spa", deviceLanguages: ["deu", "fra"]).subtitle, .track("s5"))
+        XCTAssertEqual(foreign([en, sdh, full], captions: true).subtitle, .track("s1"))
+    }
+
+    /// The track the server plays for the account: Plex's `selected` streams, Emby and Jellyfin's `DefaultAudioStreamIndex`.
+    func testTheTrackTheServerPlays() async throws {
+        typealias Stub = PlexAddressTests.Stub
+        URLProtocol.registerClass(Stub.self); defer { URLProtocol.unregisterClass(Stub.self); Stub.routes = [:] }
+        Stub.routes = [
+            "jf.test/Users/u1/Items/x": #"{"MediaSources":[{"Id":"src","DefaultAudioStreamIndex":2,"MediaStreams":[{"Index":1,"Type":"Audio","Language":"eng","IsDefault":true},{"Index":2,"Type":"Audio","Language":"jpn"},{"Index":3,"Type":"Subtitle","Language":"eng"}]}]}"#,
+            "plex.test/library/metadata/7": #"{"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"id":99,"Stream":[{"id":1,"streamType":2,"languageCode":"eng","default":true},{"id":2,"streamType":2,"languageCode":"jpn","selected":true},{"id":3,"streamType":3,"selected":true}]}]}]}]}}"#,
+        ]
+        let jf = JellyfinClient(baseURL: URL(string: "https://jf.test")!, token: "t", userID: "u1", deviceID: "d", kind: .emby)
+        let emby = try await jf.tracks(for: MediaItem(id: "x", kind: .movie, title: "F", runtime: 60))
+        XCTAssertEqual(emby.filter(\.isSelected).map(\.id), ["2"])
+        let plex = PlexClient(baseURL: URL(string: "https://plex.test:32400")!, token: "t", clientID: "d")
+        let picked = try await plex.tracks(for: MediaItem(id: "7", kind: .movie, title: "F", runtime: 60))
+        XCTAssertEqual(picked.filter(\.isSelected).map(\.id), ["2", "3"])
     }
 
     func testBibliographicAndTerminologyCodesMatch() {
