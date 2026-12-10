@@ -63,6 +63,28 @@ out["continuity"] = ["series:smh", "series:p9", "genre:Comedy:tv"].map { id -> [
     let ch = chans.first { $0.id == id }!
     return ["id": id, "days": tapeDays.map { ["day": $0.timeIntervalSince1970, "slots": rows(GuideGenerator.schedule(for: ch, day: $0, calendar: cal))] }]
 }
+// A playlist channel: its members as a server lists them (a film by id, a show, a copy from another library found by its
+// key, one not in the library, one twice, a show found by its title), the ids its table row keeps, and what it airs In order.
+let listFilm1 = lib.first { $0.id == "m1" }!, listFilm3 = lib.first { $0.id == "m3" }!
+let listMembers: [ListMember] = [
+    .item(listFilm3), .show(id: "cds", title: "Cul-de-Sac Confidential"),
+    .item(MediaItem(id: "elsewhere", kind: .movie, title: listFilm1.title, year: listFilm1.year, runtime: 60)),
+    .item(MediaItem(id: "nowhere", kind: .movie, title: "Not Here", year: 1999, runtime: 60)),
+    .item(listFilm3), .show(id: "another-library", title: "Strip Mall Heroes")]
+let listIDs = ChannelBuilder.listItems(listMembers, in: lib)
+let listChannel = ChannelBuilder.channels([ChannelDefinition(id: "custom:list", number: 60, name: "Mix", tag: "Playlist",
+                                                             rule: [.playlist(id: "pl", title: "Mix")], order: .inOrder, isCustom: true)],
+                                          in: lib, now: now, lists: ["pl": listIDs])[0]
+out["list"] = [
+    "members": listMembers.map { m -> [String: Any] in
+        switch m {
+        case .item(let i): ["id": i.id, "title": i.title, "year": i.year as Any]
+        case .show(let id, let title): ["show": id, "title": title]
+        }
+    },
+    "ids": listIDs,
+    "days": days(2026, 10, 24, 2).map { ["day": $0.timeIntervalSince1970, "slots": rows(GuideGenerator.schedule(for: listChannel, day: $0, calendar: cal))] },
+]
 // Shows taking turns: four shows of 22, 44 and 8 minute episodes, handed over interleaved.
 func ep(_ show: String, _ n: Int, _ minutes: Double) -> MediaItem {
     MediaItem(id: "\(show)\(n)", kind: .episode, title: "\(show) \(n)", seriesTitle: show, seriesID: show, season: 1, episode: n, runtime: minutes * 60)

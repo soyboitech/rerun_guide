@@ -126,6 +126,23 @@ class ParityTest {
         }
     }
 
+    /** A playlist channel: its members as a server lists them, the ids its table row keeps, and what it airs In order. */
+    @Test fun testList() {
+        val l = f.getJSONObject("list")
+        val members = l.getJSONArray("members").objects().map {
+            if (it.has("show")) ListMember.show(it.getString("show"), it.getString("title"))
+            else ListMember.item(MediaItem(id = it.getString("id"), kind = MediaItem.Kind.movie, title = it.getString("title"), year = it.intOrNull("year"), runtime = 60.0))
+        }
+        val ids = ChannelBuilder.listItems(members, lib)
+        assertEquals(strings(l.getJSONArray("ids")), ids)
+        val def = ChannelDefinition(id = "custom:list", number = 60, name = "Mix", tag = "Playlist", rule = listOf(RuleChip.playlist(id = "pl", title = "Mix")),
+                                    order = PlayOrder.inOrder, isCustom = true)
+        val ch = ChannelBuilder.channels(listOf(def), lib, now = now, lists = mapOf("pl" to ids)).single()
+        for (wd in l.getJSONArray("days").objects()) {
+            assertEquals("${wd.getDouble("day")}", rows(wd.getJSONArray("slots")), rows(GuideGenerator.schedule(ch, instantOf(wd.getDouble("day")), zone)))
+        }
+    }
+
     private val turns by lazy {
         Channel(id = "turns", number = 2, name = "Turns", items = f.getJSONObject("turns").getJSONArray("items").objects().map {
             MediaItem(id = it.getString("id"), kind = MediaItem.Kind.episode, title = it.getString("title"), seriesTitle = it.getString("seriesTitle"),

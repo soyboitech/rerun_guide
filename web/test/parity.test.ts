@@ -10,6 +10,7 @@ import { DemoMediaServer } from '../src/core/DemoServer'
 import { Duplicates } from '../src/core/Duplicates'
 import { ChannelBuilder, GuideGenerator, Holiday, SeededGenerator, shuffled } from '../src/core/GuideGenerator'
 import { toIntOrNull } from '../src/core/Lang'
+import { ListMember } from '../src/core/MediaServer'
 import { Channel, ChannelDefinition, LibrarySection, MediaItem, PlayOrder, RuleChip, StableHash, TrackSelection } from '../src/core/Models'
 import { SpotRotation } from '../src/core/SpotRotation'
 import * as Time from '../src/core/Time'
@@ -108,6 +109,18 @@ test('the tape on its own: two marathons and the two-show Comedy TV shelf over b
     const ch = chans.find(c => c.id === w.id)!
     for (const wd of w.days as Row[]) assert.deepEqual(slotRows(GuideGenerator.schedule(ch, wd.day)), wd.slots, `${ch.id} ${wd.day}`)
   }
+})
+
+/** A film by id, a show, a copy from another library found by its key, one not in the library, one twice, a show found by
+ *  its title: the ids the table keeps, and what the channel airs In order. */
+test('a playlist channel: what its members find, and its slots', () => {
+  const members = (f.list.members as Row[]).map(m => m.show != null ? ListMember.show(m.show, m.title)
+    : ListMember.item(new MediaItem({ id: m.id, kind: 'movie', title: m.title, year: m.year ?? null, runtime: 60 })))
+  const ids = ChannelBuilder.listItems(members, lib)
+  assert.deepEqual(ids, f.list.ids)
+  const ch = ChannelBuilder.channelsFrom([new ChannelDefinition({ id: 'custom:list', number: 60, name: 'Mix', tag: 'Playlist',
+    rule: [RuleChip.playlist('pl', 'Mix')], order: 'inOrder', isCustom: true })], lib, now, new Map([['pl', ids]]))[0]
+  for (const wd of f.list.days as Row[]) assert.deepEqual(slotRows(GuideGenerator.schedule(ch, wd.day)), wd.slots, `list ${wd.day}`)
 })
 
 const turnsChannel = () => Channel.make('turns', 2, 'Turns', (f.turns.items as Row[]).map(r => new MediaItem({ id: r.id, kind: 'episode',
