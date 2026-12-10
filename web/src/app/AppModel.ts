@@ -704,13 +704,18 @@ export class AppModel {
         trailerBreaks: e.trailerBreaks ?? d.trailerBreaks, tuneMode: e.tuneMode ?? d.tuneMode,
       })
     })
-    // The holiday channel, last of the automatic ones, steps past a custom channel's number as the lineup steps past 99.
-    const i = defs.findIndex(d => d.id === 'holiday')
-    if (i >= 0 && edits.get('holiday')?.number == null) {
-      const taken = new Set(custom.map(d => d.number))
-      let n = defs[i].number
-      while (taken.has(n) || n === Channel.scrambledNumber) n += 1
-      defs[i] = defs[i].copy({ number: n })
+    // The channels at the end of the automatic lineup (the holiday channel, then Viewer’s Choice) step past a
+    // custom channel's number, and past each other, as the lineup steps past 99.
+    const taken = new Set(custom.map(d => d.number))
+    for (const id of ['holiday', 'favorites:movies', 'favorites:tv']) {
+      const i = defs.findIndex(d => d.id === id)
+      if (i < 0) continue
+      if (edits.get(id)?.number == null) {
+        let n = defs[i].number
+        while (taken.has(n) || n === Channel.scrambledNumber) n += 1
+        defs[i] = defs[i].copy({ number: n })
+      }
+      taken.add(defs[i].number)
     }
     let resolved: readonly Channel[] = ChannelBuilder.channels(defs.concat(custom), library, fresh, Time.now())
     if (library.length > 0) resolved = resolved.concat(AppModel.scrambled(edits.get(Channel.scrambledID)))   // channel 99 rides along with any real lineup

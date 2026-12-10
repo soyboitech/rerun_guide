@@ -189,6 +189,15 @@ function automaticChannels(from: readonly MediaItem[], minItems = 4, maxSeries =
   if (Holiday.entries.some(h => library.filter(i => Holiday.has(h, i)).length >= Math.max(minItems, Holiday.minFilms))) {
     all.push(def('holiday', 'Holiday Special', 'Films for the nearest holiday', [RuleChip.holiday]))
   }
+  // Last of all, so they renumber nothing either: the viewer's favorites (`MediaItem.favorite`), films and TV.
+  const favorites: [string, string, string, RuleChip[]][] = [
+    ['favorites:movies', 'Viewer’s Choice', 'Your favorite films', [RuleChip.favorite, RuleChip.movies]],
+    ['favorites:tv', 'Viewer’s Choice TV', 'Your favorite shows', [RuleChip.favorite, RuleChip.tv]],
+  ]
+  for (const [id, name, tag, rule] of favorites) {
+    const items = library.filter(i => rule.every(c => matches(c, i, now)))
+    if (items.length >= minItems) all.push(def(id, name, tag, rule, isOneShow(items) ? 'inOrder' : 'shuffle'))
+  }
   const three = BigInt(3)
   let num = 0
   for (let i = 0; i < all.length; i++) {
@@ -262,6 +271,7 @@ function matches(chip: RuleChip, item: MediaItem, now: Instant = Time.now()): bo
     case 'anyGenre': return item.genres.some(g => chip.genres.indexOf(g) >= 0)
     case 'keywords': return mentions(item, chip.words)
     case 'unwatched': return !item.watched
+    case 'favorite': return item.favorite
     case 'holiday': return Holiday.isGroundhogDay(item) || Holiday.entries.some(h => Holiday.has(h, item))
   }
 }
@@ -545,10 +555,11 @@ function isContinuous(ch: Channel): boolean {
 }
 
 /** Who gives way to whom: In order channels never do, then turns channels, then shuffle and newest first, and last the
- *  "what's new" channels and any with an Unwatched chip: their items are this device's own finds and the signed-in
- *  user's watched state, so a new find or a finished film moves nothing before them. */
+ *  "what's new" channels and any with an Unwatched or a favorite chip: their items are this device's own finds and the
+ *  signed-in user's watched state and favorites, so a new find, a finished film or a new favorite moves nothing before
+ *  them. */
 function tier(ch: Channel): number {
-  return isFresh(ch.definition) || ch.definition.rule.some(c => c.kind === 'unwatched') ? 3 : !isContinuous(ch) ? 2 : ch.order === 'inOrder' ? 0 : 1
+  return isFresh(ch.definition) || ch.definition.rule.some(c => c.kind === 'unwatched' || c.kind === 'favorite') ? 3 : !isContinuous(ch) ? 2 : ch.order === 'inOrder' ? 0 : 1
 }
 
 /** The lineup by (tier, number, id), hidden channels and channel 99 included. What a channel airs can move only the

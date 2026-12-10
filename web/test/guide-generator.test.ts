@@ -705,6 +705,37 @@ test('lead channels and the relative chip', () => {
  * Unwatched airs the films this account hasn't seen, never a watched one or an episode, right after Just Added, once
  * there are `minItems` of them.
  */
+/**
+ * Viewer’s Choice: the viewer's favorites on two channels, films and TV, from 4 items as every automatic channel. They
+ * come last, after the holiday channel, so no other channel's number moves; one show's episodes play In order.
+ */
+test('viewer’s choice', () => {
+  const now = 1_800_000_000
+  const fav = (lib: readonly MediaItem[], ids: string[]) =>
+    lib.map(m => ids.includes(m.id) || ids.includes(m.seriesID ?? '') ? m.copy({ favorite: true }) : m)
+  const base = [...demo, ...Array.from({ length: 4 }, (_, i) =>
+    new MediaItem({ id: `xmas${i}`, kind: 'movie', title: `Film ${i}`, runtime: 5400, overview: 'Santa Claus is stuck in the chimney.' }))]
+  const auto = (lib: readonly MediaItem[]) => ChannelBuilder.automaticChannels(lib, undefined, undefined, undefined, now)
+  const plain = auto(base)
+  assert.equal(plain[plain.length - 1].id, 'holiday')
+  assert.deepEqual(auto(fav(base, ['m1', 'm2', 'm3'])).map(d => d.id), plain.map(d => d.id))   // 3 is too few
+  const lib = fav(base, ['m1', 'm2', 'm3', 'm4', 'smh'])
+  const defs = auto(lib)
+  assert.deepEqual(defs.slice(-3).map(d => d.id), ['holiday', 'favorites:movies', 'favorites:tv'])
+  const before = new Map(plain.map(d => [d.id, d.number]))
+  for (const d of defs) if (before.has(d.id)) assert.equal(d.number, before.get(d.id), d.id)   // the holiday channel's too
+  const [films, tv] = defs.slice(-2)
+  assert.deepEqual([films.name, films.tag, tv.name, tv.tag], ['Viewer’s Choice', 'Your favorite films', 'Viewer’s Choice TV', 'Your favorite shows'])
+  assert.deepEqual([films.rule, tv.rule], [[RuleChip.favorite, RuleChip.movies], [RuleChip.favorite, RuleChip.tv]])
+  assert.deepEqual([films.order, tv.order], ['shuffle', 'inOrder'])   // one show's episodes, as a marathon
+  const chans = ChannelBuilder.channels([films, tv], lib, [], now)
+  assert.deepEqual(chans[0].items.map(m => m.id).sort(), ['m1', 'm2', 'm3', 'm4'])
+  assert.ok(chans[1].items.length === 8 && chans[1].items.every(m => m.seriesID === 'smh'))
+  assert.equal(RuleChip.label(RuleChip.favorite), 'Favorites')
+  assert.deepEqual(RuleChip.toJson(RuleChip.favorite), { favorite: {} })
+  assert.deepEqual(RuleChip.fromJson({ favorite: {} }), RuleChip.favorite)
+})
+
 test('unwatched channel', () => {
   const now = 1_800_000_000
   const movie = (id: string, watched: boolean, added: number | null = null) =>

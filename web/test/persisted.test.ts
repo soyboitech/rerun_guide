@@ -51,6 +51,19 @@ test('a corrupt profile or an unknown enum name starts over, as Kotlin does', ()
   assert.throws(() => Persisted.fromJson({ settings: { tuneMode: 'later' } }))
 })
 
+/** The channels at the end of the automatic lineup (the holiday channel, then both Viewer’s Choice channels) step past
+ *  custom channels and past each other, as the lineup steps past 99: no two channels share a number. Web only, as below. */
+test('the last automatic channels step past custom channels and each other', () => {
+  const lib = DemoMediaServer.items.map(m => ['m1', 'm2', 'm3', 'm4'].includes(m.id) || m.seriesID === 'smh' ? m.copy({ favorite: true }) : m)
+  const auto = AppModel.resolve(lib, [], new Map(), []).auto
+  const tail = ['holiday', 'favorites:movies', 'favorites:tv'].map(id => auto.find(d => d.id === id)!.number)
+  const custom = tail.map((n, i) => new ChannelDefinition({ id: `custom:${i}`, number: n, name: `C${i}`, tag: 'Director',
+    rule: [RuleChip.director('Marguerite Vole')], isCustom: true }))
+  const numbers = AppModel.resolve(lib, [], new Map(), custom).channels.map(c => c.number)
+  assert.equal(numbers.length, auto.length + custom.length + 1)   // nothing dropped; channel 99 rides along
+  assert.equal(new Set(numbers).size, numbers.length)
+})
+
 /** An edit saves the order only once the viewer sets it, so a rename leaves an automatic channel's own order (In order
  *  for one show), and the viewer's Shuffle outlasts a later rename. Web only: the Swift and Kotlin models need the app. */
 test('an edit saves the order only once the viewer sets it', () => {

@@ -309,6 +309,8 @@ export type RuleChip =
   | { readonly kind: 'keywords'; readonly words: readonly string[] }
   /** Not watched by the signed-in user (`MediaItem.watched`). */
   | { readonly kind: 'unwatched' }
+  /** The signed-in user's favorite (`MediaItem.favorite`). */
+  | { readonly kind: 'favorite' }
   /** A film for a holiday (`Holiday`): the holiday channel's rule. Which holiday's films air is the scheduler's pick, day by day. */
   | { readonly kind: 'holiday' }
 
@@ -325,6 +327,7 @@ export const RuleChip = {
   anyGenre: (genres: readonly string[]): RuleChip => ({ kind: 'anyGenre', genres }),
   keywords: (words: readonly string[]): RuleChip => ({ kind: 'keywords', words }),
   unwatched: { kind: 'unwatched' } as RuleChip,
+  favorite: { kind: 'favorite' } as RuleChip,
   holiday: { kind: 'holiday' } as RuleChip,
 
   /** Chip text as shown in the channel editor: "Genre: Sitcom", "1975–1999", "Director: Steven Spielberg", "TV". */
@@ -342,6 +345,7 @@ export const RuleChip = {
       case 'anyGenre': return 'Genre: ' + c.genres.join(' / ')
       case 'keywords': return 'Mentions: ' + c.words.slice(0, 4).join(', ') + (c.words.length > 4 ? '…' : '')
       case 'unwatched': return 'Unwatched'
+      case 'favorite': return 'Favorites'
       case 'holiday': return 'Nearest holiday'
     }
   },
@@ -362,6 +366,7 @@ export const RuleChip = {
       case 'anyGenre': return wrap({ _0: c.genres.slice() })
       case 'keywords': return wrap({ _0: c.words.slice() })
       case 'unwatched': return wrap({})
+      case 'favorite': return wrap({})
       case 'holiday': return wrap({})
     }
   },
@@ -384,6 +389,7 @@ export const RuleChip = {
       case 'anyGenre': return RuleChip.anyGenre(strings(v, '_0'))
       case 'keywords': return RuleChip.keywords(strings(v, '_0'))
       case 'unwatched': return RuleChip.unwatched
+      case 'favorite': return RuleChip.favorite
       case 'holiday': return RuleChip.holiday
       default: throw new JSONException(`RuleChip: unknown case ${k}`)
     }
