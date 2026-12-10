@@ -294,11 +294,18 @@ public final class PlexClient: MediaServer, Sendable {
         let Genre: [Tag]?
         let Director: [Tag]?
         let Role: [Tag]?
+        /// 0 to 10. Lenient: one odd value must not fail the whole page.
+        let audienceRating: LenientDouble?, rating: LenientDouble?
+        /// This account's own rating, 0 to 10; absent = not rated.
+        let userRating: LenientDouble?
         var genres: [String] { Genre?.map(\.tag) ?? [] }
         var directors: [String] { Director?.map(\.tag) ?? [] }
         var actors: [String] { (Role ?? []).prefix(6).map(\.tag) }
         var runtime: TimeInterval? { duration.flatMap { $0 > 0 ? TimeInterval($0) / 1000 : nil } }
         var watched: Bool { (viewCount ?? 0) > 0 }
+        var score: Double? { audienceRating?.value ?? rating?.value }
+        /// Rated four stars or more: Plex's favorite.
+        var loved: Bool { (userRating?.value ?? 0) >= 8 }
     }
     /// `/library/metadata/{key}` → Media[0].Part[0].Stream[]; streamType 1 video, 2 audio, 3 subtitle.
     private struct Stream: Decodable {
@@ -408,7 +415,7 @@ public final class PlexClient: MediaServer, Sendable {
         return MediaItem(id: m.ratingKey, kind: .movie, title: MediaItem.title(m.title ?? "Untitled", edition: m.editionTitle), year: m.year, genres: m.genres,
                          runtime: runtime, artworkPath: m.thumb, backdropPath: m.art, overview: m.summary,
                          contentRating: m.contentRating, directors: m.directors, actors: m.actors,
-                         libraryID: section, addedAt: added, watched: m.watched)
+                         libraryID: section, addedAt: added, watched: m.watched, rating: m.score, favorite: m.loved)
     }
 
     private func episode(_ e: Metadata, show: Metadata?, section: String) -> MediaItem? {
@@ -419,7 +426,7 @@ public final class PlexClient: MediaServer, Sendable {
                          genres: show?.genres ?? [], runtime: runtime, artworkPath: e.grandparentThumb ?? e.thumb,
                          backdropPath: e.grandparentArt ?? e.art, overview: e.summary,
                          contentRating: show?.contentRating, directors: show?.directors ?? [],
-                         actors: show?.actors ?? [], libraryID: section, addedAt: added, watched: e.watched)
+                         actors: show?.actors ?? [], libraryID: section, addedAt: added, watched: e.watched, favorite: show?.loved == true)
     }
 
     /// `/library/sections/{key}/all?type=` 500 at a time: page 0 learns `totalSize`, the rest load 4 at a time, joined in page order.

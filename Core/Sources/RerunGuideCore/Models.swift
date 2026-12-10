@@ -52,17 +52,22 @@ public struct MediaItem: Identifiable, Hashable, Codable, Sendable {
     /// The signed-in user has watched it, as the server says (Plex viewCount, Emby/Jellyfin UserData.Played). Drives
     /// "Unwatched". Not optional, so the library cache needs the key: a cache written before it is unreadable and refetched.
     public let watched: Bool
+    /// The server's rating, 0 to 10: Plex audienceRating, else rating; Emby and Jellyfin CommunityRating. Films only.
+    public let rating: Double?
+    /// The signed-in user's favorite: Emby and Jellyfin IsFavorite, on the item or its show; Plex, rated four stars or
+    /// more, the film or the episode's show. Not optional, as `watched`.
+    public let favorite: Bool
 
     public init(id: String, kind: Kind, title: String, seriesTitle: String? = nil, seriesID: String? = nil,
                 season: Int? = nil, episode: Int? = nil, year: Int? = nil, genres: [String] = [],
                 runtime: TimeInterval, artworkPath: String? = nil, backdropPath: String? = nil,
                 overview: String? = nil, contentRating: String? = nil, directors: [String] = [], actors: [String] = [],
-                libraryID: String? = nil, addedAt: Date? = nil, watched: Bool = false) {
+                libraryID: String? = nil, addedAt: Date? = nil, watched: Bool = false, rating: Double? = nil, favorite: Bool = false) {
         self.id = id; self.kind = kind; self.title = title; self.seriesTitle = seriesTitle; self.seriesID = seriesID
         self.season = season; self.episode = episode; self.year = year; self.genres = genres
         self.runtime = runtime; self.artworkPath = artworkPath; self.backdropPath = backdropPath
         self.overview = overview; self.contentRating = contentRating; self.directors = directors; self.actors = actors
-        self.libraryID = libraryID; self.addedAt = addedAt; self.watched = watched
+        self.libraryID = libraryID; self.addedAt = addedAt; self.watched = watched; self.rating = rating; self.favorite = favorite
     }
 
     /// Guide-cell headline: series name for episodes, title for movies.
@@ -105,6 +110,34 @@ public struct MediaItem: Identifiable, Hashable, Codable, Sendable {
         }
     }
 
+    /// The rating in half stars, five stars to the 10: floor(rating + 0.5), written so in every port (a .5 goes up, where
+    /// rounding to even would not); nil under half a star.
+    public var halfStars: Int? {
+        guard let rating, rating >= 0.5 else { return nil }   // NaN too
+        return Int(min(rating + 0.5, 10).rounded(.down))   // capped first: Int() traps on infinity or a huge value
+    }
+
+    /// "★★★½", or nil when unrated.
+    public var stars: String? { halfStars.map { String(repeating: "★", count: $0 / 2) + ($0 % 2 == 1 ? "½" : "") } }
+
+    /// The stars as they are spoken: "3 and a half stars", "1 star", "Half a star".
+    public var spokenStars: String? {
+        guard let n = halfStars else { return nil }
+        let whole = n / 2, half = n % 2 == 1
+        return whole == 0 ? "Half a star" : "\(whole)\(half ? " and a half" : "") star\(whole == 1 && !half ? "" : "s")"
+    }
+
+    /// `infoLine` with the stars after it: the listings' line.
+    public var ratedInfoLine: String { stars.map { infoLine.isEmpty ? $0 : infoLine + " · " + $0 } ?? infoLine }
+    /// `ratedInfoLine` as it is spoken, the glyphs in words.
+    public var spokenInfoLine: String { spokenStars.map { infoLine.isEmpty ? $0 : infoLine + ", " + $0 } ?? infoLine }
+
+    /// How many of the billed cast count as leads: the cast line names them, and Search makes channels of them.
+    public static let leadActors = 3
+
+    /// "With Heath Ledger, Julia Stiles, Joseph Gordon-Levitt": the leads; nil without a cast.
+    public var castLine: String? { actors.isEmpty ? nil : "With " + actors.prefix(Self.leadActors).joined(separator: ", ") }
+
     /// How many days after the server added it an unwatched item still counts as new.
     public static let newDays = 14
 
@@ -118,6 +151,17 @@ public struct MediaItem: Identifiable, Hashable, Codable, Sendable {
     public func withNewTag(_ line: String, at now: Date = .now) -> String {
         guard isNew(at: now) else { return line }
         return line.isEmpty ? "NEW" : "NEW · " + line
+    }
+}
+
+/// A number a server may send as a string, or as anything else: nil then, never a failed page of a library. "NaN" and
+/// "Infinity" are no number either, as in the other ports.
+struct LenientDouble: Decodable, Sendable {
+    let value: Double?
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let v = (try? c.decode(Double.self)) ?? (try? c.decode(String.self)).flatMap { Double($0) }
+        value = v?.isFinite == true ? v : nil
     }
 }
 

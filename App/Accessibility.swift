@@ -39,7 +39,8 @@ extension AppModel {
         case .info(let key):
             guard let (ch, slot) = program(key) else { return "Program info" }
             let acts = infoActions(key)
-            return describe(ch, slot) + (acts.indices.contains(focusIndex) ? ". \(acts[focusIndex].label)" : "")
+            let more = [slot.item.spokenStars, slot.item.castLine].compactMap { $0 }.map { ". " + $0 }.joined()
+            return describe(ch, slot) + more + (acts.indices.contains(focusIndex) ? ". \(acts[focusIndex].label)" : "")
         case .newChannel:
             if newChannelStep == 0 {
                 let kinds = ChannelBuilder.CandidateKind.allCases

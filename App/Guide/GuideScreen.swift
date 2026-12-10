@@ -533,7 +533,8 @@ private struct InfoPanel: View {
             Spacer(minLength: 0)
             ChannelLine(ch: gi.ch)
             Text(gi.title).font(t.heading(titleSize)).tracking(em: -0.025, size: titleSize).padding(.vertical, t.lineHeightTrim(titleSize)).padding(.top, 12)
-            Text(gi.slot.item.withNewTag(gi.slot.item.infoLine, at: gi.now)).font(t.body(32)).foregroundStyle(t.mute).padding(.top, 12)
+            Text(gi.slot.item.withNewTag(gi.slot.item.ratedInfoLine, at: gi.now)).font(t.body(32)).foregroundStyle(t.mute).padding(.top, 12)
+                .accessibilityLabel(gi.slot.item.withNewTag(gi.slot.item.spokenInfoLine, at: gi.now))
             HStack(spacing: 20) {
                 ZStack(alignment: .leading) {
                     Capsule().fill(t.line)
@@ -569,7 +570,8 @@ private struct InfoPanel: View {
                 .padding(Platform.isTV ? 0 : 12).onTouch { model.openOptions() }.padding(Platform.isTV ? 0 : -12)   // as in Late Show
             }
             Text(gi.title).font(t.heading(titleSize, weight: .bold)).padding(.vertical, t.lineHeightTrim(titleSize, weight: .bold)).padding(.top, 14)
-            Text(gi.slot.item.withNewTag(gi.slot.item.infoLine, at: gi.now)).font(t.body(32, weight: .semibold)).foregroundStyle(t.accent).padding(.top, 10)
+            Text(gi.slot.item.withNewTag(gi.slot.item.ratedInfoLine, at: gi.now)).font(t.body(32, weight: .semibold)).foregroundStyle(t.accent).padding(.top, 10)
+                .accessibilityLabel(gi.slot.item.withNewTag(gi.slot.item.spokenInfoLine, at: gi.now))
             HStack(spacing: 18) {
                 Text(gi.timeRange)
                 Text(gi.statusLabel).font(t.body(24, weight: .heavy)).tracking(em: 0.1, size: 24).foregroundStyle(t.accentInk)

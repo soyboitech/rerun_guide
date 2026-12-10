@@ -746,9 +746,11 @@ extension GuideGeneratorTests {
         let item = MediaItem(id: "m", kind: .movie, title: "M", runtime: 5400, watched: true)
         let data = try JSONEncoder().encode(item)
         XCTAssertEqual(try JSONDecoder().decode(MediaItem.self, from: data), item)
-        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        old["watched"] = nil
-        XCTAssertThrowsError(try JSONDecoder().decode(MediaItem.self, from: JSONSerialization.data(withJSONObject: old)))
+        for key in ["watched", "favorite"] {   // `favorite` too: a cache from before it is loaded afresh once, which fills in the stars
+            var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            old[key] = nil
+            XCTAssertThrowsError(try JSONDecoder().decode(MediaItem.self, from: JSONSerialization.data(withJSONObject: old)), key)
+        }
         let chips = try JSONEncoder().encode([RuleChip.unwatched, .movies])
         XCTAssertEqual(String(decoding: chips, as: UTF8.self), #"[{"unwatched":{}},{"movies":{}}]"#)
         XCTAssertEqual(try JSONDecoder().decode([RuleChip].self, from: chips), [.unwatched, .movies])

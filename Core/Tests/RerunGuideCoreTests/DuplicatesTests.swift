@@ -3,9 +3,10 @@ import XCTest
 
 /// The same film or episode in two libraries is one item: once on every channel, counted once, one show.
 final class DuplicatesTests: XCTestCase {
-    func film(_ id: String, _ title: String, _ year: Int?, lib: String = "movies", watched: Bool = false, added: Double? = nil) -> MediaItem {
+    func film(_ id: String, _ title: String, _ year: Int?, lib: String = "movies", watched: Bool = false, added: Double? = nil,
+              favorite: Bool = false, rating: Double? = nil) -> MediaItem {
         MediaItem(id: id, kind: .movie, title: title, year: year, genres: ["Drama"], runtime: 6000, directors: ["Dee Rector"],
-                  libraryID: lib, addedAt: added.map { Date(timeIntervalSince1970: $0) }, watched: watched)
+                  libraryID: lib, addedAt: added.map { Date(timeIntervalSince1970: $0) }, watched: watched, rating: rating, favorite: favorite)
     }
     func ep(_ id: String, _ show: String, _ sid: String, _ s: Int, _ e: Int, _ title: String, lib: String = "tv", year: Int = 1990) -> MediaItem {
         MediaItem(id: id, kind: .episode, title: title, seriesTitle: show, seriesID: sid, season: s, episode: e, year: year,
@@ -19,6 +20,10 @@ final class DuplicatesTests: XCTestCase {
         XCTAssertEqual(merged[0].libraryID, "movies")
         XCTAssertTrue(merged[0].watched)
         XCTAssertEqual(merged[0].addedAt, Date(timeIntervalSince1970: 1_000))
+        // A favorite if either copy is: here the one merged away. The rating stays the kept copy's.
+        let kept = Duplicates.merge([film("m1", "The Thing", 1982, rating: 7.9), film("u1", "The Thing", 1982, lib: "4k", favorite: true)])[0]
+        XCTAssertTrue(kept.favorite)
+        XCTAssertEqual(kept.rating, 7.9)
         // The 4K copy came first: it stays, and still dates from the older copy.
         let other = Duplicates.merge([film("u1", "The Thing", 1982, lib: "4k", added: 2_000), film("m1", "The Thing", 1982, added: 1_000)])
         XCTAssertEqual(other.map(\.id), ["u1"])

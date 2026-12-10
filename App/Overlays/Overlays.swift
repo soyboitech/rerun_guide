@@ -180,7 +180,9 @@ struct InfoOverlay: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Channel \(ch.number) · \(ch.name)".uppercased()).font(t.body(26, weight: .semibold)).tracking(em: 0.1, size: 26).foregroundStyle(t.accent)
                     Text(t.heading(slot.item.displayTitle)).font(t.heading(76)).tracking(em: t.headingTracking, size: 76).foregroundStyle(t.ink)
-                    Text(slot.item.withNewTag(slot.item.infoLine, at: now)).font(t.body(32)).foregroundStyle(t.mute)
+                    Text(slot.item.withNewTag(slot.item.ratedInfoLine, at: now)).font(t.body(32)).foregroundStyle(t.mute)
+                        .accessibilityLabel(slot.item.withNewTag(slot.item.spokenInfoLine, at: now))
+                    if let cast = slot.item.castLine { Text(cast).font(t.body(28)).foregroundStyle(t.mute).lineLimit(1) }
                     Text("\(Clock.range(slot.start, slot.end)) · \(statusText(slot, st, at: now))").font(t.body(28)).foregroundStyle(t.dim)
                     if let overview = slot.item.overview { Text(overview).font(t.body(30)).lineSpacing(8).foregroundStyle(t.mute) }
                 }

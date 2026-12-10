@@ -134,8 +134,9 @@ struct PortraitWatch: View {
                         Text("· " + ch.tag).font(t.pBody(14, .regular, .subheadline)).foregroundStyle(t.mute).lineLimit(1)
                     }
                     Text(t.heading(item.displayTitle)).font(t.pHeading(titleSize, style: .title2)).tracking(em: t.headingTracking, size: titleSize).lineLimit(3)
-                    Text(item.withNewTag(item.kind == .episode ? "“\(item.title)”" + (item.seasonEpisode.isEmpty ? "" : " · " + item.seasonEpisode) : item.infoLine, at: now))
+                    Text(item.withNewTag(item.kind == .episode ? "“\(item.title)”" + (item.seasonEpisode.isEmpty ? "" : " · " + item.seasonEpisode) : item.ratedInfoLine, at: now))
                         .font(t.pBody(15, .regular, .subheadline)).foregroundStyle(t.mute).lineLimit(2)
+                        .accessibilityLabel(item.withNewTag(item.kind == .episode ? "“\(item.title)”" + (item.seasonEpisode.isEmpty ? "" : ", " + item.seasonEpisode) : item.spokenInfoLine, at: now))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)

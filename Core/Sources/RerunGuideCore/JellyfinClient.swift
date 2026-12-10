@@ -144,8 +144,10 @@ public final class JellyfinClient: MediaServer, Sendable {
         /// The file, for a film's cut ({edition-…}); movies only.
         let Path: String?
         /// This user's state. Both servers send it on /Users/{id}/Items unless EnableUserData=false (verified on Emby 4.10).
-        struct UserData: Decodable { let Played: Bool? }
+        struct UserData: Decodable { let Played: Bool?, IsFavorite: Bool? }
         let UserData: UserData?
+        /// 0 to 10, films. Emby sends it only when Fields asks for it.
+        let CommunityRating: LenientDouble?
         /// Emby writes 7 fractional digits ("2026-02-12T08:00:00.0000000Z"); ISO8601DateFormatter wants at most 3, so cut them.
         var added: Date? { DateCreated.flatMap { try? Date(String($0.prefix(19)) + "Z", strategy: .iso8601) } }
 
@@ -209,7 +211,7 @@ public final class JellyfinClient: MediaServer, Sendable {
     }
 
     private static let seriesFields = "Genres,People,OfficialRating"
-    private static let fetches = [("Movie", "Genres,People,Overview,ProductionYear,OfficialRating,DateCreated,Path"),
+    private static let fetches = [("Movie", "Genres,People,Overview,ProductionYear,OfficialRating,DateCreated,Path,CommunityRating"),
                                   ("Episode", "Overview,SeriesPrimaryImage,ProductionYear,OfficialRating,DateCreated")]
 
     private func mediaItem(_ i: Item, series: [String: Item], parent: String?) -> MediaItem? {
@@ -232,7 +234,9 @@ public final class JellyfinClient: MediaServer, Sendable {
                          overview: or(i.Overview, nil), contentRating: or(i.OfficialRating, show?.OfficialRating),
                          directors: or(i.people("Director"), show?.people("Director")) ?? [],
                          actors: Array((or(i.people("Actor"), show?.people("Actor")) ?? []).prefix(6)),
-                         libraryID: parent, addedAt: i.added, watched: i.UserData?.Played == true)
+                         libraryID: parent, addedAt: i.added, watched: i.UserData?.Played == true,
+                         rating: isEpisode ? nil : i.CommunityRating?.value,
+                         favorite: i.UserData?.IsFavorite == true || show?.UserData?.IsFavorite == true)
     }
 
     /// Pages through /Users/{id}/Items, optionally under one view. Jellyfin always sends OfficialRating/ProductionYear;

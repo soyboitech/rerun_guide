@@ -2,7 +2,7 @@ import Foundation
 
 /// The same film or episode in two of the user's libraries ("Movies" and "4K Movies", a kids' library) comes back from
 /// the server as two items, and would count and air twice. The library keeps one of each: the first in library order
-/// (the one that plays), watched if any copy is, added when the first copy was (a copy with no date counts as old, so a
+/// (the one that plays), watched and a favorite if any copy is, added when the first copy was (a copy with no date counts as old, so a
 /// new copy doesn't make the film new). A show whose episodes turn up in two libraries becomes one show. Cuts stay apart
 /// (their title carries the cut), and so do films with no year.
 public enum Duplicates {
@@ -40,7 +40,7 @@ public enum Duplicates {
             guard let i = at[k] else { at[k] = out.count; out.append(item); continue }
             let first = out[i]
             out[i] = first.with(watched: first.watched || item.watched, addedAt: first.addedAt.flatMap { a in item.addedAt.map { min(a, $0) } },
-                                seriesID: first.seriesID)
+                                seriesID: first.seriesID, favorite: first.favorite || item.favorite)
             // The copy's show and the kept one's are one show: under whichever turned up first, so libraries that come
             // interleaved can't leave it in two.
             if let a = item.seriesID.map(root), let b = first.seriesID.map(root), a != b {
@@ -50,16 +50,16 @@ public enum Duplicates {
         guard !show.isEmpty else { return out }
         return out.map { m in
             guard let s = m.seriesID, case let r = root(s), r != s else { return m }
-            return m.with(watched: m.watched, addedAt: m.addedAt, seriesID: r)
+            return m.with(watched: m.watched, addedAt: m.addedAt, seriesID: r, favorite: m.favorite)
         }
     }
 }
 
 private extension MediaItem {
-    func with(watched: Bool, addedAt: Date?, seriesID: String?) -> MediaItem {
+    func with(watched: Bool, addedAt: Date?, seriesID: String?, favorite: Bool) -> MediaItem {
         MediaItem(id: id, kind: kind, title: title, seriesTitle: seriesTitle, seriesID: seriesID, season: season, episode: episode,
                   year: year, genres: genres, runtime: runtime, artworkPath: artworkPath, backdropPath: backdropPath, overview: overview,
                   contentRating: contentRating, directors: directors, actors: actors, libraryID: libraryID, addedAt: addedAt,
-                  watched: watched)
+                  watched: watched, rating: rating, favorite: favorite)
     }
 }
