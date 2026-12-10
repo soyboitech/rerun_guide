@@ -790,9 +790,11 @@ final class AppModel {
             .contains(MAMediaCharacteristicDescribesVideoForAccessibility as String)
     }
 
-    /// The device's language as the ISO 639-2 code servers use ("eng", "spa").
+    /// The device's first language (Settings › General › Language & Region) as the ISO 639-2 code servers use ("eng",
+    /// "spa"). Not `Locale.current`, which follows the app's own localizations: English only, on every device.
     static var deviceLanguage: String {
-        Locale.current.language.languageCode?.identifier(.alpha3) ?? "eng"
+        let codes = Locale.preferredLanguages.compactMap { Locale.Language(identifier: $0).languageCode?.identifier(.alpha3) }
+        return codes.first ?? "eng"
     }
 
     var lastChannel: Channel? {
