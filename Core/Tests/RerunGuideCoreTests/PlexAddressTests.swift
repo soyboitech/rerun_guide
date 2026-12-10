@@ -8,15 +8,26 @@ final class PlexAddressTests: XCTestCase {
     final class Stub: URLProtocol {
         nonisolated(unsafe) static var routes: [String: String] = [:]
         nonisolated(unsafe) static var seen: [URLRequest] = []
+        /// Answers given in turn for "host/path" (the last one again and again), ahead of `routes`; and a wait before the
+        /// answer for "host/path".
+        nonisolated(unsafe) static var turns: [String: [String]] = [:]
+        nonisolated(unsafe) static var delays: [String: TimeInterval] = [:]
+        static func turn(_ key: String) -> String? {
+            guard let t = turns[key], let first = t.first else { return nil }
+            if t.count > 1 { turns[key] = Array(t.dropFirst()) }
+            return first
+        }
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func stopLoading() {}
         override func startLoading() {
             Self.seen.append(request)
             let page = request.value(forHTTPHeaderField: "X-Plex-Container-Start").map { "#" + $0 } ?? ""
-            guard let url = request.url, let body = Self.routes["\(url.host ?? "")\(url.path)\(page)"] ?? Self.routes["\(url.host ?? "")\(url.path)"] else {
+            let key = "\(request.url?.host ?? "")\(request.url?.path ?? "")"
+            guard let url = request.url, let body = Self.turn(key) ?? Self.routes[key + page] ?? Self.routes[key] else {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)); return
             }
+            if let wait = Self.delays[key] { Thread.sleep(forTimeInterval: wait) }
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
                                 cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(body.utf8))

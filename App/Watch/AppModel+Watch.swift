@@ -547,16 +547,19 @@ extension AppModel {
     }
 
     /// Per-program override from the banner: the player reloads at the current position with the new tracks.
-    /// The override holds for that program only (`itemID`, default the one on now).
-    private func setTracks(itemID: String? = nil, _ change: (inout TrackSelection) -> Void) {
+    /// The override holds for that program only (`itemID`, default the one on now). A subtitle the viewer changes is
+    /// theirs from then on (`bySettings` cleared: on Plex it stays on the film, as in Plex's own apps); the subtitle
+    /// retry's Off (`viewer` false) keeps whose choice it was.
+    private func setTracks(itemID: String? = nil, viewer: Bool = true, _ change: (inout TrackSelection) -> Void) {
         guard playback != nil, let id = itemID ?? watchInfo()?.slot.item.id else { return }
-        var sel = trackSelection(for: playbackTracks, itemID: id); change(&sel)
+        var sel = trackSelection(for: playbackTracks, itemID: id); let was = sel.subtitle; change(&sel)
+        if viewer, sel.subtitle != was { sel.bySettings = false }
         playback?.tracks = .init(itemID: id, selection: sel); tunes += 1
     }
 
     /// Program `itemID`, asked for with a subtitle, didn't start: reload it at the same position with subtitles off.
     func dropSubtitles(itemID: String) {
-        setTracks(itemID: itemID) { $0.subtitle = .off }
+        setTracks(itemID: itemID, viewer: false) { $0.subtitle = .off }
         toast("Couldn’t show subtitles for this one.")
     }
 

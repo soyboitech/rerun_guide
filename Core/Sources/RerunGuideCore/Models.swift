@@ -366,6 +366,9 @@ public struct TrackSelection: Hashable, Sendable {
     public enum Subtitle: Hashable, Sendable { case auto, off, track(String) }
     public var audioID: String? = nil
     public var subtitle: Subtitle = .auto
+    /// The subtitle is the Settings' choice (`AppModel.trackSelection`), not one the viewer made in the banner: Plex then
+    /// writes nothing for Off and puts a pick back after its decision (`PlexClient.playbackSource`). Never saved.
+    public var bySettings = false
     public init(audioID: String? = nil, subtitle: Subtitle = .auto) { self.audioID = audioID; self.subtitle = subtitle }
     public var isDefault: Bool { audioID == nil && subtitle == .auto }
 
@@ -417,8 +420,8 @@ public struct PlaybackSource: Sendable {
     /// true: the server already started the stream at the requested offset (Plex HLS transcode), so do NOT seek.
     /// false: the stream starts at 0 (direct play, Jellyfin/Emby HLS); the player must seek to the offset itself.
     public let startsAtOffset: Bool
-    /// true when a chosen subtitle rides in the HLS playlist as a text rendition the player must select (Jellyfin/Emby);
-    /// false when it is burned into the picture (Plex) or no subtitle was requested.
+    /// true when a subtitle rides in the HLS playlist as a text rendition the player must select (Jellyfin/Emby's pick,
+    /// Plex's pick or its own choice as WebVTT); false when it is burned into the picture or none was requested.
     public let subtitleInPlaylist: Bool
 
     public init(url: URL, startsAtOffset: Bool, subtitleInPlaylist: Bool = false) {

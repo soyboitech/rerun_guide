@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 
 public struct PlexPIN: Sendable {
     public let id: Int
@@ -254,6 +255,13 @@ public final class PlexClient: MediaServer, Sendable {
     /// The screen turned an HDR stream down although `AVPlayer.eligibleForHDRPlayback` said it could show HDR. Set by the
     /// player, cleared when the app comes back to the foreground; meanwhile Plex tone-maps HDR (`transcodeSource`).
     @MainActor public static var hdrRefused = false
+    /// The part and streams `tracks(for:)` read last, by rating key: `playbackSource` follows them to the subtitle that
+    /// will show (the pick, or the one Plex has selected) without asking again.
+    private let kept = OSAllocatedUnfairLock<(key: String, partID: Int, streams: [Stream])?>(initialState: nil)
+    /// A film's picks, its decision and the put-back (`playbackSource`), as one task a cancelled load can't cut short. The
+    /// next load of that film waits for it before it reads the streams: read between the two PUTs, the Settings' pick
+    /// would pass for the account's own and be "put back" for good.
+    private let units = OSAllocatedUnfairLock<[String: Task<Data?, Never>]>(initialState: [:])
 
     public init(baseURL: URL, token: String, clientID: String, serverName: String = "Plex", maxBitrateKbps: Int = 0, relay: Bool = false) {
         self.serverName = serverName; self.maxBitrateKbps = maxBitrateKbps; self.relay = relay
@@ -320,6 +328,8 @@ public final class PlexClient: MediaServer, Sendable {
         let `default`: Bool?; let forced: Bool?
         /// Plex's "SDH" flag on a subtitle.
         let hearingImpaired: Bool?
+        /// The one of its kind the part plays for this account: Plex's own choice, or the last pick put on the part.
+        let selected: Bool?
     }
     private struct StreamMetadata: Decodable {
         struct Media: Decodable { struct Part: Decodable { let id: Int; let Stream: [Stream]? }; let Part: [Part]? }
@@ -527,7 +537,10 @@ public final class PlexClient: MediaServer, Sendable {
     }
 
     public func tracks(for item: MediaItem) async throws -> [MediaTrack] {
-        try await streams(for: item.id).streams.compactMap { s in
+        await settled(item.id)
+        let part = try await streams(for: item.id)
+        kept.withLock { $0 = (item.id, part.partID, part.streams) }
+        return part.streams.compactMap { s in
             guard let kind: MediaTrack.Kind = s.streamType == 2 ? .audio : s.streamType == 3 ? .subtitle : nil else { return nil }
             var title = s.displayTitle ?? s.title ?? s.language ?? s.codec ?? "Track \(s.id)"
             // "Commentary · English (AAC Stereo)", but the title alone once it names the summary or the language ("English
@@ -541,26 +554,85 @@ public final class PlexClient: MediaServer, Sendable {
         }
     }
 
+    /// The player's program (`session` "watch") with `tracks`. The transcoder follows the part's *selected* streams, and
+    /// the only way to pick them is the PUT every official client makes: it becomes this account's choice for the film in
+    /// every Plex app, as a pick in Plex's own apps does. So a pick in the banner is PUT and stays; the Settings' subtitle
+    /// (`bySettings`) is PUT, asked for and put back, and the session keeps what it decided (a jump that restarts the
+    /// transcoder included, burned in or not: measured 2026-12-09); their Off is no PUT at all (`skipSubtitles=1` alone
+    /// leaves the subtitle out). A failed PUT just means the server's choice plays. A text subtitle, the pick or with none
+    /// the one Plex has selected, comes as WebVTT in the playlist rather than burned into the picture
+    /// (`subtitleInPlaylist`). Any other session (the guide's preview) gets the server's choice as before, with no metadata
+    /// round trip. An audio pick stays a PUT.
     public func playbackSource(for item: MediaItem, startingAt offset: TimeInterval, session: String, tracks: TrackSelection) async throws -> PlaybackSource {
-        // Server defaults (guide preview, trailers) need no metadata round trip.
-        if !tracks.isDefault {
-            // The transcoder follows the part's *selected* streams, and the only way to pick them is the PUT every official
-            // client makes. Side effect: it changes the part's default audio/subtitle for this account server-wide, exactly
-            // as choosing a track in Plex's own clients does.
-            // subtitleStreamID=0 clears the subtitle. A failed PUT just means server defaults; playback still starts.
-            let partID = try await streams(for: item.id).partID
-            var query = [URLQueryItem(name: "allParts", value: "1")]
-            if let a = tracks.audioID { query.append(URLQueryItem(name: "audioStreamID", value: a)) }
-            switch tracks.subtitle {
-            case .track(let id): query.append(URLQueryItem(name: "subtitleStreamID", value: id))
-            case .off: query.append(URLQueryItem(name: "subtitleStreamID", value: "0"))
-            case .auto: break
-            }
-            var put = request("/library/parts/\(partID)", query: query)
-            put.httpMethod = "PUT"
-            do { _ = try await HTTP.data(put) } catch { print("PlexClient.playbackSource: select streams on part \(partID):", error) }
+        guard session == "watch" else { return try await transcodeSource(ratingKey: item.id, offset: offset, session: session, subtitle: tracks.subtitle) }
+        await settled(item.id)   // the Settings' pick of an earlier load, still on its way back
+        var part = kept.withLock { $0?.key == item.id ? $0 : nil }.map { (partID: $0.partID, streams: $0.streams) }
+        if part == nil, !tracks.isDefault { part = try await streams(for: item.id) }
+        let subs = part?.streams.filter { $0.streamType == 3 } ?? []
+        let selected = subs.first { $0.selected == true }.map { String($0.id) }
+        let pick: String? = if case .track(let id) = tracks.subtitle { id } else { nil }
+        let shown = pick ?? (tracks.subtitle == .auto ? selected : nil)
+        let text = subs.contains { String($0.id) == shown && Self.textCodecs.contains($0.codec?.lowercased() ?? "") }
+        let put: String? = switch tracks.subtitle {
+        case .off: tracks.bySettings ? nil : "0"
+        case .track(let id): tracks.bySettings && id == selected ? nil : id
+        case .auto: nil
         }
-        return try await transcodeSource(ratingKey: item.id, offset: offset, session: session, subtitle: tracks.subtitle)
+        let back = tracks.bySettings && pick != nil && put != nil ? selected ?? "0" : nil
+        let query = await transcodeQuery(ratingKey: item.id, offset: offset, session: session, subtitle: tracks.subtitle, text: text)
+        var answer: Data?
+        if let partID = part?.partID, tracks.audioID != nil || pick != nil || put != nil {
+            try Task.checkCancellation()   // nothing PUT yet, so nothing to put back
+            // Once the load is cancelled the unit asks no more decisions, only puts back: a /decision under the session ends
+            // the stream sent under it, and the next channel's may be on its way.
+            let gone = OSAllocatedUnfairLock(initialState: false)
+            let unit = Task { [self] in
+                await select(partID, audio: tracks.audioID, subtitle: put)
+                var answer: Data? = nil, restore = back
+                if !gone.withLock({ $0 }) { answer = await decide(query) }
+                // Another subtitle in the decision, or none: another load of this film (here, or on another device of the
+                // account, on the same channel) put its pick back meanwhile, or PUT its own. Once more. What goes back is
+                // the subtitle read before; but a read that already showed the pick (nothing PUT, nothing to put back) may
+                // have been another load's pick, and if the second decision has ours, the first one's subtitle (none: "0")
+                // is the better guess at the account's own. ponytail: two devices whose Settings pick different subtitles
+                // of one film in the same second can still leave one of those picks on it, as every pick stayed before.
+                let first = Self.decidedSubtitle(answer)
+                if let pick, first?.id.map(String.init) != pick, !gone.withLock({ $0 }) {
+                    await select(partID, subtitle: pick); answer = await decide(query)
+                    if tracks.bySettings, back == nil, let first, Self.decidedSubtitle(answer)?.id.map(String.init) == pick {
+                        restore = first.id.map(String.init) ?? "0"
+                    }
+                }
+                if let restore { await select(partID, subtitle: restore) }
+                return answer
+            }
+            units.withLock { $0[item.id] = unit }
+            answer = await withTaskCancellationHandler { await unit.value } onCancel: { gone.withLock { $0 = true } }
+            units.withLock { if $0[item.id] == unit { $0[item.id] = nil } }
+        } else { answer = await decide(query) }
+        try Self.refuse(answer, ratingKey: item.id)
+        // An answer that can't be read tells nothing either way: the request asked for the text, so the player looks for it.
+        let decided = Self.decidedSubtitle(answer)
+        let inPlaylist = text && decided.map { $0.id != nil && $0.decision != "burn" && (pick == nil || $0.id.map(String.init) == pick) } ?? text
+        return PlaybackSource(url: plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query: query),
+                              startsAtOffset: true, subtitleInPlaylist: inPlaylist)
+    }
+
+    /// Waits for the picks and put-back of this film that an earlier load started (`units`).
+    private func settled(_ key: String) async {
+        if let unit = units.withLock({ $0[key] }) { _ = await unit.value }
+    }
+
+    /// A PUT on the part: the streams its transcodes follow ("0" for no subtitle). A failed one just means the server's
+    /// choice plays.
+    private func select(_ partID: Int, audio: String? = nil, subtitle: String?) async {
+        var query = [URLQueryItem(name: "allParts", value: "1")]
+        if let audio { query.append(URLQueryItem(name: "audioStreamID", value: audio)) }
+        if let subtitle { query.append(URLQueryItem(name: "subtitleStreamID", value: subtitle)) }
+        guard query.count > 1 else { return }
+        var put = request("/library/parts/\(partID)", query: query)
+        put.httpMethod = "PUT"
+        do { _ = try await HTTP.data(put) } catch { print("PlexClient.select: streams on part \(partID):", error) }
     }
 
     /// Best-effort `/video/:/transcode/universal/stop` for this device's `session`; PMS prunes stragglers itself.
@@ -588,14 +660,26 @@ public final class PlexClient: MediaServer, Sendable {
         return try await transcodeSource(ratingKey: extra.ratingKey, offset: 0, session: session)
     }
 
-    /// Universal-transcoder HLS start for any rating key (items and extras alike); the server starts at `offset`.
-    /// The session id is stable per device + purpose, so a reload replaces the old transcode instead of adding one.
-    /// Subtitles: `.track` → `subtitles=burn` (the HLS transcoder burns the part's selected text/PGS sub into the picture, so
-    /// `subtitleInPlaylist` is always false); `.off` → `skipSubtitles=1`; `.auto` → nothing. Both values are what other
-    /// Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
-    /// Throws `.refused` when /decision says the server won't stream it at all (`refusal`).
+    /// The subtitle codecs Plex sends as WebVTT segments (measured for SRT, 2026-12-09). Picture subtitles (PGS, VobSub)
+    /// and ASS are burned into the picture.
+    static let textCodecs: Set<String> = ["srt", "subrip", "mov_text", "webvtt", "vtt", "smi", "ttml"]
+
+    /// Universal-transcoder HLS start for any rating key (items and extras alike) with the server's choice of tracks: the
+    /// guide's preview and trailers. Throws `.refused` when /decision says the server won't stream it at all.
     private func transcodeSource(ratingKey: String, offset: TimeInterval, session: String,
                                  subtitle: TrackSelection.Subtitle = .auto) async throws -> PlaybackSource {
+        let query = await transcodeQuery(ratingKey: ratingKey, offset: offset, session: session, subtitle: subtitle, text: false)
+        try Self.refuse(await decide(query), ratingKey: ratingKey)
+        return PlaybackSource(url: plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query: query), startsAtOffset: true)
+    }
+
+    /// The query of a stream that the server starts at `offset`. The session id is stable per device + purpose, so a
+    /// reload replaces the old transcode instead of adding one. Subtitles: a pick (`.track`) is burned into the picture
+    /// (`subtitles=burn`), or with `text` sent as WebVTT segments (`subtitles=auto` and the WebVTT target, which also
+    /// sends the text subtitle Plex has selected itself under `.auto`); `.off` → `skipSubtitles=1`; `.auto` → nothing.
+    /// Those are the values other Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
+    private func transcodeQuery(ratingKey: String, offset: TimeInterval, session: String, subtitle: TrackSelection.Subtitle,
+                                text: Bool) async -> [URLQueryItem] {
         // fMP4 HLS (container=mp4) with hevc in the target, so HEVC sources direct-stream instead of transcoding; HEVC over
         // HLS needs fMP4 per Apple's spec. Profile-Extra grammar as in Plex's own clients.
         // The target only counts under X-Plex-Platform "Generic" (measured on PMS 1.43.5, 2026-10-26): "tvOS", "iOS" and
@@ -613,6 +697,7 @@ public final class PlexClient: MediaServer, Sendable {
         if await MainActor.run(body: { PlexClient.hdrRefused }) || !AVPlayer.eligibleForHDRPlayback {
             profile += "+add-limitation(scope=videoCodec&scopeName=hevc&type=match&name=video.colorTrc&list=bt709|smpte170m|bt470bg&isRequired=false)"
         }
+        if text { profile += "+add-transcode-target(type=subtitleProfile&context=streaming&protocol=hls&container=webvtt&subtitleCodec=webvtt)" }
         var query = [
             ("path", "/library/metadata/\(ratingKey)"), ("mediaIndex", "0"), ("partIndex", "0"),
             ("protocol", "hls"), ("directPlay", "0"), ("directStream", "1"), ("fastSeek", "1"),
@@ -622,27 +707,49 @@ public final class PlexClient: MediaServer, Sendable {
             ("X-Plex-Version", plexIdentity["X-Plex-Version"]!), ("X-Plex-Client-Profile-Extra", profile),
         ].map { URLQueryItem(name: $0, value: $1) } + Self.capQuery(maxBitrateKbps, session: session, relay: relay)
         switch subtitle {
-        case .track: query.append(URLQueryItem(name: "subtitles", value: "burn"))
+        case .track: query.append(URLQueryItem(name: "subtitles", value: text ? "auto" : "burn"))
         case .off: query.append(URLQueryItem(name: "skipSubtitles", value: "1"))
         case .auto: break
         }
-        // PMS 1.43 can answer start.m3u8 with 400 unless this client first asked for a decision on the same item, as every
-        // official client does: a GET of the same query on /decision. A refusal there is the viewer's answer (it can come
-        // with an error status); anything else, a failed or unreadable decision included, still gives start its try.
+        return query
+    }
+
+    /// PMS 1.43 can answer start.m3u8 with 400 unless this client first asked for a decision on the same query, as every
+    /// official client does: a GET on /decision. Its answer, which can come with an error status; nil when none came.
+    private func decide(_ query: [URLQueryItem]) async -> Data? {
         var decision = URLRequest(url: plexURL(baseURL, "/video/:/transcode/universal/decision", query: query))
         decision.timeoutInterval = 10
         decision.setValue("application/json", forHTTPHeaderField: "Accept")
-        let answer: Data?
-        do { answer = try await HTTP.data(decision) }
-        catch MediaServerError.http(_, let body) { answer = Data(body.utf8) }
-        catch { answer = nil }
-        if let d = answer.flatMap({ try? JSONDecoder().decode(Decision.self, from: $0).MediaContainer }),
-           let why = Self.refusal(general: d.generalDecisionCode, transcode: d.transcodeDecisionCode) {
-            print("PlexClient.transcodeSource: /decision for \(ratingKey):", d.generalDecisionCode ?? 0, d.generalDecisionText ?? "")
-            throw MediaServerError.refused(why)
-        }
-        return PlaybackSource(url: plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query: query),
-                              startsAtOffset: true, subtitleInPlaylist: false)
+        do { return try await HTTP.data(decision) }
+        catch MediaServerError.http(_, let body) { return Data(body.utf8) }
+        catch { return nil }
+    }
+
+    /// A refusal in a decision is the viewer's answer; anything else, a failed or unreadable decision included, still
+    /// gives start its try.
+    private static func refuse(_ answer: Data?, ratingKey: String) throws {
+        guard let d = answer.flatMap({ try? JSONDecoder().decode(Decision.self, from: $0).MediaContainer }),
+              let why = refusal(general: d.generalDecisionCode, transcode: d.transcodeDecisionCode) else { return }
+        print("PlexClient.transcodeSource: /decision for \(ratingKey):", d.generalDecisionCode ?? 0, d.generalDecisionText ?? "")
+        throw MediaServerError.refused(why)
+    }
+
+    /// The decision's subtitle stream: its id, and "burn" when Plex burns it into the picture; no id when the part has none.
+    /// nil when the part can't be read. Read apart from the rest, every field optional, so nothing in it can switch the
+    /// refusal check off.
+    static func decidedSubtitle(_ answer: Data?) -> (id: Int?, decision: String?)? {
+        // Lenient: the decision sends a stream's id as a string ("251367"), where the metadata sends a number.
+        struct S: Decodable { let id: LenientDouble?; let streamType: LenientDouble?; let decision: String? }
+        struct Part: Decodable { let Stream: [S]? }
+        struct Media: Decodable { let Part: [Part]? }
+        struct M: Decodable { let Media: [Media]? }
+        struct Inner: Decodable { let Metadata: [M]? }
+        struct D: Decodable { let MediaContainer: Inner }
+        let part = answer.flatMap { try? JSONDecoder().decode(D.self, from: $0) }?.MediaContainer.Metadata?.first?.Media?.first?.Part?.first
+        guard let streams = part?.Stream else { return nil }
+        guard let s = streams.first(where: { $0.streamType?.value == 3 }) else { return (nil, nil) }
+        guard let id = s.id?.value.map({ Int($0) }) else { return nil }
+        return (id, s.decision)
     }
 
     /// maxVideoBitrate and the videoResolution that goes with it for a `session` stream under the Settings cap `setting`

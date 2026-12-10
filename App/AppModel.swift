@@ -774,9 +774,11 @@ final class AppModel {
     /// the same channel never inherits the override (its stream indices belong to another file).
     func trackSelection(for tracks: [MediaTrack], itemID: String) -> TrackSelection {
         if let t = playback?.tracks, t.itemID == itemID { return t.selection }
-        return .preferred(for: tracks, server: server?.kind, audioLanguage: settings.audioLanguage, subtitleMode: settings.subtitleMode,
-                          subtitleLanguage: settings.subtitleLanguage ?? Self.deviceLanguage, deviceLanguage: Self.deviceLanguage,
-                          captions: Self.captionsAlwaysOn, audioDescription: Self.audioDescriptions)
+        var sel = TrackSelection.preferred(for: tracks, server: server?.kind, audioLanguage: settings.audioLanguage, subtitleMode: settings.subtitleMode,
+                                           subtitleLanguage: settings.subtitleLanguage ?? Self.deviceLanguage, deviceLanguage: Self.deviceLanguage,
+                                           captions: Self.captionsAlwaysOn, audioDescription: Self.audioDescriptions)
+        sel.bySettings = true
+        return sel
     }
 
     /// The device's closed captions are on (Accessibility › Subtitles and Captioning): read as each program loads. Not

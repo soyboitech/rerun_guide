@@ -368,7 +368,7 @@ struct WatchScreen: View {
                 // The demo's fixed sample is shorter than any slot, so it loops instead of seeking.
                 result = Loaded(key: key, url: src.url, startsAtOffset: src.startsAtOffset, offset: offset, trailer: nil, loop: server.kind == .demo,
                                 subtitleInPlaylist: src.subtitleInPlaylist, tracks: sel,
-                                subtitleRisk: { if case .track = sel.subtitle { true } else { false } }(),
+                                subtitleRisk: src.subtitleInPlaylist || { if case .track = sel.subtitle { true } else { false } }(),
                                 subtitle: { if case .track(let id) = sel.subtitle { tracks.first { $0.id == id } } else { nil } }(),
                                 seek: seek)
             } catch {
@@ -401,8 +401,9 @@ private struct Loaded: Equatable {
     let key: LoadKey; let url: URL?; let startsAtOffset: Bool; let offset: TimeInterval; let trailer: MediaItem?; let loop: Bool
     /// What was asked of the server, so the player can finish the subtitle choice (see `PlayerUIView.selectLegible`).
     var subtitleInPlaylist = false; var tracks = TrackSelection()
-    /// A subtitle track was picked: the one thing a failure before the first frame is blamed on. Not Plex's .auto: the
-    /// fallback's .off would make PlexClient change the account-wide subtitle choice.
+    /// A subtitle track was picked, or the server put its own choice in the playlist (Plex's selected text subtitle): the
+    /// one thing a failure before the first frame is blamed on. The retry's Off writes nothing to Plex when the Settings
+    /// or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps).
     var subtitleRisk = false
     var subtitle: MediaTrack? = nil
     var error: String? = nil
@@ -849,22 +850,26 @@ private final class PlayerUIView: UIView {
     }
     private static let lifted = [AVTextStyleRule(textMarkupAttributes: [kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String: 45])].compactMap { $0 }
 
-    /// Jellyfin/Emby carry a chosen subtitle as an HLS text rendition (Emby marks none DEFAULT, so AVPlayer shows nothing
+    /// The servers carry a chosen subtitle as an HLS text rendition (Emby marks none DEFAULT, so AVPlayer shows nothing
     /// unless told): pick it by its name (the server's DisplayTitle), else by its language (as forced as the pick first),
-    /// else none. "Off" or a burned-in pick clears whatever AVPlayer picked on its own; Auto leaves AVPlayer's default alone.
+    /// else the only one there is (Plex sends one, named "Default"), else none. Plex's own choice under Auto comes the same
+    /// way: its one rendition (by itself AVPlayer shows only a forced one). "Off" or a burned-in pick clears whatever
+    /// AVPlayer picked on its own; Auto with nothing in the playlist leaves AVPlayer's default alone.
     /// Runs only once the first frame shows: AVPlayer holds the picture for a selected forced rendition, and Emby holds a
     /// new session's first subtitle segment 4–12 s (30–88 s cold); selected after it, the picture starts in under a second.
     private func selectLegible(_ item: AVPlayerItem, _ l: Loaded) {
-        guard l.tracks.subtitle != .auto else { return }
+        guard l.tracks.subtitle != .auto || l.subtitleInPlaylist else { return }
         Task { @MainActor in
             guard let g = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
-            guard l.subtitleInPlaylist, let want = l.subtitle else { item.select(nil, in: g); return }
+            let only = g.options.count == 1 ? g.options.first : nil
+            guard l.subtitleInPlaylist else { item.select(nil, in: g); return }
+            guard let want = l.subtitle else { item.select(only, in: g); return }
             let lang = g.options.filter { o in
                 let c = o.locale?.language.languageCode
                 return [o.extendedLanguageTag, c?.identifier, c?.identifier(.alpha3)].contains { MediaTrack.sameLanguage($0, want.language) }
             }
             let pick = g.options.first { $0.displayName == want.title }
-                ?? lang.first { $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == want.isForced } ?? lang.first
+                ?? lang.first { $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == want.isForced } ?? lang.first ?? only
             item.select(pick, in: g)
         }
     }
