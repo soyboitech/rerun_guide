@@ -20,6 +20,9 @@ export const ClientDevice = {
   version: '1.0',
 }
 
+/** A progress report (`MediaServer.report`): the program started, is at a place playing or paused, or was left. */
+export type PlaybackReport = 'start' | 'playing' | 'paused' | 'stop'
+
 /**
  * Every backend (Plex, Emby, Jellyfin, demo) implements this. The guide and player only ever see this interface.
  * A Kotlin interface with default methods, so an abstract class here: backends `extends MediaServer`.
@@ -52,6 +55,11 @@ export abstract class MediaServer {
   /** Marks `item` (an episode itself, not its show) watched for the signed-in user, as the server's own "mark as
    *  watched" does. No-op for the demo. */
   async markWatched(item: MediaItem): Promise<void> {}
+  /** Tells the server where the viewer is in `item`, as its own apps do, so its Continue Watching keeps the place
+   *  (`AppModel` `reportTick`: a program started from its beginning). `session`: the stream's label, as in
+   *  `playbackSource`. `subtitle`: the subtitle track on, null for none. Best effort, given up after 5 s. No-op for the
+   *  demo. */
+  async report(event: PlaybackReport, item: MediaItem, position: number, session: string, subtitle: string | null = null): Promise<void> {}
   /** Absolute, authenticated URL for a server-relative artwork path, or null. */
   abstract artworkURL(path: string | null | undefined): string | null
   /** The server's playlists or collections (`kind`; every other kind has none), for the New channel picker: each one's

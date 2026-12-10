@@ -15,6 +15,8 @@ import { PlexClient } from '../src/core/PlexClient'
 import { AppModel } from '../src/app/AppModel'
 import '../src/app/AppModelWatch'
 
+if (!('navigator' in globalThis)) Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { language: 'en-US' } })   // a progress report reads the subtitle on (Node 20 has none)
+
 const episode = new MediaItem({ id: 'ep7', kind: 'episode', title: 'Pilot', seriesTitle: 'Show', seriesID: 'show3', runtime: 1320 })
 
 /** The requests a stand-in answering 200 `{}` received while `block` ran against its address. */
@@ -82,9 +84,10 @@ const loaded = DemoMediaServer.items.find(i => i.id === 'm1')!.addedAt! + 6 * 86
 const lineup = ChannelBuilder.channelsFrom(ChannelBuilder.automaticChannels(DemoMediaServer.items, 4, 24, 12, loaded), DemoMediaServer.items, loaded)
 const T = new Date(2026, 9, 28, 22, 40).getTime() / 1000
 
-/** A Plex server as far as the model can tell, that records what it is asked to mark. */
+/** A Jellyfin server as far as the model can tell, that records what it is asked to mark. (Plex leaves a program with
+ *  a progress report on to its own count: progress-report.test.ts.) */
 class Spy extends DemoMediaServer {
-  readonly kind: ServerKind = 'plex'
+  readonly kind: ServerKind = 'jellyfin'
   readonly marked: string[] = []
   async markWatched(item: MediaItem): Promise<void> { this.marked.push(item.id) }
 }

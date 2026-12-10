@@ -137,6 +137,7 @@ export function WatchScreen() {
   }, [scrambled, held])
   useEffect(() => () => {
     model.cancelTimer('banner'); model.spotChanged(null); loaded.value = null; model.trailerOnAir = null
+    model.endReport(true)
     model.server?.stopPlayback('watch').catch(() => {})
   }, [])
 
@@ -352,9 +353,14 @@ interface Job { active: boolean }
  * fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them. Its result is
  * dropped once `job` is inactive (the Kotlin coroutine's cancellation).
  */
-async function load(model: AppModel, loaded: MutableState<Loaded | null>, key: LoadKey | null, skipSpot: boolean, job: Job,
+export async function load(model: AppModel, loaded: MutableState<Loaded | null>, key: LoadKey | null, skipSpot: boolean, job: Job,
                     tries: TrailerTries = new TrailerTries()): Promise<void> {
   if (key == null) return
+  // The last program's progress report ends first if this is no longer it (`endReport`), and the reports land, whichever
+  // load put them there; then a load cancelled meanwhile goes no further, not even to spend the house spot's turn.
+  model.endReport()
+  await model.reportTail
+  if (!job.active) return
   const server = model.server
   if (server == null) return
   const ch = model.channel(key.channelID)
@@ -436,7 +442,7 @@ function LoadKey(channelID: string, slot: Slot, tune: number, isBreak: boolean):
 function same(a: LoadKey | null | undefined, b: LoadKey | null | undefined): boolean {
   return (a?.id ?? null) === (b?.id ?? null)
 }
-function loadKey(model: AppModel, info: WatchInfo | null): LoadKey | null {
+export function loadKey(model: AppModel, info: WatchInfo | null): LoadKey | null {
   return info != null ? LoadKey(info.channel.id, info.slot, model.tunes, info.isBreak) : null
 }
 

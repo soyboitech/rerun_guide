@@ -6,7 +6,7 @@ import {
 } from './Lang'
 import { ChannelBuilder } from './GuideGenerator'
 import {
-  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, URLRequest, isCancellation, queryString, runCatchingNonCancel,
+  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, PlaybackReport, URLRequest, isCancellation, queryString, runCatchingNonCancel,
 } from './MediaServer'
 import { LibrarySection, MediaItem, MediaTrack, PlaybackSource, ServerKind, TrackSelection, swiftCompare } from './Models'
 import { Instant } from './Time'
@@ -146,10 +146,14 @@ export class JellyfinClient extends MediaServer {
   /** `session` label → PlaySessionId of the transcode last started for it, so the next load (or stopPlayback) can kill it. */
   private readonly sessions = new Map<string, string>()
   /**
-   * MediaSources[0].Id per item, filled by `tracks(item)`. Emby (verified on 4.10) only honours AudioStreamIndex /
-   * SubtitleStreamIndex when the PlaybackInfo query also names the MediaSourceId; Jellyfin doesn't mind it.
+   * MediaSources[0].Id per item, filled by `tracks(item)` and by each stream made. Emby (verified on 4.10) only honours
+   * AudioStreamIndex / SubtitleStreamIndex when the PlaybackInfo query also names the MediaSourceId; Jellyfin doesn't
+   * mind it. Progress reports name it too.
    */
   private readonly sourceIDs = new Map<string, string>()
+  /** The audio stream index that plays, per item, for its progress reports: the one the stream was asked with, else the
+   *  source's default for this account. Kept apart from `sessions`, which a reload or Home clears while the reports go on. */
+  private readonly playedAudio = new Map<string, number>()
   /** The text subtitle stream indexes per item, filled by `tracks(item)`: these are drawn by the app, never burned in. */
   private readonly textSubtitles = new Map<string, Set<number>>()
   readonly drawsSubtitles = true
@@ -523,6 +527,31 @@ export class JellyfinClient extends MediaServer {
     await runCatchingNonCancel(() => HTTP.data(this.request('/Videos/ActiveEncodings', { DeviceId: this.deviceID, PlaySessionId: id }, 'DELETE')))
   }
 
+  /**
+   * POST /Sessions/Playing, …/Progress and …/Stopped, as both servers' own apps send them. Start and progress name the
+   * play session and the audio and subtitle that play: Jellyfin (up to 10.11) stores a report's two indices as the
+   * account's choice for the item, a missing one included. The subtitle is the one on (`subtitle`), as the stream itself
+   * is asked with -1 for a text subtitle the app draws. The stop names no play session: Jellyfin would end its transcode,
+   * and the app stops its own streams.
+   */
+  async report(event: PlaybackReport, item: MediaItem, position: number, session: string, subtitle: string | null = null): Promise<void> {
+    const o: JSONObject = { ItemId: item.id, PositionTicks: Math.trunc(position * 10_000_000) }
+    const sid = this.sourceIDs.get(item.id)
+    if (sid != null) o.MediaSourceId = sid
+    if (event !== 'stop') {
+      const play = this.sessions.get(session)
+      if (play != null) o.PlaySessionId = play
+      const audio = this.playedAudio.get(item.id)
+      if (audio != null) o.AudioStreamIndex = audio
+      o.SubtitleStreamIndex = toIntOrNull(subtitle) ?? -1
+    }
+    if (event === 'playing' || event === 'paused') { o.IsPaused = event === 'paused'; o.EventName = event === 'paused' ? 'Pause' : 'TimeUpdate' }
+    const path = event === 'start' ? '/Sessions/Playing' : event === 'stop' ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress'
+    const r = this.request(path, {}, 'POST', JSON.stringify(o))
+    r.timeoutInterval = 5
+    await runCatchingNonCancel(() => HTTP.data(r))
+  }
+
   /** Both servers' "mark played" for this user: POST /Users/{id}/PlayedItems/{item}. */
   async markWatched(item: MediaItem): Promise<void> {
     await HTTP.data(this.request(`/Users/${this.userID}/PlayedItems/${item.id}`, {}, 'POST'))
@@ -583,6 +612,7 @@ export class JellyfinClient extends MediaServer {
             return stringOrNull(m, 'Type') === 'Video' && (codec === 'hevc' || codec === 'h265')
           }),
           SupportsDirectStream: boolOrNull(s, 'SupportsDirectStream'),
+          DefaultAudioStreamIndex: intOrNull(s, 'DefaultAudioStreamIndex'),
         })) ?? null,
         PlaySessionId: stringOrNull(i, 'PlaySessionId'),
         ErrorCode: stringOrNull(i, 'ErrorCode'),
@@ -595,6 +625,10 @@ export class JellyfinClient extends MediaServer {
     if (why != null) throw MediaServerError.refused(why)
     const src = info.MediaSources?.[0]
     if (!src) throw MediaServerError.invalidResponse(`no MediaSources for ${itemID}`)
+    this.sourceIDs.set(itemID, src.Id)
+    const audio = audioIndex ?? src.DefaultAudioStreamIndex
+    if (audio != null) this.playedAudio.set(itemID, audio)
+    else this.playedAudio.delete(itemID)
     // An audio pick turns direct play off, and for a file that needs nothing done (an mp4 with its one AAC track) Emby then
     // answers "direct stream" with no TranscodingUrl: play the file as it is.
     // ponytail: a non-default audio pick on such a file plays its default audio; send it to HLS if that ever matters.

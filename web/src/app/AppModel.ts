@@ -412,6 +412,10 @@ export namespace Playback {
   export interface TrackOverride { readonly itemID: string; readonly selection: TrackSelection; readonly subtitleSet?: boolean }
 }
 
+/** A progress report under way (`reportTick`): its program's channel and slot; where it was at the last tick; whether the
+ *  app's 90 % mark has fired (`watchTick` says so); whether the last report said paused, and when it went. */
+export interface ProgressReport { readonly channelID: string; readonly slot: Slot; position: number; marked: boolean; paused: boolean; sent: Instant }
+
 export interface Toast {
   readonly message: string
   readonly n: number
@@ -605,6 +609,14 @@ export class AppModel {
   backgrounded = false
   /** A started-over program that was playing when the app left: it was held at its position and plays on return. */
   resumeAfterBackground = false
+  /** The program a progress report follows (`reportTick`; changed in place each tick, which draws nothing), and the chain
+   *  every report goes through, each after the one before it, so a late one never lands after its stop. */
+  reporting: ProgressReport | null = null
+  reportTail: Promise<void> = Promise.resolve()
+  /** The program this viewing's report is or was for: one report per viewing, so one that ended (live again, say) has no
+   *  second start on the same program behind the clock (a pause, a skip back). Starting it over clears it (`tune`), and so
+   *  does a report the player's going ended (`endReport`). */
+  reportedSlotID: string | null = null
   /** Tracks of the program on screen, loaded by WatchScreen; drives the banner's Audio / Subtitles actions. */
   playbackTracks: readonly MediaTrack[] = []
   /** The break trailer on screen (WatchScreen's load for the key on screen), null when none: the screen reader names it. */
@@ -1088,6 +1100,7 @@ export class AppModel {
     const kept = this.playback?.tracks
     pb = { ...pb, tracks: kept != null && kept.itemID === pb.slot?.item.id ? kept : null }   // Start over / Back to live keep it; another program drops it
     pb = { ...pb, fromStart: pb.mode === 'start' }   // both 'start' cases above play from the slot's beginning
+    if (pb.fromStart) this.reportedSlotID = null   // a viewing of its own: its own progress report
     if (this.screen === 'guide') this.guidePark()
     this.cancelTimer('seek')   // a skip's pending reload must not load the channel we just left
     this.closeEntry()          // nor a typed number tune over a click's channel

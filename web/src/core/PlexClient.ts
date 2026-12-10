@@ -6,7 +6,8 @@ import {
 } from './Lang'
 import type { ChannelBuilder } from './GuideGenerator'
 import {
-  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, URLRequest, isCancellation, percentEncode, queryString, runCatchingNonCancel,
+  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, PlaybackReport, URLRequest, isCancellation, percentEncode, queryString,
+  runCatchingNonCancel,
 } from './MediaServer'
 import { LibrarySection, MediaItem, MediaTrack, PlaybackSource, ServerKind, TrackSelection, swiftCompare } from './Models'
 
@@ -790,6 +791,18 @@ export class PlexClient extends MediaServer {
   /** Best-effort `/video/:/transcode/universal/stop` for this device's `session`; PMS prunes stragglers itself. */
   async stopPlayback(session: string): Promise<void> {
     await runCatchingNonCancel(() => HTTP.data(this.request('/video/:/transcode/universal/stop', [['session', `${this.clientID}-${session}`]])))
+  }
+
+  /** Plex's own `/:/timeline`, as its apps send it while a program plays: the item, its state, the place and the length
+   *  in ms. `X-Plex-Session-Identifier` is the transcode's own session, so if a stop ever ends a stream, it is this one. */
+  async report(event: PlaybackReport, item: MediaItem, position: number, session: string): Promise<void> {
+    const state = event === 'paused' ? 'paused' : event === 'stop' ? 'stopped' : 'playing'
+    const r = this.request('/:/timeline', [['ratingKey', item.id], ['key', `/library/metadata/${item.id}`],
+      ['identifier', 'com.plexapp.plugins.library'], ['state', state], ['time', `${Math.trunc(position * 1000)}`],
+      ['duration', `${Math.trunc(item.runtime * 1000)}`]])
+    r.setValue(`${this.clientID}-${session}`, 'X-Plex-Session-Identifier')
+    r.timeoutInterval = 5
+    await runCatchingNonCancel(() => HTTP.data(r))
   }
 
   /** Plex's own "mark as played": PUT /:/scrobble, keyed by the item's ratingKey. */

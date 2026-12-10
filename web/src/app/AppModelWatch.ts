@@ -1,10 +1,11 @@
 // Port of android/app AppModelWatch.kt. Watching: banner, channel up/down, last channel, pause/time-shift (the
 // prototype's k_watch/wInfo/flip/togglePause/watchActs), the trip to the TV's Home screen and back, and the house spot.
 import { asObject, toIntOrNull } from '../core/Lang'
+import type { PlaybackReport } from '../core/MediaServer'
 import { Channel, MediaTrack, Slot, TrackSelection } from '../core/Models'
 import { SpotRotation } from '../core/SpotRotation'
 import { Instant, now } from '../core/Time'
-import { AppModel, Playback } from './AppModel'
+import { AppModel, Playback, ProgressReport } from './AppModel'
 import { Platform } from './Platform'
 import type { RemoteCommand } from './Remote'
 import { Clock } from './Text'
@@ -160,6 +161,8 @@ declare module './AppModel' {
     pressTrackMenu(cmd: RemoteCommand): void
     dropSubtitles(itemID: string): void
     watchTick(at?: Instant): void
+    /** Ends the progress report once what is tuned is no longer its program from the beginning (`reportTick`). */
+    endReport(force?: boolean): void
   }
 }
 
@@ -373,9 +376,15 @@ AppModel.prototype.enteredBackground = function (this: AppModel) {
   } else if (pb != null && pb.mode === 'live' && !pb.markDue) this.playback = { ...pb, fromStart: false }   // a caught-up start-over rejoins live on the way back: no longer from the beginning
   this.cancelTimer('seek'); this.closeEntry()   // a typed number doesn't tune behind the Home screen
   if (this.screen === 'link') this.linkTask?.cancel()   // the PIN poll would keep running behind the Home screen
+  // A program held for the Home screen says paused, once, and its reports go on when the app comes back: a trip to the
+  // Home screen is not a new play. One that is live again by now isn't held: its report ends here. So does one past the
+  // 90 % mark: on Plex only its stop counts it (left paused, it was not counted in 12 minutes, measured).
+  this.endReport(this.reporting?.marked === true)
+  const r = this.reporting, held = this.watchInfo()
+  if (r != null && !r.paused && held != null) { r.position = held.position; r.paused = true; r.sent = now(); sendReport(this, 'paused', r) }
   const server = this.server
   if (server == null) return Promise.resolve()
-  return Promise.all([server.stopPlayback('watch'), server.stopPlayback('preview')]).then(() => {}, () => {})
+  return Promise.all([server.stopPlayback('watch'), server.stopPlayback('preview'), this.reportTail]).then(() => {}, () => {})
 }
 
 /** Back from the Home screen: reload whatever is on screen (its stream was stopped), resume a held program where it was,
@@ -720,8 +729,13 @@ function autoOffAfter(m: AppModel): number {
 }
 
 /** The prototype's onTick: a started-over program that has caught up (`watchInfo`) goes back to live. Also marks a
- *  program started from its beginning watched on the server once it has played to 90%. */
+ *  program started from its beginning watched on the server once it has played to 90%, and then reports its progress
+ *  (`reportTick`), on every way out of the first part. */
 AppModel.prototype.watchTick = function (this: AppModel, at: Instant = now()) {
+  try { tick.call(this, at) } finally { reportTick(this, at) }
+}
+
+const tick = function (this: AppModel, at: Instant) {
   let pb = this.playback
   if (pb == null || this.screen !== 'watch') return
   const info = this.watchInfo(at)
@@ -753,6 +767,7 @@ AppModel.prototype.watchTick = function (this: AppModel, at: Instant = now()) {
   // with no break to speak of (a packed short started before it aired: none, or under the second a tick takes to see
   // one) is its own program again at another place under the same load key: the stream is asked to move.
   if (pb.mode === 'start' && info.live && !info.isBreak && !this.backgrounded) {
+    this.endReport()   // while the playback still says where its program got to
     if (info.slot.id === pb.slot?.id && info.slot.duration - info.slot.item.runtime < 1) this.tunes += 1
     pb = Playback(pb.channelID, 'live', info.slot.start, { slot: info.slot })
     this.playback = pb
@@ -769,7 +784,80 @@ AppModel.prototype.watchTick = function (this: AppModel, at: Instant = now()) {
     if (server == null) { if (!pb.markDue) this.playback = { ...pb, markDue: true } }
     else {
       this.playback = { ...pb, fromStart: false }
+      // A report on this program carries the whole length in its stop from here, one that ends in this very tick too (a
+      // skip to the live edge). Plex counts a viewing itself when that stop comes past 90 % (measured on PMS 1.43): with
+      // this mark too, twice.
+      const r = this.reporting
+      if (r != null && r.channelID === info.channel.id && r.slot.id === info.slot.id) {
+        r.marked = true
+        if (server.kind === 'plex') return
+      }
       server.markWatched(info.slot.item).catch(e => console.log(`markWatched: ${e}`))
     }
   }
+}
+
+/**
+ * Progress reports for a program started from its beginning (Start over, Watch now, the guide's Play, the "Start from the
+ * beginning" tune mode), as the servers' own apps send them, so the server's Continue Watching keeps its place. Live
+ * viewing is never reported. Nothing goes out before the program has played 5 % of its length (30 s at least), so channel
+ * surfing leaves no marks; then the start, while it plays (a start can't say paused), where it is every 10 s while it
+ * plays and at once on a pause or a play, and the stop (`endReport`). One report per viewing (`reportedSlotID`). Nothing
+ * while paused (on Jellyfin each report keeps a paused transcode alive) nor behind the Home screen, where this tick may
+ * still run.
+ */
+function reportTick(m: AppModel, at: Instant): void {
+  m.endReport()
+  if (m.screen !== 'watch' || m.backgrounded) return
+  const pb = m.playback, info = m.watchInfo(at)
+  if (pb == null || info == null) return
+  const r = m.reporting
+  if (r != null) {
+    const send = r.paused !== pb.paused || (!pb.paused && at - r.sent >= 10)
+    r.position = info.position
+    if (send) { r.paused = pb.paused; r.sent = at; sendReport(m, pb.paused ? 'paused' : 'playing', r) }
+    if (m.reportedSlotID !== r.slot.id) m.reportedSlotID = r.slot.id   // a Start over before the mark keeps it: still this viewing's
+  } else if (pb.fromStart && !pb.paused && info.slot.id === pb.slot?.id && m.reportedSlotID !== info.slot.id && !info.live && !info.isBreak &&
+             !info.channel.isScrambled && m.server != null && info.position >= Math.max(30, 0.05 * info.slot.item.runtime)) {
+    const next: ProgressReport = { channelID: info.channel.id, slot: info.slot, position: info.position, marked: false, paused: false, sent: at }
+    m.reporting = next; m.reportedSlotID = next.slot.id
+    sendReport(m, 'start', next)
+  }
+}
+
+/**
+ * Ends the progress report once what is tuned is no longer its program from the beginning: another channel or program,
+ * its break, live again (Back to live, Watch live, a skip to the live edge, caught up), or the player gone (`force`: its
+ * cleanup; a viewing that goes on under a player made again then has a report of its own). Start over, a pause and the
+ * other skips keep it; Start over past the app's own 90 % mark ends it, so the viewing to the mark counts, and the new one
+ * has a report of its own. The stop says where the program is while it is still the playback, up to its end, so a missed
+ * tick leaves no old place; else where it was at the last tick, so the last place before it went live. Once the mark has
+ * fired, it says its whole length, so a server keeps no place in a program the app has just marked watched. Runs first
+ * thing in every load, on the way Home, in the tick (a skip seeks inside the stream: no load) and as a caught-up program
+ * goes live.
+ */
+AppModel.prototype.endReport = function (this: AppModel, force = false) {
+  const r = this.reporting
+  if (r == null) return
+  if (!force && this.screen === 'watch') {
+    const info = this.watchInfo()
+    if (info != null && info.channel.id === r.channelID && info.slot.id === r.slot.id && !info.isBreak && !info.live &&
+        (!r.marked || this.playback?.fromStart !== true)) return
+  }
+  this.reporting = null
+  if (force) this.reportedSlotID = null
+  const pb = this.playback
+  const at = pb != null && pb.mode === 'start' && pb.channelID === r.channelID && pb.slot?.id === r.slot.id
+    ? Math.min(pb.offset + (pb.paused ? 0 : now() - pb.startedAt), r.slot.item.runtime) : r.position
+  sendReport(this, 'stop', r, r.marked ? r.slot.item.runtime : at)
+}
+
+/** Puts a report on the chain: it goes once the one before it is done. The subtitle on goes with it: a text subtitle the
+ *  app draws makes no new stream, so only the model knows it. */
+function sendReport(m: AppModel, event: PlaybackReport, r: ProgressReport, position = r.position): void {
+  const server = m.server
+  if (server == null) return
+  const item = r.slot.item, sub = m.trackSelection(m.playbackTracks, item.id).subtitle
+  const subtitle = sub.kind === 'track' ? sub.id : null
+  m.reportTail = m.reportTail.then(() => server.report(event, item, position, 'watch', subtitle)).catch(() => {})
 }
