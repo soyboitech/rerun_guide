@@ -19,20 +19,22 @@ var g3 = SeededGenerator(seed: "bounded")
 out["bounded"] = (0..<12).map { i in Int.random(in: 0..<(i + 3) * 7, using: &g3) }
 out["fnv1a"] = ["", "a", "genre:Comedy:tv", "retro-binge-dial", "Rerun Guide ✓"].map { ["s": $0, "h": String(StableHash.fnv1a($0))] }
 
-// Films: addedAt pinned to `now` as the ports pin it (the demo's follows the wall clock), and every third one watched
-// (m3, m6, ...) so Unwatched and its rule are checked too. The demo server itself has none watched.
-func added(_ m: MediaItem, _ at: Date, watched: Bool) -> MediaItem {
+// Films: addedAt pinned to `now` as the ports pin it (the demo's follows the wall clock), every third one watched
+// (m3, m6, ...) so Unwatched and its rule are checked too, and four rated (the demo has none rated or watched).
+let ratings: [Int: Double] = [1: 8.5, 2: 6.5, 4: 0.4, 5: 9.75]
+func added(_ m: MediaItem, _ at: Date, watched: Bool, rating: Double? = nil) -> MediaItem {
     MediaItem(id: m.id, kind: m.kind, title: m.title, seriesTitle: m.seriesTitle, seriesID: m.seriesID, season: m.season,
               episode: m.episode, year: m.year, genres: m.genres, runtime: m.runtime, artworkPath: m.artworkPath,
               backdropPath: m.backdropPath, overview: m.overview, contentRating: m.contentRating, directors: m.directors,
-              actors: m.actors, libraryID: m.libraryID, addedAt: at, watched: watched)
+              actors: m.actors, libraryID: m.libraryID, addedAt: at, watched: watched, rating: rating ?? m.rating, favorite: m.favorite)
 }
 let lib = DemoMediaServer.items.map { m in
     guard m.kind == .movie, let n = Int(m.id.dropFirst()) else { return m }
-    return added(m, now.addingTimeInterval(-Double(n * 6) * 86_400), watched: n % 3 == 0)
+    return added(m, now.addingTimeInterval(-Double(n * 6) * 86_400), watched: n % 3 == 0, rating: ratings[n])
 }
 out["demoItems"] = lib.map { ["id": $0.id, "kind": $0.kind == .movie ? "movie" : "episode", "title": $0.title, "runtime": $0.runtime,
-                              "year": $0.year as Any, "genres": $0.genres, "seriesID": $0.seriesID as Any, "watched": $0.watched] }
+                              "year": $0.year as Any, "genres": $0.genres, "seriesID": $0.seriesID as Any, "watched": $0.watched,
+                              "rating": $0.rating as Any, "favorite": $0.favorite, "halfStars": $0.halfStars as Any, "castLine": $0.castLine as Any] }
 let defs = ChannelBuilder.automaticChannels(from: lib, now: now)
 out["automatic"] = defs.map { ["id": $0.id, "number": $0.number, "name": $0.name, "tag": $0.tag, "rule": $0.rule.map(\.label), "order": $0.order.rawValue] }
 // An automatic channel of one show's episodes plays In order: the Drama and Crime TV shelves (Precinct 9 alone) above,

@@ -13869,12 +13869,16 @@
   },
   "demoItems" : [
     {
+      "castLine" : "With Rex Tallow, Dolores Finch",
+      "favorite" : false,
       "genres" : [
         "Horror",
         "Comedy"
       ],
+      "halfStars" : 9,
       "id" : "m1",
       "kind" : "movie",
+      "rating" : 8.5,
       "runtime" : 5520,
       "seriesID" : null,
       "title" : "Night of the Rental Returns",
@@ -13882,11 +13886,15 @@
       "year" : 1985
     },
     {
+      "castLine" : "With Kip Navarro, Bea Saltonstall",
+      "favorite" : false,
       "genres" : [
         "Sci-Fi"
       ],
+      "halfStars" : 7,
       "id" : "m2",
       "kind" : "movie",
+      "rating" : 6.5,
       "runtime" : 7080,
       "seriesID" : null,
       "title" : "Chrome Horizon",
@@ -13894,11 +13902,15 @@
       "year" : 1984
     },
     {
+      "castLine" : "With Dolores Finch, Hal Pruett",
+      "favorite" : false,
       "genres" : [
         "Drama"
       ],
+      "halfStars" : null,
       "id" : "m3",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 6240,
       "seriesID" : null,
       "title" : "The Last Payphone",
@@ -13906,12 +13918,16 @@
       "year" : 1996
     },
     {
+      "castLine" : "With Rex Tallow, Kip Navarro",
+      "favorite" : false,
       "genres" : [
         "Action",
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "m4",
       "kind" : "movie",
+      "rating" : 0.40000000000000002,
       "runtime" : 5820,
       "seriesID" : null,
       "title" : "Mullet Force",
@@ -13919,12 +13935,16 @@
       "year" : 1985
     },
     {
+      "castLine" : "With Rex Tallow, Bea Saltonstall",
+      "favorite" : false,
       "genres" : [
         "Sci-Fi",
         "Comedy"
       ],
+      "halfStars" : 10,
       "id" : "m5",
       "kind" : "movie",
+      "rating" : 9.75,
       "runtime" : 6060,
       "seriesID" : null,
       "title" : "Suburban Meteor",
@@ -13932,11 +13952,15 @@
       "year" : 1991
     },
     {
+      "castLine" : "With Dolores Finch, Wendell Ash",
+      "favorite" : false,
       "genres" : [
         "Horror"
       ],
+      "halfStars" : null,
       "id" : "m6",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 5280,
       "seriesID" : null,
       "title" : "Blood on the Boardwalk",
@@ -13944,11 +13968,15 @@
       "year" : 1982
     },
     {
+      "castLine" : "With Dolores Finch, Kip Navarro",
+      "favorite" : false,
       "genres" : [
         "Drama"
       ],
+      "halfStars" : null,
       "id" : "m7",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 6600,
       "seriesID" : null,
       "title" : "Dial Tone",
@@ -13956,12 +13984,16 @@
       "year" : 1993
     },
     {
+      "castLine" : "With Rex Tallow, Hal Pruett",
+      "favorite" : false,
       "genres" : [
         "Action",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "m8",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 6720,
       "seriesID" : null,
       "title" : "Rooftop Reckoning",
@@ -13969,11 +14001,15 @@
       "year" : 1990
     },
     {
+      "castLine" : "With Bea Saltonstall, Hal Pruett",
+      "favorite" : false,
       "genres" : [
         "Drama"
       ],
+      "halfStars" : null,
       "id" : "m9",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 7560,
       "seriesID" : null,
       "title" : "The Beige Conspiracy",
@@ -13981,12 +14017,16 @@
       "year" : 1978
     },
     {
+      "castLine" : "With Kip Navarro, Dolores Finch",
+      "favorite" : false,
       "genres" : [
         "Sci-Fi",
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "m10",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 5700,
       "seriesID" : null,
       "title" : "Laser Prom",
@@ -13994,11 +14034,15 @@
       "year" : 1985
     },
     {
+      "castLine" : "With Wendell Ash, Nina Castellano",
+      "favorite" : false,
       "genres" : [
         "Horror"
       ],
+      "halfStars" : null,
       "id" : "m11",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 5940,
       "seriesID" : null,
       "title" : "Static",
@@ -14006,11 +14050,15 @@
       "year" : 1998
     },
     {
+      "castLine" : "With Dolores Finch, Rex Tallow",
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "m12",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 5580,
       "seriesID" : null,
       "title" : "Two Tickets to Tuesday",
@@ -14018,11 +14066,15 @@
       "year" : 1995
     },
     {
+      "castLine" : "With Rex Tallow, Nina Castellano",
+      "favorite" : false,
       "genres" : [
         "Action"
       ],
+      "halfStars" : null,
       "id" : "m13",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 6480,
       "seriesID" : null,
       "title" : "Iron Cul-de-Sac",
@@ -14030,12 +14082,16 @@
       "year" : 1988
     },
     {
+      "castLine" : "With Kip Navarro, Wendell Ash",
+      "favorite" : false,
       "genres" : [
         "Sci-Fi",
         "Drama"
       ],
+      "halfStars" : null,
       "id" : "m14",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 7920,
       "seriesID" : null,
       "title" : "Orbital Lullaby",
@@ -14043,11 +14099,15 @@
       "year" : 1997
     },
     {
+      "castLine" : "With Dolores Finch, Kip Navarro",
+      "favorite" : false,
       "genres" : [
         "Horror"
       ],
+      "halfStars" : null,
       "id" : "m15",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 5400,
       "seriesID" : null,
       "title" : "The Cassette Killer",
@@ -14055,11 +14115,15 @@
       "year" : 1985
     },
     {
+      "castLine" : "With Nina Castellano, Ozzie Blankenship",
+      "favorite" : false,
       "genres" : [
         "Drama"
       ],
+      "halfStars" : null,
       "id" : "m16",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 8400,
       "seriesID" : null,
       "title" : "Floodlight",
@@ -14067,11 +14131,15 @@
       "year" : 1979
     },
     {
+      "castLine" : "With Rex Tallow, Dolores Finch",
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "m17",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 5100,
       "seriesID" : null,
       "title" : "Big Hair, Bigger Trouble",
@@ -14079,13 +14147,17 @@
       "year" : 1992
     },
     {
+      "castLine" : "With Kip Navarro, Ozzie Blankenship",
+      "favorite" : false,
       "genres" : [
         "Action",
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "m18",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 7260,
       "seriesID" : null,
       "title" : "Harbor Protocol",
@@ -14093,12 +14165,16 @@
       "year" : 1994
     },
     {
+      "castLine" : "With Ozzie Blankenship, Rex Tallow",
+      "favorite" : false,
       "genres" : [
         "Sci-Fi",
         "Horror"
       ],
+      "halfStars" : null,
       "id" : "m19",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 6180,
       "seriesID" : null,
       "title" : "Moonbase Midnight",
@@ -14106,12 +14182,16 @@
       "year" : 1981
     },
     {
+      "castLine" : "With Dolores Finch, Kip Navarro",
+      "favorite" : false,
       "genres" : [
         "Comedy",
         "Drama"
       ],
+      "halfStars" : null,
       "id" : "m20",
       "kind" : "movie",
+      "rating" : null,
       "runtime" : 5760,
       "seriesID" : null,
       "title" : "Reunion Weekend",
@@ -14119,11 +14199,15 @@
       "year" : 1999
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e1",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "The Welcome Casserole",
@@ -14131,11 +14215,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e2",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "Garage Sale Gambit",
@@ -14143,11 +14231,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e3",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "Sprinkler Wars",
@@ -14155,11 +14247,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e4",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "The Mailbox Incident",
@@ -14167,11 +14263,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e5",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "Block Party Blues",
@@ -14179,11 +14279,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e6",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "Hedge Fund",
@@ -14191,11 +14295,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e7",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "Carpool Confessions",
@@ -14203,11 +14311,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "cds-s1e8",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "cds",
       "title" : "The Big Bake-Off",
@@ -14215,11 +14327,15 @@
       "year" : 1988
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s1e1",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "Grand Opening",
@@ -14227,11 +14343,15 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s1e2",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "The Food Court Feud",
@@ -14239,11 +14359,15 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s1e3",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "Arcade Fire Drill",
@@ -14251,11 +14375,15 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s1e4",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "Mannequin Overboard",
@@ -14263,11 +14391,15 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s2e1",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "Return Policy",
@@ -14275,11 +14407,15 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s2e2",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "Escalator Etiquette",
@@ -14287,11 +14423,15 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s2e3",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "The Pretzel Protocol",
@@ -14299,11 +14439,15 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Comedy"
       ],
+      "halfStars" : null,
       "id" : "smh-s2e4",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 1320,
       "seriesID" : "smh",
       "title" : "Closing Time",
@@ -14311,12 +14455,16 @@
       "year" : 1994
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e1",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "Night Shift",
@@ -14324,12 +14472,16 @@
       "year" : 1991
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e2",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "Cold Coffee",
@@ -14337,12 +14489,16 @@
       "year" : 1991
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e3",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "The Pawn Shop Job",
@@ -14350,12 +14506,16 @@
       "year" : 1991
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e4",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "Internal Affairs",
@@ -14363,12 +14523,16 @@
       "year" : 1991
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e5",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "Dead Drop",
@@ -14376,12 +14540,16 @@
       "year" : 1991
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e6",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "Witness",
@@ -14389,12 +14557,16 @@
       "year" : 1991
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e7",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "The Long Stakeout",
@@ -14402,12 +14574,16 @@
       "year" : 1991
     },
     {
+      "castLine" : null,
+      "favorite" : false,
       "genres" : [
         "Drama",
         "Crime"
       ],
+      "halfStars" : null,
       "id" : "p9-s1e8",
       "kind" : "episode",
+      "rating" : null,
       "runtime" : 2640,
       "seriesID" : "p9",
       "title" : "Badge Number",

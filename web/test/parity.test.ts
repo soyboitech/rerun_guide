@@ -22,12 +22,13 @@ const now: number = f.now
 /**
  * The demo's addedAt is relative to the wall clock when the library loads; the fixture ran at `now` (give or take
  * minutes), so pin it there or "Just Added" drifts as the days pass. Every third film is watched (m3, m6, ...), as in
- * fixturegen, so Unwatched is checked too.
+ * fixturegen, so Unwatched is checked too, and four are rated.
  */
+const ratings: Record<number, number> = { 1: 8.5, 2: 6.5, 4: 0.4, 5: 9.75 }
 const lib = DemoMediaServer.items.map(m => {
   if (m.kind !== 'movie') return m
   const n = toIntOrNull(m.id.slice(1))!
-  return m.copy({ addedAt: now - n * 6 * 86_400, watched: n % 3 === 0 })
+  return m.copy({ addedAt: now - n * 6 * 86_400, watched: n % 3 === 0, rating: ratings[n] ?? null })
 })
 
 type Row = { [k: string]: any }
@@ -52,8 +53,9 @@ test('demo items', () => {
   assert.equal(lib.length, want.length)
   want.forEach((w, i) => {
     const m = lib[i]
-    assert.deepEqual([m.id, m.kind, m.title, m.runtime, m.year, m.genres, m.seriesID, m.watched],
-      [w.id, w.kind, w.title, w.runtime, w.year ?? null, w.genres, w.seriesID ?? null, w.watched])
+    assert.deepEqual([m.id, m.kind, m.title, m.runtime, m.year, m.genres, m.seriesID, m.watched, m.rating, m.favorite, m.halfStars, m.castLine],
+      [w.id, w.kind, w.title, w.runtime, w.year ?? null, w.genres, w.seriesID ?? null, w.watched, w.rating ?? null, w.favorite,
+        w.halfStars ?? null, w.castLine ?? null])
   })
 })
 
