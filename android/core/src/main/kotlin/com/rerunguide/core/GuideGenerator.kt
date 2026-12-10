@@ -217,8 +217,11 @@ object ChannelBuilder {
      * Items matching every chip of the rule, in the sequence the channel's `order` wants
      * (`inOrder`: season/episode then year; `newestFirst`: year descending; `shuffle`: library order, shuffled per day by the scheduler,
      * or on the tape with the shows taking turns when it is episodes of two or more shows).
+     * A playlist or collection chip takes its items from `lists` (the list's library ids, `listItems`), and In order is
+     * the list's own order; the rule's other chips still narrow them.
      */
-    fun resolve(definition: ChannelDefinition, library: List<MediaItem>, now: Instant = Instant.now()): List<MediaItem> {
+    fun resolve(definition: ChannelDefinition, library: List<MediaItem>, now: Instant = Instant.now(),
+                lists: Map<String, List<String>> = emptyMap()): List<MediaItem> {
         // A marathon whose show's copies were merged under another library's (`Duplicates`) follows it by title.
         // ponytail: a show gone from the library hands its chip to another of the same name, if any; say so if it bites.
         val rule = definition.rule.map { chip ->
@@ -226,10 +229,14 @@ object ChannelBuilder {
             val moved = library.firstOrNull { it.seriesTitle == chip.title && it.seriesID != null }?.seriesID ?: return@map chip
             RuleChip.series(id = moved, title = chip.title)
         }
-        val items = library.filter { item -> rule.all { matches(it, item, now) } }
+        val list = definition.listID
+        val items = if (list != null) {
+            val byID = HashMap<String, MediaItem>(); for (i in library) byID.putIfAbsent(i.id, i)
+            (lists[list] ?: emptyList()).mapNotNull { byID[it] }.filter { item -> rule.all { it.listID != null || matches(it, item, now) } }
+        } else library.filter { item -> rule.all { matches(it, item, now) } }
         return when (definition.order) {
             PlayOrder.shuffle -> items
-            PlayOrder.inOrder -> items.sortedWith(::episodeOrder)
+            PlayOrder.inOrder -> if (list == null) items.sortedWith(::episodeOrder) else items
             PlayOrder.newestFirst -> items.sortedWith { a, b ->
                 compareValues(b.year ?: 0, a.year ?: 0).takeIf { it != 0 } ?: swiftCompare(b.title, a.title)
             }
@@ -256,6 +263,7 @@ object ChannelBuilder {
         RuleChip.unwatched -> !item.watched
         RuleChip.favorite -> item.favorite
         RuleChip.holiday -> Holiday.isGroundhogDay(item) || Holiday.entries.any { it.has(item) }
+        is RuleChip.playlist, is RuleChip.collection -> false   // `resolve` takes a list's items from its table, not by matching
     }
 
     /** Genres whose channels stay grown-up: a kids' title tagged with one (the animated Gremlins series is "Horror") is left off. */
@@ -309,23 +317,61 @@ object ChannelBuilder {
 
     /**
      * `channels(definitions, library, now)`, with `fresh` (newly added items not yet in `library`) given to the `isFresh`
-     * channels only: every other channel keeps resolving from `library`, so its lineup for the day holds still until the next
-     * full load.
+     * channels and to the list channels, whose rows name what they air (a list made of new titles airs them at once): every
+     * other channel keeps resolving from `library`, so its lineup for the day holds still until the next full load.
      */
-    fun channels(definitions: List<ChannelDefinition>, library: List<MediaItem>, fresh: List<MediaItem>, now: Instant = Instant.now()): List<Channel> {
-        if (fresh.isEmpty()) return channels(definitions, library, now)
-        return channels(definitions.filter { !isFresh(it) }, library, now) + channels(definitions.filter(::isFresh), library + fresh, now)
+    fun channels(definitions: List<ChannelDefinition>, library: List<MediaItem>, fresh: List<MediaItem>, now: Instant = Instant.now(),
+                 lists: Map<String, List<String>> = emptyMap()): List<Channel> {
+        if (fresh.isEmpty()) return channels(definitions, library, now, lists)
+        val wide = { d: ChannelDefinition -> isFresh(d) || d.listID != null }
+        return channels(definitions.filterNot(wide), library, now, lists) + channels(definitions.filter(wide), library + fresh, now, lists)
     }
 
     /** Resolve definitions against the library, dropping channels with nothing to air. */
-    fun channels(definitions: List<ChannelDefinition>, library: List<MediaItem>, now: Instant = Instant.now()): List<Channel> =
-        definitions.mapNotNull { d -> resolve(d, library, now).takeIf { it.isNotEmpty() }?.let { Channel(d, it) } }
+    fun channels(definitions: List<ChannelDefinition>, library: List<MediaItem>, now: Instant = Instant.now(),
+                 lists: Map<String, List<String>> = emptyMap()): List<Channel> =
+        definitions.mapNotNull { d -> resolve(d, library, now, lists).takeIf { it.isNotEmpty() }?.let { Channel(d, it) } }
 
     /** Convenience: automatic channels resolved. Used by tests. */
     fun channels(from: List<MediaItem>, minItems: Int = 4): List<Channel> =
         channels(automaticChannels(from, minItems = minItems), from)
 
-    enum class CandidateKind(val rawValue: String) { director("Director"), actor("Actor"), series("Show marathon") }
+    enum class CandidateKind(val rawValue: String) {
+        director("Director"), actor("Actor"), series("Show marathon"), playlist("Playlist"), collection("Collection");
+
+        /** Listed by the server (`MediaServer.lists`), not counted in the library. */
+        val fromServer: Boolean get() = this == playlist || this == collection
+        /** The card's line in the picker's first step. */
+        val blurb: String
+            get() = when (this) {
+                director -> "One filmmaker, back to back."
+                actor -> "Follow one face through your library."
+                series -> "One series, every episode in order."
+                playlist -> "A playlist from your server, in its order."
+                collection -> "A collection from your server, start to finish."
+            }
+        /** The second step's title, and the line under it. */
+        val pickTitle: String
+            get() = when (this) {
+                director -> "Pick a director"
+                actor -> "Pick an actor"
+                series -> "Pick a show"
+                playlist -> "Pick a playlist"
+                collection -> "Pick a collection"
+            }
+        val pickLine: String
+            get() = when (this) {
+                playlist -> "The video playlists on your server."
+                collection -> "The collections on your server."
+                else -> "Only names with enough in your library to fill an evening are listed."
+            }
+        /** A card's line in the second step: "12 films in your library", or "12 titles" for a server's list. */
+        fun countLine(n: Int): String = when (this) {
+            series -> "$n episodes in your library"
+            playlist, collection -> if (n == 1) "1 title" else "$n titles"
+            else -> "$n films in your library"
+        }
+    }
     data class Candidate(val name: String, val id: String?, val count: Int)
 
     /** Names with enough in the library to fill an evening, for the "New channel" picker. Sorted by count desc, then name. */
@@ -337,11 +383,32 @@ object ChannelBuilder {
                 CandidateKind.director -> if (item.kind == MediaItem.Kind.movie) for (d in item.directors) bump(d, null)
                 CandidateKind.actor -> if (item.kind == MediaItem.Kind.movie) for (a in item.actors) bump(a, null)
                 CandidateKind.series -> { val t = item.seriesTitle; if (item.kind == MediaItem.Kind.episode && t != null) bump(t, item.seriesID) }
+                CandidateKind.playlist, CandidateKind.collection -> {}   // the server lists them
             }
         }
         return counts.entries.filter { it.value.second >= minItems }
             .map { Candidate(name = it.key, id = it.value.first, count = it.value.second) }
             .sortedWith { a, b -> if (a.count != b.count) b.count - a.count else swiftCompare(a.name, b.name) }
+    }
+
+    /**
+     * The library ids a playlist or collection airs, in its order: a member by its id, else by `Duplicates.key` (the copy
+     * the merge kept, maybe another library's); a show as its episodes in order (by its id, else its title). What is not
+     * in the libraries on the air is left out, and nothing airs twice.
+     */
+    fun listItems(members: List<ListMember>, library: List<MediaItem>): List<String> {
+        val byID = HashMap<String, MediaItem>(); for (i in library) byID.putIfAbsent(i.id, i)
+        val byKey = HashMap<String, MediaItem>(); for (i in library) Duplicates.key(i)?.let { byKey.putIfAbsent(it, i) }
+        val seen = HashSet<String>()
+        return members.flatMap { m ->
+            when (m) {
+                is ListMember.item -> listOfNotNull(byID[m.item.id] ?: Duplicates.key(m.item)?.let { byKey[it] })
+                is ListMember.show -> {
+                    val byShow = library.filter { it.kind == MediaItem.Kind.episode && it.seriesID == m.id }
+                    byShow.ifEmpty { library.filter { it.kind == MediaItem.Kind.episode && it.seriesTitle == m.title } }.sortedWith(::episodeOrder)
+                }
+            }
+        }.map { it.id }.filter { seen.add(it) }
     }
 
     internal fun decadeTag(genre: String, years: List<Int>): String {

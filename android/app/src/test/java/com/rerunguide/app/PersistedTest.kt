@@ -1,6 +1,7 @@
 package com.rerunguide.app
 
 import com.rerunguide.core.*
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,5 +29,23 @@ class PersistedTest {
         assertEquals(Settings(crtLines = false), old.settings)   // "auto" was the old name of "forced"
         assertTrue(old.settings.autoOff)   // Auto off is on for a file from before it
         assertEquals(Persisted().copy(settings = Settings(crtLines = false), version = 1), old)
+    }
+
+    /** A channel that airs a playlist or a collection is saved under "listChannels", so a build that cannot read its chip
+     *  still reads the rest; this build reads them back one at a time, skipping one it cannot read. */
+    @Test fun listChannels() {
+        val show = ChannelDefinition("custom:1", 50, "Columbo", "Marathon", listOf(RuleChip.series("s1", "Columbo")), PlayOrder.inOrder, isCustom = true)
+        val mix = ChannelDefinition("custom:2", 51, "Mix", "Playlist", listOf(RuleChip.playlist("pl", "Mix")), PlayOrder.inOrder, isCustom = true)
+        val pixar = ChannelDefinition("custom:3", 52, "Pixar", "Collection", listOf(RuleChip.collection("c1", "Pixar")), PlayOrder.inOrder, isCustom = true)
+        val o = Persisted(customChannels = listOf(mix, show, pixar), lastChannelID = "custom:3").toJson()
+        assertEquals(listOf("custom:1"), o.getJSONArray("customChannels").objects().map { it.getString("id") })
+        assertEquals(listOf("custom:2", "custom:3"), o.getJSONArray("listChannels").objects().map { it.getString("id") })
+        assertEquals(listOf(show, mix, pixar), Persisted.fromJson(JSONObject(o.toString())).customChannels)   // back as custom channels
+
+        o.getJSONArray("listChannels").getJSONObject(0).put("rule", JSONArray("""[{"teleport":{}}]"""))   // a chip from a newer build
+        val back = Persisted.fromJson(JSONObject(o.toString()))
+        assertEquals(listOf(show, pixar), back.customChannels)
+        assertEquals("custom:3", back.lastChannelID)   // the rest of the state is kept
+        assertEquals(listOf(show), Persisted.fromJson(o.put("listChannels", "nonsense")).customChannels)
     }
 }

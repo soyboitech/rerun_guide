@@ -65,6 +65,18 @@ interface MediaServer {
     fun artworkURL(path: String?): String?
     /** Wide art for the preview window, falling back to the poster. */
     fun backdropURL(item: MediaItem): String? = artworkURL(item.backdropPath ?: item.artworkPath)
+    /** The server's playlists or collections (`kind`; every other kind has none), for the New channel picker: each one's
+     *  name, id and size. Where a server keeps collections by library, those of `sections` (null = every library). */
+    suspend fun lists(kind: ChannelBuilder.CandidateKind, sections: List<LibrarySection>?): List<ChannelBuilder.Candidate> = emptyList()
+    /** What a playlist or collection holds, in its order (`ChannelBuilder.listItems` finds it in the library). */
+    suspend fun members(id: String, kind: ChannelBuilder.CandidateKind): List<ListMember> = emptyList()
+}
+
+/** One entry of a playlist or collection as the server lists it: a film or an episode, or a whole show (a Plex collection
+ *  can hold shows). */
+sealed interface ListMember {
+    data class item(val item: MediaItem) : ListMember
+    data class show(val id: String, val title: String) : ListMember
 }
 
 sealed class MediaServerError(val errorDescription: String) : Exception(errorDescription) {

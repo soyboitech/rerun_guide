@@ -52,8 +52,9 @@ private val AppModel.focusDescription: String
                     return "New channel. ${kinds[minOf(focusIndex, kinds.size - 1)].rawValue}"
                 }
                 val items = candidateCache
+                val kind = newChannelType ?: ChannelBuilder.CandidateKind.director
                 if (focusIndex !in items.indices) return "New channel. Nothing to pick"
-                return "New channel. ${items[focusIndex].name}, ${items[focusIndex].count} ${if (newChannelType == ChannelBuilder.CandidateKind.series) "episodes" else "films"}"
+                return "New channel. ${items[focusIndex].name}, ${kind.countLine(items[focusIndex].count)}"
             }
             Overlay.makeChannel -> {
                 val e = searchSelection ?: return "Make a channel"
@@ -128,7 +129,7 @@ private val AppModel.focusDescription: String
                 return s
             }
             Screen.channels -> {
-                val ch = selectedChannel ?: return "New channel, From a director, an actor, or one show"
+                val ch = selectedChannel ?: return "New channel, From a person, a show, a playlist or a collection"
                 val head = "Channel ${ch.number} ${ch.name}"
                 val watch = if (Platform.isTV) ". Play Pause watches it" else ""   // touch: the Watch now pill
                 val field = ChannelField.entries.getOrNull(channelFieldIndex)

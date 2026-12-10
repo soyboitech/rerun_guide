@@ -1,6 +1,8 @@
 package com.rerunguide.app
 
 import com.rerunguide.core.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
 
@@ -72,24 +74,83 @@ fun AppModel.pressInfo(cmd: RemoteCommand) {
 fun AppModel.pressNewChannel(cmd: RemoteCommand) {
     val kinds = ChannelBuilder.CandidateKind.entries
     val items = candidateCache
-    if (newChannelStep == 1 && (cmd == RemoteCommand.up || cmd == RemoteCommand.down)) {   // 3 per row
+    val count = if (newChannelStep == 0) kinds.size else items.size
+    if (cmd == RemoteCommand.up || cmd == RemoteCommand.down) {   // 3 per row
         val j = focusIndex + (if (cmd == RemoteCommand.down) 3 else -3)
-        if (j in items.indices) focusIndex = j
+        if (j in 0 until count) focusIndex = j
         return
     }
-    if (step(cmd, count = if (newChannelStep == 0) kinds.size else items.size, horizontal = true)) return
+    if (step(cmd, count = count, horizontal = true)) return
     if (cmd == RemoteCommand.back) {
+        listAsk += 1; listAsking = false   // an answer still on its way is for a picker that has moved on
         if (newChannelStep == 1) { newChannelStep = 0; focusIndex = newChannelType?.let { kinds.indexOf(it).takeIf { i -> i >= 0 } } ?: 0 }
         else { candidateCache = emptyList(); closeOverlay() }
         return
     }
-    if (cmd != RemoteCommand.select) return
+    if (cmd != RemoteCommand.select || listAsking) return   // one request at a time: a second OK must not make a second channel
     if (newChannelStep == 0) {
         val kind = kinds[minOf(focusIndex, kinds.size - 1)]
+        if (kind.fromServer) { askLists(kind); return }
         newChannelType = kind; candidateCache = ChannelBuilder.candidates(kind, library); newChannelStep = 1; focusIndex = 0
     } else {
         val kind = newChannelType
-        if (kind != null && focusIndex in items.indices) createChannel(kind, items[focusIndex])
+        if (kind != null && focusIndex in items.indices) {
+            if (kind.fromServer) askMembers(kind, items[focusIndex]) else createChannel(kind, items[focusIndex])
+        }
+    }
+}
+
+/** Starts a server request for the picker, with a toast while it is out; returns its count. */
+private fun AppModel.beginListAsk(wait: String): Int { listAsk += 1; listAsking = true; toast(wait); return listAsk }
+/** The request `ask` came back: true when its answer may still be shown. */
+private fun AppModel.endListAsk(ask: Int): Boolean {
+    if (ask != listAsk) return false   // Back, or the picker opened again: the flag is no longer this request's
+    listAsking = false
+    return overlay == Overlay.newChannel   // closed meanwhile (a tap on the scrim, `go`, `tune`): the answer goes nowhere
+}
+
+/** Playlist or Collection: the server lists them; the cards appear when it answers. */
+private fun AppModel.askLists(kind: ChannelBuilder.CandidateKind) {
+    val server = server ?: run { toast("Could not connect to the server."); return }   // dropped (`pickPlexAddress`)
+    val ask = beginListAsk("Asking your server for its ${if (kind == ChannelBuilder.CandidateKind.playlist) "playlists" else "collections"}…")
+    val sections = persisted.selectedLibraryIDs?.let { ids -> if (librarySections.isEmpty()) null else librarySections.filter { it.id in ids } }
+    scope.launch {
+        try {
+            val found = server.lists(kind, sections)
+            if (!endListAsk(ask)) return@launch
+            if (found.isEmpty()) { toast("There are no ${if (kind == ChannelBuilder.CandidateKind.playlist) "playlists" else "collections"} to pick from."); return@launch }
+            if (toast?.message?.startsWith("Asking your server") == true) toast = null
+            newChannelType = kind; candidateCache = found; newChannelStep = 1; focusIndex = 0
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!endListAsk(ask)) return@launch
+            toast(serverFailed(e))
+        }
+    }
+}
+
+/** A playlist or collection picked: what it holds becomes its row in `lists` before the channel is made, since
+ *  `addCustomChannel` resolves the channel at once, with the titles added since the last full load too. Nothing of it
+ *  can air: a toast and no channel (an empty channel is left out of Channels, so it could never be deleted). */
+private fun AppModel.askMembers(kind: ChannelBuilder.CandidateKind, c: ChannelBuilder.Candidate) {
+    val id = c.id ?: return
+    val server = server ?: run { toast("Could not connect to the server."); return }
+    val ask = beginListAsk("Getting ${c.name}…")
+    scope.launch {
+        try {
+            val members = server.members(id, kind)
+            val ids = AppModel.listed(members, library + freshItems)
+            if (!endListAsk(ask)) return@launch
+            if (ids.isEmpty()) { toast("Nothing in ${c.name} is in the libraries on the air."); return@launch }
+            lists = lists + (id to ids); ListCache.save(lists, persisted.serverConfig?.link ?: "")
+            createChannel(kind, c)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!endListAsk(ask)) return@launch
+            toast(serverFailed(e))
+        }
     }
 }
 
@@ -99,10 +160,13 @@ fun AppModel.createChannel(kind: ChannelBuilder.CandidateKind, c: ChannelBuilder
         ChannelBuilder.CandidateKind.director -> RuleChip.director(c.name)
         ChannelBuilder.CandidateKind.actor -> RuleChip.actor(c.name)
         ChannelBuilder.CandidateKind.series -> RuleChip.series(id = c.id ?: c.name, title = c.name)
+        ChannelBuilder.CandidateKind.playlist -> RuleChip.playlist(id = c.id ?: c.name, title = c.name)
+        ChannelBuilder.CandidateKind.collection -> RuleChip.collection(id = c.id ?: c.name, title = c.name)
     }
     val d = ChannelDefinition(id = "custom:" + UUID.randomUUID().toString().uppercase(), number = n, name = c.name,
         tag = if (kind == ChannelBuilder.CandidateKind.series) "Marathon" else kind.rawValue, rule = listOf(chip),
-        order = if (kind == ChannelBuilder.CandidateKind.series) PlayOrder.inOrder else PlayOrder.shuffle, trailerBreaks = true, isCustom = true)
+        order = if (kind == ChannelBuilder.CandidateKind.director || kind == ChannelBuilder.CandidateKind.actor) PlayOrder.shuffle else PlayOrder.inOrder,
+        trailerBreaks = true, isCustom = true)
     addCustomChannel(d)
     overlay = null; focusIndex = 0   // the candidates stay, as in Swift (whose portrait sheet still shows them as it slides away)
     channelSelection = d.id; channelColumn = 1; channelFieldIndex = 0

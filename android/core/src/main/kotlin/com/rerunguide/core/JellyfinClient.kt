@@ -237,6 +237,9 @@ class JellyfinClient(
         val IsFavorite: Boolean? = o.objectOrNull("UserData")?.boolOrNull("IsFavorite")
         /** 0 to 10, films. Emby sends it only when Fields asks for it. */
         val CommunityRating: Double? = o.lenientDouble("CommunityRating")
+        /** A playlist's or collection's size (Jellyfin sends it only when Fields asks for it), and a playlist's "Video" or "Audio". */
+        val ChildCount: Int? = o.intOrNull("ChildCount")
+        val MediaType: String? = o.stringOrNull("MediaType")
         /** Emby writes 7 fractional digits ("2026-02-12T08:00:00.0000000Z"); keep the whole seconds, as the Swift client does. */
         val added: Instant? get() = DateCreated?.let { runCatching { Instant.parse(it.take(19) + "Z") }.getOrNull() }
 
@@ -321,6 +324,34 @@ class JellyfinClient(
                          actors = (or(i.people("Actor"), show?.people("Actor")) ?: emptyList()).take(6),
                          libraryID = parent, addedAt = i.added, watched = i.Played == true,
                          rating = if (isEpisode) null else i.CommunityRating, favorite = i.IsFavorite == true || show?.IsFavorite == true)
+    }
+
+    /** Playlists, or collections ("BoxSet"): a music playlist is no channel. These servers keep collections apart from
+     *  the libraries, so `sections` plays no part. */
+    override suspend fun lists(kind: ChannelBuilder.CandidateKind, sections: List<LibrarySection>?): List<ChannelBuilder.Candidate> {
+        if (!kind.fromServer) return emptyList()
+        return items(types = if (kind == ChannelBuilder.CandidateKind.playlist) "Playlist" else "BoxSet", fields = "ChildCount")
+            .filter { it.MediaType != "Audio" }.map { ChannelBuilder.Candidate(name = it.Name ?: "Untitled", id = it.Id, count = it.ChildCount ?: 0) }
+    }
+
+    /** In the list's own order: a query of its own, since `items` sorts by name. Only what `listItems` matches on is asked
+     *  for: Emby leaves the year out unless asked, and a film's cut is read from its path. */
+    override suspend fun members(id: String, kind: ChannelBuilder.CandidateKind): List<ListMember> {
+        val all = mutableListOf<Item>()
+        while (true) {
+            val query = mutableMapOf("Fields" to "ProductionYear,Path", "StartIndex" to "${all.size}", "Limit" to "500")
+            if (kind == ChannelBuilder.CandidateKind.playlist) query["UserId"] = userID else query["ParentId"] = id
+            val page = HTTP.json(request(if (kind == ChannelBuilder.CandidateKind.playlist) "/Playlists/$id/Items" else "/Users/$userID/Items", query = query), ::page)
+            all += page.Items
+            if (page.Items.isEmpty() || all.size >= page.TotalRecordCount) break
+        }
+        return all.mapNotNull { i ->
+            when (i.Type) {
+                "Series" -> ListMember.show(i.Id, i.Name ?: "")
+                "Movie", "Episode" -> mediaItem(i, emptyMap(), null)?.let { ListMember.item(it) }
+                else -> null
+            }
+        }
     }
 
     /**

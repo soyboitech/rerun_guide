@@ -328,6 +328,11 @@ class PlexClient(
         val rating: Double? = o.lenientDouble("rating")
         /** This account's own rating, 0 to 10; absent = not rated. */
         val userRating: Double? = o.lenientDouble("userRating")
+        /** In a playlist or collection: "movie", "episode", "show", "season". A playlist's size is `leafCount`, a
+         *  collection's `childCount`. */
+        val type: String? = o.stringOrNull("type")
+        val leafCount: Int? = o.intOrNull("leafCount")
+        val childCount: Int? = o.intOrNull("childCount")
         val genres: List<String> get() = Genre ?: emptyList()
         val directors: List<String> get() = Director ?: emptyList()
         val actors: List<String> get() = (Role ?: emptyList()).take(6)
@@ -458,12 +463,18 @@ class PlexClient(
     }
 
     /**
-     * `/library/sections/{key}/all?type=` 500 at a time: page 0 learns `totalSize`, the rest load 4 at a time, joined in page order.
-     * `excludeElements=Media` drops the Media/Part/Stream subtree (the bulk of an episode's JSON); everything `Metadata`
-     * decodes, `duration` included, is an attribute or tag of the item itself.
+     * Every item of a section of one type (1 film, 2 show, 4 episode). `excludeElements=Media` drops the Media/Part/Stream
+     * subtree (the bulk of an episode's JSON); everything `Metadata` decodes, `duration` included, is an attribute or tag
+     * of the item itself.
      */
-    private suspend fun all(key: String, type: Int): List<Metadata> {
-        val first = page(key, type, start = 0)
+    private suspend fun all(key: String, type: Int): List<Metadata> = all("/library/sections/$key/all", ofType(type))
+    private fun ofType(type: Int, sort: String? = null) =
+        listOf("type" to "$type", "excludeElements" to "Media") + listOfNotNull(sort?.let { "sort" to it })
+
+    /** Every item of a library section at `path`, 500 at a time: page 0 learns `totalSize`, the rest load 4 at a time,
+     *  joined in page order. */
+    private suspend fun all(path: String, query: List<Pair<String, String>>): List<Metadata> {
+        val first = page(path, query, start = 0)
         val out = (first.Metadata ?: emptyList()).toMutableList()
         // ponytail: a server's totalSize is capped at 2M items so a bad one can't allocate pages without end; raise it if a library is bigger.
         val starts = (500 until minOf(first.totalSize ?: 0, 2_000_000) step 500).toList()
@@ -471,19 +482,60 @@ class PlexClient(
         // ponytail: 4 in flight per call; movies, shows and episodes fetch in parallel, so the per-host connection pool is the real ceiling.
         val inFlight = Semaphore(4)
         val pages = coroutineScope {
-            starts.map { s -> async { inFlight.withPermit { page(key, type, start = s).Metadata ?: emptyList() } } }.awaitAll()
+            starts.map { s -> async { inFlight.withPermit { page(path, query, start = s).Metadata ?: emptyList() } } }.awaitAll()
         }
         for (p in pages) out += p
         return out
     }
 
-    private suspend fun page(key: String, type: Int, start: Int, size: Int = 500, sort: String? = null): Container<Metadata> {
-        val query = mutableListOf("type" to "$type", "excludeElements" to "Media")
-        if (sort != null) query += "sort" to sort
-        val req = request("/library/sections/$key/all", query)
+    /**
+     * Every item of a playlist or a collection, or the lists themselves, 500 at a time, each page from where the last one
+     * ended, until `totalSize` is reached or a page comes back empty: Plex's documentation asks for a long list in pages
+     * and promises neither a `totalSize` nor full pages.
+     */
+    private suspend fun list(path: String, query: List<Pair<String, String>>): List<Metadata> {
+        val out = mutableListOf<Metadata>()
+        while (out.size < 100_000) {   // ponytail: at most 100k items, so a server that never runs dry can't keep this reading
+            val p = page(path, query, start = out.size)
+            out += p.Metadata ?: emptyList()
+            if (p.Metadata.isNullOrEmpty() || out.size >= (p.totalSize ?: Int.MAX_VALUE)) break
+        }
+        return out
+    }
+
+    private suspend fun page(key: String, type: Int, start: Int, size: Int = 500, sort: String? = null): Container<Metadata> =
+        page("/library/sections/$key/all", ofType(type, sort), start, size)
+    private suspend fun page(path: String, query: List<Pair<String, String>>, start: Int, size: Int = 500): Container<Metadata> {
+        val req = request(path, query)
         req.setValue("$start", forHTTPHeaderField = "X-Plex-Container-Start")
         req.setValue("$size", forHTTPHeaderField = "X-Plex-Container-Size")
         return HTTP.json(req) { container(it, ::Metadata) }
+    }
+
+    // MARK: Playlists and collections
+
+    override suspend fun lists(kind: ChannelBuilder.CandidateKind, sections: List<LibrarySection>?): List<ChannelBuilder.Candidate> {
+        val found = mutableListOf<Metadata>()
+        when (kind) {
+            ChannelBuilder.CandidateKind.playlist -> found += list("/playlists", listOf("playlistType" to "video"))
+            ChannelBuilder.CandidateKind.collection -> for (d in directories(sections)) found += list("/library/sections/${d.key}/collections", emptyList())
+            else -> {}
+        }
+        return found.map { ChannelBuilder.Candidate(name = it.title ?: "Untitled", id = it.ratingKey, count = it.leafCount ?: it.childCount ?: 0) }
+    }
+
+    /** Films and episodes as items, shows as shows. Only the id and what `Duplicates.key` reads matter here, so an episode
+     *  is read without its show. */
+    override suspend fun members(id: String, kind: ChannelBuilder.CandidateKind): List<ListMember> {
+        val path = if (kind == ChannelBuilder.CandidateKind.playlist) "/playlists/$id/items" else "/library/collections/$id/children"
+        return list(path, listOf("excludeElements" to "Media")).mapNotNull { m ->
+            when (m.type) {
+                "movie" -> movie(m, "")?.let { ListMember.item(it) }
+                "episode" -> episode(m, null, "")?.let { ListMember.item(it) }
+                "show" -> ListMember.show(m.ratingKey, m.title ?: "")
+                else -> null   // ponytail: a season in a collection is skipped; its show's episodes would do, if one turns up
+            }
+        }
     }
 
     /** First part's id and streams of `/library/metadata/{key}`; throws when the item has no playable part. */

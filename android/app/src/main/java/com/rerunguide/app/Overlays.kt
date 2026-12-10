@@ -236,11 +236,7 @@ fun NewChannelOverlay() {
     // ponytail: 2-row window around the focus (4 rows of 240 don't fit the stage); upgrade: animated row scroll.
     val first = maxOf(0, minOf(model.focusIndex / 3 - 1, rows - 2)) * 3
     val kind = model.newChannelType
-    val title = if (model.newChannelStep != 1 || kind == null) "Build it from…" else when (kind) {
-        ChannelBuilder.CandidateKind.director -> "Pick a director"
-        ChannelBuilder.CandidateKind.actor -> "Pick an actor"
-        ChannelBuilder.CandidateKind.series -> "Pick a show"
-    }
+    val title = if (model.newChannelStep != 1 || kind == null) "Build it from…" else kind.pickTitle
     Box(Modifier.size(sw.dp, 1080.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.matchParentSize().background(t.scrim).backgroundTap { model.press(RemoteCommand.back) })
         Column(
@@ -250,7 +246,7 @@ fun NewChannelOverlay() {
         ) {
             BasicText("NEW CHANNEL", style = t.body(26, FontWeight.Bold).copy(color = t.accent, letterSpacing = t.tracking(0.14)))
             Para(t.heading(title), style = t.heading(76).copy(color = t.ink, letterSpacing = t.tracking(t.headingTracking)))
-            Para(if (model.newChannelStep == 1) "Only names with enough in your library to fill an evening are listed."
+            Para(if (model.newChannelStep == 1) (kind ?: ChannelBuilder.CandidateKind.director).pickLine
                       else "Rerun Guide finds everything that matches and puts it on a schedule.",
                 style = t.body(30).copy(color = t.mute))
             NewChannelRows(first, cards.size, Modifier.padding(top = 28.dp)) { r ->
@@ -299,12 +295,9 @@ private fun NewChannelRows(first: Int, count: Int, modifier: Modifier, row: @Com
 }
 
 private fun newChannelCards(model: AppModel): List<Pair<String, String>> {
-    if (model.newChannelStep == 0) {
-        val desc = listOf("One filmmaker, back to back.", "Follow one face through your library.", "One series, every episode in order.")
-        return ChannelBuilder.CandidateKind.entries.zip(desc).map { (k, d) -> k.rawValue to d }
-    }
-    val unit = if (model.newChannelType == ChannelBuilder.CandidateKind.series) "episodes" else "films"
-    return model.candidateCache.map { it.name to "${it.count} $unit in your library" }
+    if (model.newChannelStep == 0) return ChannelBuilder.CandidateKind.entries.map { it.rawValue to it.blurb }
+    val kind = model.newChannelType ?: ChannelBuilder.CandidateKind.director
+    return model.candidateCache.map { it.name to kind.countLine(it.count) }
 }
 
 @Composable

@@ -251,7 +251,7 @@ fun ChannelsScreen() {
         val shift by animateFloatAsState(ty, tween(220, easing = EaseInOut), label = "channelsScroll")
         Box(Modifier.at(96, 240, 760, 784).clipToBounds()) {   // rows scrolled out of view take no taps
             Box(Modifier.fillMaxSize().graphicsLayer { translationY = -shift.dp.toPx() }) {
-                ChannelRow("+", "New channel", "From a director, an actor, or one show", "", rowState(0), spec,
+                ChannelRow("+", "New channel", "From a person, a show, a playlist or a collection", "", rowState(0), spec,
                     Modifier.at(0, 0, 760, 88).tapSelects(model) { model.channelSelection = null; model.channelColumn = 0 })
                 list.forEachIndexed { i, ch ->
                     key(ch.id) {
@@ -298,7 +298,7 @@ private fun NewChannelIntro() {
     Column(Modifier.at(920, 252, 904, 772), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         BasicText(t.heading("Start a channel"), Modifier.height(72.dp).wrapContentHeight(unbounded = true),
             t.heading(72).copy(color = t.ink, letterSpacing = t.tracking(t.headingTracking)))
-        SwiftPara("Name a director, an actor, or a single show. Rerun Guide rounds up everything that matches in your library and gives it the next free number.",
+        SwiftPara("Name a director, an actor or a single show, or pick a playlist or a collection from your server. Rerun Guide rounds up everything that matches in your library and gives it the next free number.",
             t.body(32).copy(color = t.mute), 8f, Modifier.widthIn(max = 820.dp))
         val hint = t.body(28).copy(color = t.dim)
         if (Platform.isTV) GlyphText("Press ", SettingsGlyph.ok, " to start.", hint, Modifier.padding(top = 12.dp))

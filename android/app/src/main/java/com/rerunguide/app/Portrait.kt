@@ -3,6 +3,7 @@ package com.rerunguide.app
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.windowInsetsTopHeight
@@ -106,11 +107,12 @@ fun PortraitRoot() {
             }
         }
         if (!watching && !(model.screen == Screen.channels && model.channelColumn == 1)) PortraitTabs(Modifier.align(Alignment.BottomCenter))
-        PortraitToast(Modifier.align(Alignment.BottomCenter))
+        val o = model.overlay
+        val sheet = o is Overlay.info || o == Overlay.newChannel
+        if (!sheet) PortraitToast(Modifier.align(Alignment.BottomCenter), bottom = if (watching) 24.dp else 100.dp)
         // Midnight Movie's screen lines and vignette over everything but playback.
         if (t.id == ThemeID.MIDNIGHT && model.settings.crtLines && !watching) Box(Modifier.fillMaxSize().crt(0.09f, 0.62f to 0.38f))
-        val o = model.overlay
-        if (o is Overlay.info || o == Overlay.newChannel) PortraitSheet(o)
+        if (o != null && sheet) { PortraitSheet(o); PortraitToast(Modifier.align(Alignment.BottomCenter), bottom = 24.dp) }
     }
 }
 
@@ -162,14 +164,16 @@ internal val Theme.pShape: Shape get() = if (id == ThemeID.MIDNIGHT) RectangleSh
 internal val Theme.pGroup: Shape get() = if (id == ThemeID.MIDNIGHT) RectangleShape else RoundedCornerShape(20.dp)
 internal val Theme.pCell: Shape get() = if (id == ThemeID.MIDNIGHT) RectangleShape else RoundedCornerShape(12.dp)
 
+/** A toast at the foot of the screen, or of a sheet while one is up (`PortraitSheet`): a sheet hides what is under it.
+ *  ponytail: a toast still up when a sheet opens or closes is drawn, and spoken, once more in its new place. */
 @Composable
-private fun PortraitToast(modifier: Modifier) {
+private fun PortraitToast(modifier: Modifier, bottom: Dp) {
     val model = LocalModel.current
     val t = LocalTheme.current
     val toast = model.toast ?: return
     PText(toast.message, t.pBody(15, FontWeight.SemiBold).copy(textAlign = TextAlign.Center), t.ink,
         modifier.semantics { liveRegion = LiveRegionMode.Polite }   // TalkBack reads it as it appears
-            .windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = if (model.screen == Screen.watch) 24.dp else 100.dp)
+            .windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = bottom)
             .shadow(16.dp, RoundedCornerShape(if (t.id == ThemeID.MIDNIGHT) 0.dp else 16.dp))
             .background(t.panel2, RoundedCornerShape(if (t.id == ThemeID.MIDNIGHT) 0.dp else 16.dp)).padding(horizontal = 18.dp, vertical = 12.dp))
 }
@@ -407,7 +411,7 @@ private fun PortraitChannels() {
         horizontalAlignment = Alignment.CenterHorizontally) {
         item { Box(Modifier.widthIn(max = 700.dp).padding(bottom = 12.dp)) { PTitle("Channels", "Built from your library. Change anything, or make your own.") } }
         item {
-            ChannelRow("+", "New channel", "From a director, an actor, or one show", "") {
+            ChannelRow("+", "New channel", "From a person, a show, a playlist or a collection", "") {
                 model.channelSelection = null; model.channelColumn = 0; model.press(RemoteCommand.select)
             }
         }
@@ -560,13 +564,10 @@ private fun NewChannel() {
     val model = LocalModel.current
     val t = LocalTheme.current
     val step = model.newChannelStep
-    val unit = if (model.newChannelType == ChannelBuilder.CandidateKind.series) "episodes" else "films"
-    val rows = if (step == 0) ChannelBuilder.CandidateKind.entries.zip(listOf("One filmmaker, back to back.", "Follow one face through your library.", "One series, every episode in order."))
-        .map { it.first.rawValue to it.second }
-        else model.candidateCache.map { it.name to "${it.count} $unit in your library" }
-    val title = if (step == 0) "Build it from…" else when (model.newChannelType) {
-        ChannelBuilder.CandidateKind.director -> "Pick a director"; ChannelBuilder.CandidateKind.actor -> "Pick an actor"; else -> "Pick a show"
-    }
+    val kind = model.newChannelType ?: ChannelBuilder.CandidateKind.director
+    val rows = if (step == 0) ChannelBuilder.CandidateKind.entries.map { it.rawValue to it.blurb }
+        else model.candidateCache.map { it.name to kind.countLine(it.count) }
+    val title = if (step == 0) "Build it from…" else kind.pickTitle
     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             PLabel("New channel", t.accent, Modifier.weight(1f))
@@ -574,7 +575,7 @@ private fun NewChannel() {
                 Modifier.heightIn(min = 44.dp).wrapContentHeight().onTouch { model.press(RemoteCommand.back) })
         }
         PText(t.heading(title), t.pHeading(30), t.ink, Modifier.padding(top = 4.dp).semantics { heading() })
-        PText(if (step == 1) "Only names with enough in your library to fill an evening are listed." else "Rerun Guide finds everything that matches and puts it on a schedule.",
+        PText(if (step == 1) kind.pickLine else "Rerun Guide finds everything that matches and puts it on a schedule.",
             t.pBody(15), t.mute, Modifier.padding(top = 6.dp))
         Column(Modifier.padding(top = 18.dp), Arrangement.spacedBy(if (t.id == ThemeID.MIDNIGHT) 4.dp else 6.dp)) {
             rows.forEachIndexed { i, r ->

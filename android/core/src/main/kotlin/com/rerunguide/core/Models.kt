@@ -215,6 +215,12 @@ sealed interface RuleChip {
     data object favorite : RuleChip
     /** A film for a holiday (`Holiday`): the holiday channel's rule. Which holiday's films air is the scheduler's pick, day by day. */
     data object holiday : RuleChip
+    /** A playlist or a collection on the server: the channel airs what it holds, in its order (`ChannelBuilder.listItems`). */
+    data class playlist(val id: String, val title: String) : RuleChip
+    data class collection(val id: String, val title: String) : RuleChip
+
+    /** The playlist or collection a chip names: its key in the app's table of what each list airs. null for any other chip. */
+    val listID: String? get() = when (this) { is playlist -> id; is collection -> id; else -> null }
 
     /** Chip text as shown in the channel editor: "Genre: Sitcom", "1975–1999", "Director: Steven Spielberg", "TV". */
     val label: String
@@ -233,6 +239,8 @@ sealed interface RuleChip {
             unwatched -> "Unwatched"
             favorite -> "Favorites"
             holiday -> "Nearest holiday"
+            is playlist -> "Playlist: $title"
+            is collection -> "Collection: $title"
         }
 
     /** Swift's synthesized enum Codable shape: {"genre":{"_0":"Comedy"}}, {"series":{"id":…,"title":…}}, {"movies":{}}. */
@@ -251,6 +259,8 @@ sealed interface RuleChip {
         unwatched -> wrap("unwatched", JSONObject())
         favorite -> wrap("favorite", JSONObject())
         holiday -> wrap("holiday", JSONObject())
+        is playlist -> wrap("playlist", JSONObject().put("id", id).put("title", title))
+        is collection -> wrap("collection", JSONObject().put("id", id).put("title", title))
     }
 
     companion object {
@@ -274,6 +284,8 @@ sealed interface RuleChip {
                 "unwatched" -> unwatched
                 "favorite" -> favorite
                 "holiday" -> holiday
+                "playlist" -> playlist(v.getString("id"), v.getString("title"))
+                "collection" -> collection(v.getString("id"), v.getString("title"))
                 else -> throw org.json.JSONException("RuleChip: unknown case $case")
             }
         }
@@ -300,6 +312,9 @@ data class ChannelDefinition(
     /** Stable 0..<360 hue for gradients, derived from the id (never from a per-process hash). */
     val hue: Double get() = (StableHash.fnv1a(id) % 360u).toDouble()
 
+    /** The playlist or collection the channel airs (`RuleChip.listID`), if any. */
+    val listID: String? get() = rule.firstNotNullOfOrNull { it.listID }
+
     fun toJson(): JSONObject = JSONObject().put("id", id).put("number", number).put("name", name).put("tag", tag)
         .put("rule", JSONArray(rule.map { it.toJson() })).put("order", order.rawValue).put("trailerBreaks", trailerBreaks)
         .put("isCustom", isCustom).putOpt("tuneMode", tuneMode?.rawValue)
@@ -315,6 +330,11 @@ data class ChannelDefinition(
                 tuneMode = TuneMode.from(o.stringOrNull("tuneMode")),
             )
         }
+
+        /** Saved definitions read one at a time: one this build cannot read (a chip from a newer build) is skipped, never
+         *  the whole array. */
+        fun lenient(a: JSONArray): List<ChannelDefinition> =
+            (0 until a.length()).mapNotNull { runCatching { fromJson(a.getJSONObject(it)) }.getOrNull() }
     }
 }
 

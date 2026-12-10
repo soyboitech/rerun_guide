@@ -208,7 +208,7 @@ fun AppModel.pressChannels(cmd: RemoteCommand) {
             RemoteCommand.up, RemoteCommand.down -> channelMove(if (cmd == RemoteCommand.down) 1 else -1)
             RemoteCommand.back -> go(Screen.guide)
             RemoteCommand.right, RemoteCommand.select -> {
-                if (idx == 0) { overlay = Overlay.newChannel; newChannelStep = 0; newChannelType = null; focusIndex = 0 }
+                if (idx == 0) { overlay = Overlay.newChannel; newChannelStep = 0; newChannelType = null; focusIndex = 0; listAsk += 1; listAsking = false }
                 else { channelColumn = 1; channelFieldIndex = 0 }
             }
             else -> {}

@@ -226,12 +226,15 @@ data class Persisted(
     /** The rules the state was saved under (`OrderMigration`). An older build saved none: 1. */
     val version: Int = OrderMigration.version,
 ) {
+    /** The custom channels that air a playlist or a collection go under a key of their own, "listChannels", so a build
+     *  that does not know those chips still reads the rest of the state (a chip it cannot read fails it whole). */
     fun toJson(): JSONObject = JSONObject()
         .put("profiles", JSONArray(profiles.map { it.toJson() }))
         .put("currentProfileID", currentProfileID)
         .put("settings", settings.toJson())
         .put("channelEdits", JSONObject().also { o -> channelEdits.forEach { (k, v) -> o.put(k, v.toJson()) } })
-        .put("customChannels", JSONArray(customChannels.map { it.toJson() }))
+        .put("customChannels", JSONArray(customChannels.filter { it.listID == null }.map { it.toJson() }))
+        .put("listChannels", JSONArray(customChannels.filter { it.listID != null }.map { it.toJson() }))
         .putOpt("selectedLibraryIDs", selectedLibraryIDs?.let { JSONArray(it) })
         .putOpt("serverConfig", serverConfig?.toJson())
         .putOpt("lastChannelID", lastChannelID)
@@ -248,7 +251,8 @@ data class Persisted(
                 currentProfileID = o.stringOrNull("currentProfileID") ?: d.currentProfileID,
                 settings = o.optJSONObject("settings")?.let { Settings.fromJson(it) } ?: d.settings,
                 channelEdits = o.optJSONObject("channelEdits")?.let { e -> e.keys().asSequence().associateWith { ChannelEdit.fromJson(e.getJSONObject(it)) } } ?: d.channelEdits,
-                customChannels = o.optJSONArray("customChannels")?.objects()?.map { ChannelDefinition.fromJson(it) } ?: d.customChannels,
+                customChannels = (o.optJSONArray("customChannels")?.objects()?.map { ChannelDefinition.fromJson(it) } ?: d.customChannels) +
+                    (o.optJSONArray("listChannels")?.let { ChannelDefinition.lenient(it) } ?: emptyList()),   // one at a time: never fails the rest
                 selectedLibraryIDs = o.optJSONArray("selectedLibraryIDs")?.strings(),
                 serverConfig = o.optJSONObject("serverConfig")?.let { ServerConfig.fromJson(it) },
                 lastChannelID = o.stringOrNull("lastChannelID"),
@@ -368,9 +372,17 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     var autoDefinitions: List<ChannelDefinition> = emptyList()
     /** Candidates for the New-channel picker, computed once when the kind is chosen (otherwise a 20k-item scan would run per press). */
     var candidateCache by mutableStateOf<List<ChannelBuilder.Candidate>>(emptyList())
+    /** The library ids each playlist or collection channel airs, by list (`ChannelBuilder.listItems`): read when such a
+     *  channel is made and again with every full library load, and cached beside the library (`ListCache`). */
+    var lists: Map<String, List<String>> = emptyMap()
+    /** The New channel picker's server requests (`askLists`, `askMembers`): a count that Back and the picker opening move
+     *  on, so a late answer is dropped, and whether one is out (Select waits for it). */
+    var listAsk = 0
+    var listAsking = false
     private var libraryGen = 0
     /** Items the open-the-app check (`checkRecentlyAdded`) found since the last full load. Only the "what's new" channels
-     *  see them (`ChannelBuilder.isFresh`); the next full load folds them into `library`. */
+     *  (`ChannelBuilder.isFresh`) and the list channels, whose rows name what they air, see them; the next full load folds
+     *  them into `library`. */
     var freshItems: List<MediaItem> = emptyList()
         set(v) { field = v; searchIndex = null }
     private var checkingRecent = false
@@ -583,8 +595,13 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             withContext(Dispatchers.Default) { Duplicates.merge(items, lastResort) }
 
         /** Off the main thread: a library refresh evaluates every rule chip against thousands of items. */
-        suspend fun resolveChannels(library: List<MediaItem>, fresh: List<MediaItem>, edits: Map<String, ChannelEdit>, custom: List<ChannelDefinition>): Resolved =
-            withContext(Dispatchers.Default) { resolve(library, fresh, edits, custom) }
+        suspend fun resolveChannels(library: List<MediaItem>, fresh: List<MediaItem>, edits: Map<String, ChannelEdit>, custom: List<ChannelDefinition>,
+                                    lists: Map<String, List<String>> = emptyMap()): Resolved =
+            withContext(Dispatchers.Default) { resolve(library, fresh, edits, custom, lists) }
+
+        /** `ChannelBuilder.listItems` off the main thread, as `merged`. */
+        suspend fun listed(members: List<ListMember>, library: List<MediaItem>): List<String> =
+            withContext(Dispatchers.Default) { ChannelBuilder.listItems(members, library) }
 
         /** Channel 99 with the editor's rename, renumber and tune mode. Never resolved from its definition: its stand-in
          *  listings are its own, and its empty rule matches the whole library. */
@@ -598,7 +615,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
 
         /** The lineup (which automatic channels exist, and their numbers) comes from `library` alone, so newly found items
          *  never renumber it; `fresh` only adds to the "what's new" channels. */
-        fun resolve(library: List<MediaItem>, fresh: List<MediaItem>, edits: Map<String, ChannelEdit>, custom: List<ChannelDefinition>): Resolved {
+        fun resolve(library: List<MediaItem>, fresh: List<MediaItem>, edits: Map<String, ChannelEdit>, custom: List<ChannelDefinition>,
+                    lists: Map<String, List<String>> = emptyMap()): Resolved {
             val auto = ChannelBuilder.automaticChannels(library)
             val defs = auto.map { d ->
                 val e = edits[d.id] ?: return@map d
@@ -620,7 +638,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
                 }
                 taken.add(defs[i].number)
             }
-            val resolved = ChannelBuilder.channels(defs + custom, library, fresh).toMutableList()
+            val resolved = ChannelBuilder.channels(defs + custom, library, fresh, lists = lists).toMutableList()
             if (library.isNotEmpty()) resolved.add(scrambled(edits[Channel.scrambledID]))   // channel 99 rides along with any real lineup
             return Resolved(auto, resolved.sortedWith(byNumber))
         }
@@ -1037,9 +1055,9 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  thread: a library refresh evaluates every rule chip against thousands of items. */
     suspend fun rebuildChannelsAsync() {
         rebuildGen += 1; val gen = rebuildGen   // a newer rebuild (a full load landing mid-way) must not be overwritten
-        var r = resolveChannels(library, freshItems, persisted.channelEdits, persisted.customChannels)
+        var r = resolveChannels(library, freshItems, persisted.channelEdits, persisted.customChannels, lists)
         if (gen != rebuildGen) return
-        if (migrateGenreIDs(r)) r = resolveChannels(library, freshItems, persisted.channelEdits, persisted.customChannels)
+        if (migrateGenreIDs(r)) r = resolveChannels(library, freshItems, persisted.channelEdits, persisted.customChannels, lists)
         if (gen != rebuildGen) return
         autoDefinitions = r.auto; channels = r.channels
         if (screen == Screen.guide) holdForLaunch()   // the lineup came in under the guide's loader
@@ -1066,7 +1084,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
 
     /** Replace (or insert) one channel from its definition: one library filter instead of one per definition. */
     private fun splice(d: ChannelDefinition) {
-        val one = if (d.id == Channel.scrambledID) listOf(scrambled(persisted.channelEdits[d.id])) else ChannelBuilder.channels(listOf(d), library, freshItems)
+        val one = if (d.id == Channel.scrambledID) listOf(scrambled(persisted.channelEdits[d.id])) else ChannelBuilder.channels(listOf(d), library, freshItems, lists = lists)
         channels = (channels.filter { it.id != d.id } + one).sortedWith(byNumber)
     }
 
@@ -1176,7 +1194,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         launchLoad = false   // the new link builds its own library
         Keychain.set(token, "token")
         persisted = persisted.copy(serverConfig = config); save()
-        libraryGen += 1; freshItems = emptyList()
+        libraryGen += 1; freshItems = emptyList(); lists = emptyMap()   // the new link reads its own (`loadLibrary`)
         this.server = server
     }
 
@@ -1300,7 +1318,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         persisted = persisted.copy(serverConfig = null, selectedLibraryIDs = null); save()
         server = null; library = emptyList(); channels = emptyList(); librarySections = emptyList(); freshItems = emptyList()
         username = ""; password = ""; pendingToken = null; foundServers = emptyList()   // the plex.tv token and server tokens too
-        LibraryCache.clear()
+        LibraryCache.clear(); ListCache.clear(); lists = emptyMap()
         RemoteImages.cache.evictAll()   // artwork fetched with the old token (memory only; nothing of it is on disk)
         go(Screen.welcome)
     }
@@ -1317,6 +1335,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         val server = server ?: run { libraryLoading = false; return }   // dropped (pickPlexAddress): Building must not spin
         libraryGen += 1; val gen = libraryGen
         val link = persisted.serverConfig?.link ?: ""
+        if (lists.isEmpty()) lists = ListCache.load(link) ?: emptyMap()
         if (library.isEmpty()) {
             val cached = LibraryCache.load(link)
             if (cached != null) {
@@ -1327,8 +1346,10 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             }
         }
         if (!refresh) return
+        // A list channel with nothing in the table (its file purged with the cache) loads at once, to read its list again.
+        val listMissing = persisted.customChannels.any { d -> d.listID?.let { it !in lists } == true }
         val age = LibraryCache.age
-        if (!force && library.isNotEmpty() && age != null && age < 6 * 3600) { libraryLoading = false; return }   // init set it
+        if (!force && !listMissing && library.isNotEmpty() && age != null && age < 6 * 3600) { libraryLoading = false; return }   // init set it
         libraryLoading = true; libraryError = null
         try {
             val sections = server.libraries()
@@ -1343,14 +1364,19 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             library = items; freshItems = emptyList()   // a full load has everything the open-the-app check found
             // Awaited, not detached: keeps ordering with signOut() → clear(). NonCancellable: Back on Building cancels this
             // load, but the write on the IO thread runs on regardless, so the check below must still run after it.
-            // The channels are rebuilt in the same block, so the new library never sits beside the old lineup.
+            // The lists are read again and the channels rebuilt in the same block, so the new library never sits beside
+            // the old lineup. ponytail: Back lets those reads run on (a request or two a list); stop them at Back if a
+            // lineup of many lists makes that slow.
             val superseded = withContext(NonCancellable) {
                 LibraryCache.save(library, link)
                 if (gen != libraryGen) {
                     // Signed out or switched servers while it saved: that file belongs to no current link, so it goes.
                     if (persisted.serverConfig?.link != link) LibraryCache.clear()
                     true
-                } else { rebuildChannelsAsync(); applyTuneOverride(); false }
+                } else {
+                    refreshLists(server, link, chosen, gen)
+                    if (gen != libraryGen) true else { rebuildChannelsAsync(); applyTuneOverride(); false }
+                }
             }
             if (superseded) return
         } catch (e: CancellationException) {
@@ -1366,6 +1392,36 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             if (channels.isNotEmpty() && err != null) toast(err)   // the cache is on screen, so the guide's empty-state line never shows
         }
         libraryLoading = false
+    }
+
+    /** With a full load: what each playlist and collection on the air holds now. Only a list this server lists is read: a
+     *  channel made on another server (signed out, then into this one) keeps that server's id, which here could name any
+     *  list, season or folder. A list that fails, or has nothing left that can air, keeps what it had; one with nothing yet
+     *  gets an empty row, so it is read again at the next full load and not at every launch (`listMissing`). One that no
+     *  channel airs any more is forgotten. */
+    private suspend fun refreshLists(server: MediaServer, link: String, sections: List<LibrarySection>?, gen: Int) {
+        val chips = persisted.customChannels.flatMap { it.rule }.mapNotNull { c -> c.listID?.let { it to c } }.distinctBy { it.first }
+        if (chips.isEmpty() && lists.isEmpty()) return
+        val read = HashMap<String, List<String>>()
+        val onServer = HashMap<ChannelBuilder.CandidateKind, Set<String>>()
+        for ((id, chip) in chips) {
+            val kind = if (chip is RuleChip.playlist) ChannelBuilder.CandidateKind.playlist else ChannelBuilder.CandidateKind.collection
+            // ponytail: a list of the same kind with the same id on the new server passes for the old one; a link kept with
+            // each list channel would tell them apart.
+            val here = onServer.getOrPut(kind) { runCatchingNonCancel { server.lists(kind, sections) }.orEmpty().mapNotNullTo(HashSet()) { it.id } }
+            if (gen != libraryGen) return
+            if (id !in here) continue
+            val members = runCatchingNonCancel { server.members(id, kind) } ?: continue
+            val ids = listed(members, library)
+            if (gen != libraryGen) return
+            if (ids.isNotEmpty()) read[id] = ids
+        }
+        if (gen != libraryGen) return   // a sign-out while the last reads failed
+        // Merged, not replaced: a channel made while this read keeps its row.
+        val used = persisted.customChannels.mapNotNull { it.listID }.toSet()
+        val rows = lists + read
+        lists = used.associateWith { rows[it] ?: emptyList() }
+        ListCache.save(lists, link)
     }
 
     /** Opening the app (launch, or back from the Home screen): ask the server for what's been added since the last full
@@ -1475,4 +1531,26 @@ object LibraryCache {
     val age: Double?
         get() = if (AppModel.defaults.contains("libraryCachedAt"))
             (System.currentTimeMillis() - AppModel.defaults.getLong("libraryCachedAt", 0)) / 1000.0 else null
+}
+
+/** What each playlist or collection channel airs (`AppModel.lists`), in a small file of its own beside the library cache:
+ *  in the library's, every save would re-encode the whole library and restart its six-hour clock. */
+object ListCache {
+    private val file: File get() = File(AppModel.cacheDir, "lists.json")
+
+    fun load(link: String): Map<String, List<String>>? = try {
+        val o = JSONObject(file.readText())
+        if (o.getString("link") != link) null
+        else o.getJSONObject("lists").let { l -> l.keys().asSequence().associateWith { l.getJSONArray(it).strings() } }
+    } catch (e: Exception) { null }
+
+    fun save(lists: Map<String, List<String>>, link: String) {
+        val tmp = File(AppModel.cacheDir, "lists.json.tmp")
+        try {
+            tmp.writeText(JSONObject().put("link", link).put("lists", JSONObject().also { o -> lists.forEach { (k, v) -> o.put(k, JSONArray(v)) } }).toString())
+            if (!tmp.renameTo(file)) error("rename failed")
+        } catch (e: Exception) { Log.w("ListCache", "save: $e") }
+    }
+
+    fun clear() { file.delete() }
 }
