@@ -202,7 +202,7 @@ extension AppModel {
             case .up, .down: channelMove(cmd == .down ? 1 : -1)
             case .back: go(.guide)
             case .right, .select:
-                if idx == 0 { overlay = .newChannel; newChannelStep = 0; newChannelType = nil; focusIndex = 0 }
+                if idx == 0 { overlay = .newChannel; newChannelStep = 0; newChannelType = nil; focusIndex = 0; listAsk += 1; listAsking = false }
                 else { channelColumn = 1; channelFieldIndex = 0 }
             default: break
             }

@@ -189,7 +189,10 @@ public enum ChannelBuilder {
     /// Items matching every chip of the rule, in the sequence the channel's `order` wants
     /// (`inOrder`: season/episode then year; `newestFirst`: year descending; `shuffle`: library order, shuffled per day by the scheduler,
     /// or on the tape with the shows taking turns when it is episodes of two or more shows).
-    public static func resolve(_ definition: ChannelDefinition, in library: [MediaItem], now: Date = .now) -> [MediaItem] {
+    /// A playlist or collection chip takes its items from `lists` (the list's library ids, `listItems`), and In order is
+    /// the list's own order; the rule's other chips still narrow them.
+    public static func resolve(_ definition: ChannelDefinition, in library: [MediaItem], now: Date = .now,
+                               lists: [String: [String]] = [:]) -> [MediaItem] {
         // A marathon whose show's copies were merged under another library's (`Duplicates`) follows it by title.
         // ponytail: a show gone from the library hands its chip to another of the same name, if any; say so if it bites.
         let rule = definition.rule.map { chip -> RuleChip in
@@ -197,10 +200,17 @@ public enum ChannelBuilder {
                   let moved = library.first(where: { $0.seriesTitle == title && $0.seriesID != nil })?.seriesID else { return chip }
             return .series(id: moved, title: title)
         }
-        let items = library.filter { item in rule.allSatisfy { matches($0, item, now: now) } }
+        let list = definition.listID
+        let items: [MediaItem]
+        if let list {
+            let byID = Dictionary(library.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            items = (lists[list] ?? []).compactMap { byID[$0] }.filter { item in rule.allSatisfy { $0.listID != nil || matches($0, item, now: now) } }
+        } else {
+            items = library.filter { item in rule.allSatisfy { matches($0, item, now: now) } }
+        }
         switch definition.order {
         case .shuffle: return items
-        case .inOrder: return items.sorted(by: episodeOrder)
+        case .inOrder: return list == nil ? items.sorted(by: episodeOrder) : items
         case .newestFirst: return items.sorted { ($0.year ?? 0, $0.title) > ($1.year ?? 0, $1.title) }
         }
     }
@@ -226,6 +236,7 @@ public enum ChannelBuilder {
         case .unwatched: return !item.watched
         case .favorite: return item.favorite
         case .holiday: return Holiday.isGroundhogDay(item) || Holiday.allCases.contains { $0.has(item) }
+        case .playlist, .collection: return false   // `resolve` takes a list's items from its table, not by matching
         }
     }
 
@@ -282,18 +293,22 @@ public enum ChannelBuilder {
             || d.rule.contains { if case .addedWithin = $0 { true } else { false } }
     }
 
-    /// `channels(_:in:now:)`, with `fresh` (newly added items not yet in `library`) given to the `isFresh` channels only:
-    /// every other channel keeps resolving from `library`, so its lineup for the day holds still until the next full load.
-    public static func channels(_ definitions: [ChannelDefinition], in library: [MediaItem], fresh: [MediaItem], now: Date = .now) -> [Channel] {
-        guard !fresh.isEmpty else { return channels(definitions, in: library, now: now) }
-        return channels(definitions.filter { !isFresh($0) }, in: library, now: now)
-            + channels(definitions.filter(isFresh), in: library + fresh, now: now)
+    /// `channels(_:in:now:)`, with `fresh` (newly added items not yet in `library`) given to the `isFresh` channels and to
+    /// the list channels, whose rows name what they air (a list made of new titles airs them at once): every other channel
+    /// keeps resolving from `library`, so its lineup for the day holds still until the next full load.
+    public static func channels(_ definitions: [ChannelDefinition], in library: [MediaItem], fresh: [MediaItem], now: Date = .now,
+                                lists: [String: [String]] = [:]) -> [Channel] {
+        guard !fresh.isEmpty else { return channels(definitions, in: library, now: now, lists: lists) }
+        let wide = { (d: ChannelDefinition) in isFresh(d) || d.listID != nil }
+        return channels(definitions.filter { !wide($0) }, in: library, now: now, lists: lists)
+            + channels(definitions.filter(wide), in: library + fresh, now: now, lists: lists)
     }
 
     /// Resolve definitions against the library, dropping channels with nothing to air.
-    public static func channels(_ definitions: [ChannelDefinition], in library: [MediaItem], now: Date = .now) -> [Channel] {
+    public static func channels(_ definitions: [ChannelDefinition], in library: [MediaItem], now: Date = .now,
+                                lists: [String: [String]] = [:]) -> [Channel] {
         definitions.compactMap { d in
-            let items = resolve(d, in: library, now: now)
+            let items = resolve(d, in: library, now: now, lists: lists)
             return items.isEmpty ? nil : Channel(definition: d, items: items)
         }
     }
@@ -303,7 +318,46 @@ public enum ChannelBuilder {
         channels(automaticChannels(from: items, minItems: minItems), in: items)
     }
 
-    public enum CandidateKind: String, CaseIterable, Sendable { case director = "Director", actor = "Actor", series = "Show marathon" }
+    public enum CandidateKind: String, CaseIterable, Sendable {
+        case director = "Director", actor = "Actor", series = "Show marathon", playlist = "Playlist", collection = "Collection"
+        /// Listed by the server (`MediaServer.lists`), not counted in the library.
+        public var fromServer: Bool { self == .playlist || self == .collection }
+        /// The card's line in the picker's first step.
+        public var blurb: String {
+            switch self {
+            case .director: "One filmmaker, back to back."
+            case .actor: "Follow one face through your library."
+            case .series: "One series, every episode in order."
+            case .playlist: "A playlist from your server, in its order."
+            case .collection: "A collection from your server, start to finish."
+            }
+        }
+        /// The second step's title, and the line under it.
+        public var pickTitle: String {
+            switch self {
+            case .director: "Pick a director"
+            case .actor: "Pick an actor"
+            case .series: "Pick a show"
+            case .playlist: "Pick a playlist"
+            case .collection: "Pick a collection"
+            }
+        }
+        public var pickLine: String {
+            switch self {
+            case .playlist: "The video playlists on your server."
+            case .collection: "The collections on your server."
+            default: "Only names with enough in your library to fill an evening are listed."
+            }
+        }
+        /// A card's line in the second step: "12 films in your library", or "12 titles" for a server's list.
+        public func countLine(_ n: Int) -> String {
+            switch self {
+            case .series: "\(n) episodes in your library"
+            case .playlist, .collection: n == 1 ? "1 title" : "\(n) titles"
+            default: "\(n) films in your library"
+            }
+        }
+    }
     public struct Candidate: Hashable, Sendable { public let name: String; public let id: String?; public let count: Int
         public init(name: String, id: String?, count: Int) { self.name = name; self.id = id; self.count = count } }
 
@@ -315,11 +369,29 @@ public enum ChannelBuilder {
             case .director: for d in item.directors where item.kind == .movie { counts[d, default: (nil, 0)].n += 1 }
             case .actor: for a in item.actors where item.kind == .movie { counts[a, default: (nil, 0)].n += 1 }
             case .series: if item.kind == .episode, let t = item.seriesTitle { counts[t, default: (item.seriesID, 0)].n += 1 }
+            case .playlist, .collection: break   // the server lists them
             }
         }
         return counts.filter { $0.value.n >= minItems }
             .map { Candidate(name: $0.key, id: $0.value.id, count: $0.value.n) }
             .sorted { ($1.count, $0.name) < ($0.count, $1.name) }
+    }
+
+    /// The library ids a playlist or collection airs, in its order: a member by its id, else by `Duplicates.key` (the copy
+    /// the merge kept, maybe another library's); a show as its episodes in order (by its id, else its title). What is not
+    /// in the libraries on the air is left out, and nothing airs twice.
+    public static func listItems(_ members: [ListMember], in library: [MediaItem]) -> [String] {
+        let byID = Dictionary(library.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byKey = Dictionary(library.compactMap { i in Duplicates.key(i).map { ($0, i) } }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>()
+        return members.flatMap { m -> [MediaItem] in
+            switch m {
+            case .item(let i): return [byID[i.id] ?? Duplicates.key(i).flatMap { byKey[$0] }].compactMap { $0 }
+            case .show(let id, let title):
+                let byShow = library.filter { $0.kind == .episode && $0.seriesID == id }
+                return (byShow.isEmpty ? library.filter { $0.kind == .episode && $0.seriesTitle == title } : byShow).sorted(by: episodeOrder)
+            }
+        }.map(\.id).filter { seen.insert($0).inserted }
     }
 
     static func decadeTag(_ genre: String, years: [Int]) -> String {

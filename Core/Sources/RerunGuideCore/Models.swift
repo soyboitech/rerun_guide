@@ -195,6 +195,9 @@ public enum RuleChip: Hashable, Codable, Sendable {
     case favorite
     /// A film for a holiday (`Holiday`): the holiday channel's rule. Which holiday's films air is the scheduler's pick, day by day.
     case holiday
+    /// A playlist or a collection on the server: the channel airs what it holds, in its order (`ChannelBuilder.listItems`).
+    case playlist(id: String, title: String)
+    case collection(id: String, title: String)
 
     /// Chip text as shown in the channel editor: "Genre: Sitcom", "1975–1999", "Director: Steven Spielberg", "TV".
     public var label: String {
@@ -213,7 +216,14 @@ public enum RuleChip: Hashable, Codable, Sendable {
         case .unwatched: "Unwatched"
         case .favorite: "Favorites"
         case .holiday: "Nearest holiday"
+        case .playlist(_, let t): "Playlist: \(t)"
+        case .collection(_, let t): "Collection: \(t)"
         }
+    }
+
+    /// The playlist or collection a chip names: its key in the app's table of what each list airs. nil for any other chip.
+    public var listID: String? {
+        switch self { case .playlist(let id, _), .collection(let id, _): id; default: nil }
     }
 }
 
@@ -240,6 +250,19 @@ public struct ChannelDefinition: Identifiable, Hashable, Codable, Sendable {
 
     /// Stable 0..<360 hue for gradients, derived from the id (never from Swift's randomized Hasher).
     public var hue: Double { Double(StableHash.fnv1a(id) % 360) }
+
+    /// The playlist or collection the channel airs (`RuleChip.listID`), if any.
+    public var listID: String? { rule.lazy.compactMap(\.listID).first }
+}
+
+/// Saved definitions read one at a time: one this build cannot read (a chip from a newer build) is skipped, never the whole
+/// array. An array's decoder does not step past an element that failed, so each is read through `One`, which never throws.
+public struct LenientDefinitions: Decodable {
+    public let definitions: [ChannelDefinition]
+    public init(from decoder: any Decoder) throws {
+        struct One: Decodable { let d: ChannelDefinition?; init(from decoder: any Decoder) { d = try? ChannelDefinition(from: decoder) } }
+        definitions = try [One](from: decoder).compactMap(\.d)
+    }
 }
 
 /// A guide row: a definition plus the library items it resolved to (already in `order`-appropriate sequence).

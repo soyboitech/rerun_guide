@@ -4,7 +4,7 @@ import XCTest
 /// `PlexAuth.server(at:)`: a typed Plex address only names a server on the account; the connection goes to an address plex.tv
 /// lists for it, and no token goes anywhere but plex.tv while that is checked. plex.tv and the servers are stubbed.
 final class PlexAddressTests: XCTestCase {
-    /// Canned answers by "host/path"; every request is recorded.
+    /// Canned answers by "host/path", or "host/path#start" for one page of a Plex list; every request is recorded.
     final class Stub: URLProtocol {
         nonisolated(unsafe) static var routes: [String: String] = [:]
         nonisolated(unsafe) static var seen: [URLRequest] = []
@@ -13,7 +13,8 @@ final class PlexAddressTests: XCTestCase {
         override func stopLoading() {}
         override func startLoading() {
             Self.seen.append(request)
-            guard let url = request.url, let body = Self.routes["\(url.host ?? "")\(url.path)"] else {
+            let page = request.value(forHTTPHeaderField: "X-Plex-Container-Start").map { "#" + $0 } ?? ""
+            guard let url = request.url, let body = Self.routes["\(url.host ?? "")\(url.path)\(page)"] ?? Self.routes["\(url.host ?? "")\(url.path)"] else {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)); return
             }
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,

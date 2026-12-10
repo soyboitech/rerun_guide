@@ -214,7 +214,7 @@ struct NewChannelOverlay: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("NEW CHANNEL").font(t.body(26, weight: .bold)).tracking(em: 0.14, size: 26).foregroundStyle(t.accent)
                 Text(t.heading(title)).font(t.heading(76)).tracking(em: t.headingTracking, size: 76).foregroundStyle(t.ink)
-                Text(model.newChannelStep == 1 ? "Only names with enough in your library to fill an evening are listed."
+                Text(model.newChannelStep == 1 ? (model.newChannelType ?? .director).pickLine
                                                : "Rerun Guide finds everything that matches and puts it on a schedule.")
                     .font(t.body(30)).foregroundStyle(t.mute)
                 VStack(spacing: 24) {
@@ -241,16 +241,13 @@ struct NewChannelOverlay: View {
 
     private var title: String {
         guard model.newChannelStep == 1, let kind = model.newChannelType else { return "Build it from…" }
-        return switch kind { case .director: "Pick a director"; case .actor: "Pick an actor"; case .series: "Pick a show" }
+        return kind.pickTitle
     }
 
     private var cards: [(name: String, desc: String)] {
-        if model.newChannelStep == 0 {
-            let desc = ["One filmmaker, back to back.", "Follow one face through your library.", "One series, every episode in order."]
-            return zip(ChannelBuilder.CandidateKind.allCases, desc).map { ($0.rawValue, $1) }
-        }
-        let unit = model.newChannelType == .series ? "episodes" : "films"
-        return model.candidateCache.map { ($0.name, "\($0.count) \(unit) in your library") }
+        if model.newChannelStep == 0 { return ChannelBuilder.CandidateKind.allCases.map { ($0.rawValue, $0.blurb) } }
+        let kind = model.newChannelType ?? .director
+        return model.candidateCache.map { ($0.name, kind.countLine($0.count)) }
     }
 
     private func card(_ c: (name: String, desc: String), focused: Bool) -> some View {

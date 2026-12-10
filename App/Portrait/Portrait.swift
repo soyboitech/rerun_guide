@@ -30,7 +30,7 @@ struct PortraitRoot: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if !watching && !(model.screen == .channels && model.channelColumn == 1) { PortraitTabs() }
-            toast
+            if !Self.sheet(model.overlay) { PortraitToast(bottom: watching ? 24 : 100) }
             // Midnight Movie's screen lines and vignette over everything but playback (none with Reduce Transparency).
             if t.id == .midnight, model.settings.crtLines, !watching, !solid {
                 CRTOverlay(lines: 0.09, vignette: (0.62, 0.38)).ignoresSafeArea()
@@ -45,14 +45,22 @@ struct PortraitRoot: View {
     private static func sheet(_ o: Overlay?) -> Bool {
         switch o { case .info, .newChannel: true; default: false }
     }
+}
 
-    @ViewBuilder private var toast: some View {
+/// A toast at the foot of the screen, or of a sheet while one is up (`PortraitSheet`): a sheet hides what is under it.
+/// ponytail: a toast still up when a sheet opens or closes is drawn, and spoken, once more in its new place.
+private struct PortraitToast: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var t
+    let bottom: CGFloat
+
+    var body: some View {
         ZStack {
             if let toast = model.toast {
                 Text(toast.message).font(t.pBody(15, .semibold, .subheadline)).foregroundStyle(t.ink).multilineTextAlignment(.center)
                     .padding(.vertical, 12).padding(.horizontal, 18)
                     .background(RoundedRectangle(cornerRadius: t.id == .midnight ? 0 : 16).fill(t.panel2).shadow(color: .black.opacity(0.5), radius: 16, y: 8))
-                    .padding(.horizontal, 16).padding(.bottom, model.screen == .watch ? 24 : 100)
+                    .padding(.horizontal, 16).padding(.bottom, bottom)
                     .transition(.opacity.combined(with: .offset(y: 10)))
                     .id(toast.n)
                     .onAppear { UIAccessibility.post(notification: .announcement, argument: toast.message) }
@@ -362,7 +370,7 @@ private struct PortraitChannels: View {
             ScrollView {
                 LazyVStack(spacing: t.id == .midnight ? 4 : 6) {
                     PTitle(title: "Channels", sub: "Built from your library. Change anything, or make your own.").padding(.bottom, 12)
-                    row(n: "+", name: "New channel", tag: "From a director, an actor, or one show", badge: "") {
+                    row(n: "+", name: "New channel", tag: "From a person, a show, a playlist or a collection", badge: "") {
                         model.channelSelection = nil; model.channelColumn = 0; model.press(.select)
                     }
                     ForEach(model.channels) { ch in
@@ -481,6 +489,7 @@ private struct PortraitSheet: View {
             }
             .accessibilityHidden(true)
         }
+        .overlay(alignment: .bottom) { if model.overlay != nil { PortraitToast(bottom: 24) } }
         .presentationDetents([.height(min(height, 760)), .large])
         .presentationDragIndicator(.hidden)
         .presentationBackground(t.panel)
@@ -553,11 +562,11 @@ private struct NewChannel: View {
     @Environment(\.theme) private var t
 
     var body: some View {
-        let step = model.newChannelStep, unit = model.newChannelType == .series ? "episodes" : "films"
+        let step = model.newChannelStep, kind = model.newChannelType ?? .director
         let rows: [(String, String)] = step == 0
-            ? zip(ChannelBuilder.CandidateKind.allCases, ["One filmmaker, back to back.", "Follow one face through your library.", "One series, every episode in order."]).map { ($0.rawValue, $1) }
-            : model.candidateCache.map { ($0.name, "\($0.count) \(unit) in your library") }
-        let title = step == 0 ? "Build it from…" : model.newChannelType == .director ? "Pick a director" : model.newChannelType == .actor ? "Pick an actor" : "Pick a show"
+            ? ChannelBuilder.CandidateKind.allCases.map { ($0.rawValue, $0.blurb) }
+            : model.candidateCache.map { ($0.name, kind.countLine($0.count)) }
+        let title = step == 0 ? "Build it from…" : kind.pickTitle
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 t.pLabel("New channel").foregroundStyle(t.accent)
@@ -570,8 +579,7 @@ private struct NewChannel: View {
                 }
             }
             Text(t.heading(title)).font(t.pHeading(30, style: .largeTitle)).padding(.top, 4).accessibilityAddTraits(.isHeader)
-            Text(step == 1 ? "Only names with enough in your library to fill an evening are listed."
-                           : "Rerun Guide finds everything that matches and puts it on a schedule.")
+            Text(step == 1 ? kind.pickLine : "Rerun Guide finds everything that matches and puts it on a schedule.")
                 .font(t.pBody(15, .regular, .subheadline)).foregroundStyle(t.mute).padding(.top, 6).fixedSize(horizontal: false, vertical: true)
             LazyVStack(spacing: t.id == .midnight ? 4 : 6) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { i, r in

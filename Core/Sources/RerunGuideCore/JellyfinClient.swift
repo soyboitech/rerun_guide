@@ -148,6 +148,8 @@ public final class JellyfinClient: MediaServer, Sendable {
         let UserData: UserData?
         /// 0 to 10, films. Emby sends it only when Fields asks for it.
         let CommunityRating: LenientDouble?
+        /// A playlist's or collection's size (Jellyfin sends it only when Fields asks for it), and a playlist's "Video" or "Audio".
+        let ChildCount: Int?, MediaType: String?
         /// Emby writes 7 fractional digits ("2026-02-12T08:00:00.0000000Z"); ISO8601DateFormatter wants at most 3, so cut them.
         var added: Date? { DateCreated.flatMap { try? Date(String($0.prefix(19)) + "Z", strategy: .iso8601) } }
 
@@ -237,6 +239,34 @@ public final class JellyfinClient: MediaServer, Sendable {
                          libraryID: parent, addedAt: i.added, watched: i.UserData?.Played == true,
                          rating: isEpisode ? nil : i.CommunityRating?.value,
                          favorite: i.UserData?.IsFavorite == true || show?.UserData?.IsFavorite == true)
+    }
+
+    /// Playlists, or collections ("BoxSet"): a music playlist is no channel. These servers keep collections apart from the
+    /// libraries, so `sections` plays no part.
+    public func lists(_ kind: ChannelBuilder.CandidateKind, in sections: [LibrarySection]?) async throws -> [ChannelBuilder.Candidate] {
+        guard kind.fromServer else { return [] }
+        return try await items(types: kind == .playlist ? "Playlist" : "BoxSet", fields: "ChildCount").filter { $0.MediaType != "Audio" }
+            .map { ChannelBuilder.Candidate(name: $0.Name ?? "Untitled", id: $0.Id, count: $0.ChildCount ?? 0) }
+    }
+
+    /// In the list's own order: a query of its own, since `items` sorts by name. Only what `listItems` matches on is asked
+    /// for: Emby leaves the year out unless asked, and a film's cut is read from its path.
+    public func members(of id: String, _ kind: ChannelBuilder.CandidateKind) async throws -> [ListMember] {
+        var all: [Item] = []
+        while true {
+            var query = ["Fields": "ProductionYear,Path", "StartIndex": "\(all.count)", "Limit": "500"]
+            if kind == .playlist { query["UserId"] = userID } else { query["ParentId"] = id }
+            let page: Page = try await HTTP.json(request(kind == .playlist ? "/Playlists/\(id)/Items" : "/Users/\(userID)/Items", query: query))
+            all += page.Items
+            if page.Items.isEmpty || all.count >= page.TotalRecordCount { break }
+        }
+        return all.compactMap { i in
+            switch i.`Type` {
+            case "Series": .show(id: i.Id, title: i.Name ?? "")
+            case "Movie", "Episode": mediaItem(i, series: [:], parent: nil).map(ListMember.item)
+            default: nil
+            }
+        }
     }
 
     /// Pages through /Users/{id}/Items, optionally under one view. Jellyfin always sends OfficialRating/ProductionYear;

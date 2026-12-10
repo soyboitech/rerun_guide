@@ -298,6 +298,9 @@ public final class PlexClient: MediaServer, Sendable {
         let audienceRating: LenientDouble?, rating: LenientDouble?
         /// This account's own rating, 0 to 10; absent = not rated.
         let userRating: LenientDouble?
+        /// In a playlist or collection: "movie", "episode", "show", "season". A playlist's size is `leafCount`, a collection's
+        /// `childCount`.
+        let type: String?, leafCount: Int?, childCount: Int?
         var genres: [String] { Genre?.map(\.tag) ?? [] }
         var directors: [String] { Director?.map(\.tag) ?? [] }
         var actors: [String] { (Role ?? []).prefix(6).map(\.tag) }
@@ -429,11 +432,21 @@ public final class PlexClient: MediaServer, Sendable {
                          actors: show?.actors ?? [], libraryID: section, addedAt: added, watched: e.watched, favorite: show?.loved == true)
     }
 
-    /// `/library/sections/{key}/all?type=` 500 at a time: page 0 learns `totalSize`, the rest load 4 at a time, joined in page order.
-    /// `excludeElements=Media` drops the Media/Part/Stream subtree (the bulk of an episode's JSON); everything `Metadata`
-    /// decodes, `duration` included, is an attribute or tag of the item itself.
+    /// Every item of a section of one type (1 film, 2 show, 4 episode). `excludeElements=Media` drops the Media/Part/Stream
+    /// subtree (the bulk of an episode's JSON); everything `Metadata` decodes, `duration` included, is an attribute or tag
+    /// of the item itself.
     private func all(section key: String, type: Int) async throws -> [Metadata] {
-        let first = try await page(section: key, type: type, start: 0)
+        try await all("/library/sections/\(key)/all", Self.ofType(type))
+    }
+    private static func ofType(_ type: Int, sort: String? = nil) -> [URLQueryItem] {
+        [URLQueryItem(name: "type", value: "\(type)"), URLQueryItem(name: "excludeElements", value: "Media")]
+            + (sort.map { [URLQueryItem(name: "sort", value: $0)] } ?? [])
+    }
+
+    /// Every item of a library section at `path`, 500 at a time: page 0 learns `totalSize`, the rest load 4 at a time,
+    /// joined in page order.
+    private func all(_ path: String, _ query: [URLQueryItem]) async throws -> [Metadata] {
+        let first = try await page(path, query, start: 0)
         var out = first.Metadata ?? []
         // ponytail: totalSize is the server's word; capped at 2M items so a bogus one can't allocate forever.
         let starts = Array(stride(from: 500, to: min(first.totalSize ?? 0, 2_000_000), by: 500))
@@ -445,7 +458,7 @@ public final class PlexClient: MediaServer, Sendable {
             while i < starts.count || !group.isEmpty {
                 if i < starts.count, i - pages.count < 4 {
                     let s = starts[i]; i += 1
-                    group.addTask { (s, try await self.page(section: key, type: type, start: s).Metadata ?? []) }
+                    group.addTask { (s, try await self.page(path, query, start: s).Metadata ?? []) }
                 } else if let (s, items) = try await group.next() {
                     pages[s] = items
                 }
@@ -456,13 +469,53 @@ public final class PlexClient: MediaServer, Sendable {
         return out
     }
 
+    /// Every item of a playlist or a collection, or the lists themselves, 500 at a time, each page from where the last one
+    /// ended, until `totalSize` is reached or a page comes back empty: Plex's documentation asks for a long list in pages
+    /// and promises neither a `totalSize` nor full pages.
+    private func list(_ path: String, _ query: [URLQueryItem]) async throws -> [Metadata] {
+        var out: [Metadata] = []
+        while out.count < 100_000 {   // ponytail: at most 100k items, so a server that never runs dry can't keep this reading
+            let p = try await page(path, query, start: out.count)
+            out += p.Metadata ?? []
+            if p.Metadata?.isEmpty != false || out.count >= p.totalSize ?? .max { break }
+        }
+        return out
+    }
+
     private func page(section key: String, type: Int, start: Int, size: Int = 500, sort: String? = nil) async throws -> Container<Metadata>.Inner {
-        var query = [URLQueryItem(name: "type", value: "\(type)"), URLQueryItem(name: "excludeElements", value: "Media")]
-        if let sort { query.append(URLQueryItem(name: "sort", value: sort)) }
-        var req = request("/library/sections/\(key)/all", query: query)
+        try await page("/library/sections/\(key)/all", Self.ofType(type, sort: sort), start: start, size: size)
+    }
+    private func page(_ path: String, _ query: [URLQueryItem], start: Int, size: Int = 500) async throws -> Container<Metadata>.Inner {
+        var req = request(path, query: query)
         req.setValue("\(start)", forHTTPHeaderField: "X-Plex-Container-Start")
         req.setValue("\(size)", forHTTPHeaderField: "X-Plex-Container-Size")
         return try await HTTP.json(req, as: Container<Metadata>.self).MediaContainer
+    }
+
+    // MARK: Playlists and collections
+
+    public func lists(_ kind: ChannelBuilder.CandidateKind, in sections: [LibrarySection]?) async throws -> [ChannelBuilder.Candidate] {
+        var found: [Metadata] = []
+        switch kind {
+        case .playlist: found = try await list("/playlists", [URLQueryItem(name: "playlistType", value: "video")])
+        case .collection: for d in try await directories(sections) { found += try await list("/library/sections/\(d.key)/collections", []) }
+        default: break
+        }
+        return found.map { ChannelBuilder.Candidate(name: $0.title ?? "Untitled", id: $0.ratingKey, count: $0.leafCount ?? $0.childCount ?? 0) }
+    }
+
+    /// Films and episodes as items, shows as shows. Only the id and what `Duplicates.key` reads matter here, so an episode
+    /// is read without its show.
+    public func members(of id: String, _ kind: ChannelBuilder.CandidateKind) async throws -> [ListMember] {
+        let path = kind == .playlist ? "/playlists/\(id)/items" : "/library/collections/\(id)/children"
+        return try await list(path, [URLQueryItem(name: "excludeElements", value: "Media")]).compactMap { m in
+            switch m.type {
+            case "movie": movie(m, section: "").map(ListMember.item)
+            case "episode": episode(m, show: nil, section: "").map(ListMember.item)
+            case "show": .show(id: m.ratingKey, title: m.title ?? "")
+            default: nil   // ponytail: a season in a collection is skipped; its show's episodes would do, if one turns up
+            }
+        }
     }
 
     /// First part's id and streams of `/library/metadata/{key}`; throws when the item has no playable part.

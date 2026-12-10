@@ -70,23 +70,78 @@ extension AppModel {
     func pressNewChannel(_ cmd: RemoteCommand) {
         let kinds = ChannelBuilder.CandidateKind.allCases
         let items = candidateCache
-        if newChannelStep == 1 && (cmd == .up || cmd == .down) {   // 3 per row
+        let count = newChannelStep == 0 ? kinds.count : items.count
+        if cmd == .up || cmd == .down {   // 3 per row
             let j = focusIndex + (cmd == .down ? 3 : -3)
-            if items.indices.contains(j) { focusIndex = j }
+            if (0..<count).contains(j) { focusIndex = j }
             return
         }
-        if step(cmd, count: newChannelStep == 0 ? kinds.count : items.count, horizontal: true) { return }
+        if step(cmd, count: count, horizontal: true) { return }
         if cmd == .back {
+            listAsk += 1; listAsking = false   // an answer still on its way is for a picker that has moved on
             if newChannelStep == 1 { newChannelStep = 0; focusIndex = newChannelType.flatMap { kinds.firstIndex(of: $0) } ?? 0 }
             else { candidateCache = []; closeOverlay() }
             return
         }
-        guard cmd == .select else { return }
+        guard cmd == .select, !listAsking else { return }   // one request at a time: a second OK must not make a second channel
         if newChannelStep == 0 {
             let kind = kinds[min(focusIndex, kinds.count - 1)]
+            if kind.fromServer { askLists(kind); return }
             newChannelType = kind; candidateCache = ChannelBuilder.candidates(kind, in: library); newChannelStep = 1; focusIndex = 0
         }
-        else if let kind = newChannelType, items.indices.contains(focusIndex) { createChannel(kind, items[focusIndex]) }
+        else if let kind = newChannelType, items.indices.contains(focusIndex) {
+            if kind.fromServer { askMembers(kind, items[focusIndex]) } else { createChannel(kind, items[focusIndex]) }
+        }
+    }
+
+    /// Starts a server request for the picker, with a toast while it is out; returns its count.
+    private func beginListAsk(_ wait: String) -> Int { listAsk += 1; listAsking = true; toast(wait); return listAsk }
+    /// The request `ask` came back: true when its answer may still be shown.
+    private func endListAsk(_ ask: Int) -> Bool {
+        guard ask == listAsk else { return false }   // Back, or the picker opened again: the flag is no longer this request's
+        listAsking = false
+        return overlay == .newChannel   // closed meanwhile (a swipe, `go`, `tune`): the answer goes nowhere
+    }
+
+    /// Playlist or Collection: the server lists them; the cards appear when it answers.
+    private func askLists(_ kind: ChannelBuilder.CandidateKind) {
+        guard let server else { toast("Could not connect to the server."); return }   // dropped (`pickPlexAddress`)
+        let ask = beginListAsk("Asking your server for its \(kind == .playlist ? "playlists" : "collections")…")
+        let sections = persisted.selectedLibraryIDs.flatMap { ids in librarySections.isEmpty ? nil : librarySections.filter { ids.contains($0.id) } }
+        Task {
+            do {
+                let found = try await server.lists(kind, in: sections)
+                guard endListAsk(ask) else { return }
+                guard !found.isEmpty else { toast("There are no \(kind == .playlist ? "playlists" : "collections") to pick from."); return }
+                if toast?.message.hasPrefix("Asking your server") == true { toast = nil }
+                newChannelType = kind; candidateCache = found; newChannelStep = 1; focusIndex = 0
+            } catch {
+                guard endListAsk(ask) else { return }
+                toast(serverFailed(error))
+            }
+        }
+    }
+
+    /// A playlist or collection picked: what it holds becomes its row in `lists` before the channel is made, since
+    /// `addCustomChannel` resolves the channel at once, with the titles added since the last full load too. Nothing of it
+    /// can air: a toast and no channel (an empty channel is left out of Channels, so it could never be deleted).
+    private func askMembers(_ kind: ChannelBuilder.CandidateKind, _ c: ChannelBuilder.Candidate) {
+        guard let id = c.id else { return }
+        guard let server else { toast("Could not connect to the server."); return }
+        let ask = beginListAsk("Getting \(c.name)…")
+        Task {
+            do {
+                let members = try await server.members(of: id, kind)
+                let ids = await Self.listed(members, in: library + freshItems)
+                guard endListAsk(ask) else { return }
+                guard !ids.isEmpty else { toast("Nothing in \(c.name) is in the libraries on the air."); return }
+                lists[id] = ids; ListCache.save(lists, link: persisted.serverConfig?.link ?? "")
+                createChannel(kind, c)
+            } catch {
+                guard endListAsk(ask) else { return }
+                toast(serverFailed(error))
+            }
+        }
     }
 
     func createChannel(_ kind: ChannelBuilder.CandidateKind, _ c: ChannelBuilder.Candidate) {
@@ -95,10 +150,12 @@ extension AppModel {
         case .director: .director(c.name)
         case .actor: .actor(c.name)
         case .series: .series(id: c.id ?? c.name, title: c.name)
+        case .playlist: .playlist(id: c.id ?? c.name, title: c.name)
+        case .collection: .collection(id: c.id ?? c.name, title: c.name)
         }
         let d = ChannelDefinition(id: "custom:" + UUID().uuidString, number: n, name: c.name,
                                   tag: kind == .series ? "Marathon" : kind.rawValue, rule: [chip],
-                                  order: kind == .series ? .inOrder : .shuffle, trailerBreaks: true, isCustom: true)
+                                  order: kind == .director || kind == .actor ? .shuffle : .inOrder, trailerBreaks: true, isCustom: true)
         addCustomChannel(d)
         overlay = nil; focusIndex = 0   // the candidates stay: the portrait sheet still shows them as it slides away
         channelSelection = d.id; channelColumn = 1; channelFieldIndex = 0

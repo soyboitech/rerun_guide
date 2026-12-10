@@ -212,7 +212,7 @@ struct ChannelsScreen: View {
                 .at(1324, 157, w: 500, h: 31, alignment: .trailing)
 
             ZStack(alignment: .topLeading) {
-                ChannelRow(n: "+", name: "New channel", tag: "From a director, an actor, or one show", badge: "",
+                ChannelRow(n: "+", name: "New channel", tag: "From a person, a show, a playlist or a collection", badge: "",
                            state: rowState(0, idx))
                     .tapSelects(model) { model.channelSelection = nil; model.channelColumn = 0 }
                     .at(0, 0, w: 760, h: 88)
@@ -271,7 +271,7 @@ private struct NewChannelIntro: View {
         VStack(alignment: .leading, spacing: 22) {
             Text(t.heading("Start a channel")).font(t.heading(72)).tracking(em: t.headingTracking, size: 72).foregroundStyle(t.ink)
                 .frame(height: 72)
-            Text("Name a director, an actor, or a single show. Rerun Guide rounds up everything that matches in your library and gives it the next free number.")
+            Text("Name a director, an actor or a single show, or pick a playlist or a collection from your server. Rerun Guide rounds up everything that matches in your library and gives it the next free number.")
                 .font(t.body(32)).lineSpacing(8).foregroundStyle(t.mute).frame(maxWidth: 820, alignment: .leading)
             (Platform.isTV ? Text("Press ") + Text(Image(systemName: "button.programmable")) + Text(" to start.") : Text("\(Platform.verb) New channel to start."))
                 .font(t.body(28)).foregroundStyle(t.dim).padding(.top, 12)

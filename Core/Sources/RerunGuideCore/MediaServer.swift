@@ -45,7 +45,16 @@ public protocol MediaServer: Sendable {
     func markWatched(_ item: MediaItem) async throws
     /// Absolute, authenticated URL for a server-relative artwork path, or nil.
     func artworkURL(path: String?) -> URL?
+    /// The server's playlists or collections (`kind`; every other kind has none), for the New channel picker: each one's
+    /// name, id and size. Where a server keeps collections by library, those of `sections` (nil = every library).
+    func lists(_ kind: ChannelBuilder.CandidateKind, in sections: [LibrarySection]?) async throws -> [ChannelBuilder.Candidate]
+    /// What a playlist or collection holds, in its order (`ChannelBuilder.listItems` finds it in the library).
+    func members(of id: String, _ kind: ChannelBuilder.CandidateKind) async throws -> [ListMember]
 }
+
+/// One entry of a playlist or collection as the server lists it: a film or an episode, or a whole show (a Plex collection
+/// can hold shows).
+public enum ListMember: Equatable, Sendable { case item(MediaItem), show(id: String, title: String) }
 
 public extension MediaServer {
     var serverName: String { kind.displayName }
@@ -59,6 +68,8 @@ public extension MediaServer {
     }
     func stopPlayback(session: String) async {}
     func markWatched(_ item: MediaItem) async throws {}
+    func lists(_ kind: ChannelBuilder.CandidateKind, in sections: [LibrarySection]?) async throws -> [ChannelBuilder.Candidate] { [] }
+    func members(of id: String, _ kind: ChannelBuilder.CandidateKind) async throws -> [ListMember] { [] }
     /// Wide art for the preview window, falling back to the poster.
     func backdropURL(for item: MediaItem) -> URL? { artworkURL(path: item.backdropPath ?? item.artworkPath) }
 }

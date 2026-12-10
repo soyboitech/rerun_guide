@@ -46,9 +46,9 @@ extension AppModel {
                 let kinds = ChannelBuilder.CandidateKind.allCases
                 return "New channel. \(kinds[min(focusIndex, kinds.count - 1)].rawValue)"
             }
-            let items = candidateCache
+            let items = candidateCache, kind = newChannelType ?? .director
             guard items.indices.contains(focusIndex) else { return "New channel. Nothing to pick" }
-            return "New channel. \(items[focusIndex].name), \(items[focusIndex].count) \(newChannelType == .series ? "episodes" : "films")"
+            return "New channel. \(items[focusIndex].name), \(kind.countLine(items[focusIndex].count))"
         case .makeChannel:
             guard let e = searchSelection else { return "Make a channel" }
             let acts = makeActions
@@ -112,7 +112,7 @@ extension AppModel {
             if bannerVisible, acts.indices.contains(bannerFocus) { s += barFocused ? ". Progress, Left and Right skip 10 seconds" : ". \(acts[bannerFocus].label)" }
             return s
         case .channels:
-            guard let ch = selectedChannel else { return "New channel, From a director, an actor, or one show" }
+            guard let ch = selectedChannel else { return "New channel, From a person, a show, a playlist or a collection" }
             let head = "Channel \(ch.number) \(ch.name)", watch = Platform.isTV ? ". Play Pause watches it" : ""   // touch: the Watch now pill
             guard channelColumn == 1, let field = ChannelField(rawValue: channelFieldIndex) else {
                 return "\(head), \(isHidden(ch.id) ? "Hidden" : ch.isCustom ? "Custom" : "Auto")\(watch)"
