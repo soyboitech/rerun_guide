@@ -2,7 +2,6 @@ package com.rerunguide.app
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
@@ -81,12 +80,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -313,6 +309,13 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
         val shownArt = remember { arrayOf<Pair<Double, String?>?>(null) }   // fading out: the art that was up, not the next channel's
         if (art) shownArt[0] = ch.hue to model.server?.backdropURL(item)
         shownArt[0]?.let { (hue, url) -> if (artAlpha > 0f) Picture(hue, url, Modifier.at(0, 0, 1920, 1080).graphicsLayer { alpha = artAlpha }) }
+    }
+    // On the picture only, under the Late Show banner (Midnight Movie's draws its own boxes) and the pause bar: the cards
+    // and chips drawn next keep their own colors. The fade is read in the layer, so it doesn't recompose the stage.
+    val scrim = !model.portrait && (if (model.bannerVisible) t.id != ThemeID.MIDNIGHT else model.playback?.paused == true)
+    val scrimAlpha = animateFloatAsState(if (scrim) 1f else 0f, tween(250, easing = EaseOut), label = "scrim")
+    if (!model.pip && (scrim || scrimAlpha.value > 0f)) BottomScrim { scrimAlpha.value }
+    if (!ch.isScrambled) {
         // The design mockup's stand-in for the picture: only while no stream is attached, never over live video.
         if (current?.url == null && (!info.isBreak || trailerOn)) {
             Box(Modifier.at(fx + 80, 0, fw - 160, 1080), contentAlignment = Alignment.Center) {
@@ -401,8 +404,8 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     }
     // Paused with the banner down, its progress bar stays up (portrait: Now playing's panel always has one).
     if (model.playback?.paused == true && !model.bannerVisible && !model.pip && !model.portrait) PauseBar(info, now)
-    // .transition(.opacity.combined(with: .offset(y: 14))): the fade's layer is the whole stage, so the Late Show shadow
-    // and the Midnight bleed fade with the panel instead of being clipped to it.
+    // .transition(.opacity.combined(with: .offset(y: 14))): the fade's layer is the whole stage, so the Midnight bleed
+    // fades with the boxes instead of being clipped to them.
     val shown = animateFloatAsState(if (model.bannerVisible) 1f else 0f, tween(if (t.id == ThemeID.MIDNIGHT) 200 else 250, easing = EaseOut), label = "banner")
     val live = BannerData(info, model, t, now, trailerOn)
     // SwiftUI fades the removed banner out as it last looked; hideBanner clears the focus at the same time.
@@ -619,7 +622,8 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
      *  size while captions are on there, as the player's own subtitle view does. Read as each cue is drawn (the size at
      *  each layout). */
     private val captioning = context.getSystemService(CaptioningManager::class.java)
-    /** Paused or with the banner up: the subtitles rise to 45% up the picture, clear of the pause bar and the banner, as the web's do. */
+    /** Paused or with the banner up: the subtitles rise to 39% up the picture, clear of the pause bar and the banner and of
+     *  the dark part of `BottomScrim` under them, as the web's do. */
     var lifted = false
         set(v) { if (field != v) { field = v; requestLayout() } }
     private var aspect = 0f
@@ -802,7 +806,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         if (aspect > 0 && h > 0) { if (w.toFloat() / h > aspect) vw = (h * aspect).roundToInt() else vh = (w / aspect).roundToInt() }
         val textSize = vh * 0.0533f * (captioning?.takeIf { it.isEnabled }?.fontScale ?: 1f)   // ExoPlayer's default caption size, a fraction of the picture height, at the device's caption scale
         if (captions.textSize != textSize) captions.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
-        captions.setPadding(vw / 10, 0, vw / 10, (vh * (if (lifted) 0.45f else 0.08f)).roundToInt())
+        captions.setPadding(vw / 10, 0, vw / 10, (vh * (if (lifted) 0.39f else 0.08f)).roundToInt())
         val ws = MeasureSpec.makeMeasureSpec(vw, MeasureSpec.EXACTLY)
         val hs = MeasureSpec.makeMeasureSpec(vh, MeasureSpec.EXACTLY)
         for (i in 0 until childCount) getChildAt(i).measure(ws, hs)
@@ -1152,72 +1156,62 @@ private fun Banner(d: BannerData) {
     }
 }
 
+/** No panel: the rows sit on the picture over `BottomScrim`, with a shadow of their own, in four lines (the channel, the
+ *  title with its year or episode, the progress, then the strip or the buttons). */
 @Composable
 private fun Late(d: BannerData, t: Theme, run: (Int) -> Unit) {
-    val shadow = remember { ShadowMask() }
-    Column(Modifier.fillMaxWidth().drawBehind {
-        val r = 32.dp.toPx()
-        // .background(t.bg.opacity(0.92), in: RoundedRectangle(32)).shadow(black 0.5, radius 40, y 30). SwiftUI's radius
-        // blurs with sigma 40 (measured on the Apple TV); Skia's blur radius r means sigma 0.57735·r + 0.5.
-        val blur = (40.dp.toPx() - 0.5f) / 0.57735f
-        val dy = 30.dp.toPx()
-        val shade = Color.Black.copy(alpha = 0.5f).toArgb()
-        drawIntoCanvas {
-            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = t.bg.copy(alpha = 0.92f).toArgb() }
-            // Hardware canvases draw shadow layers on shapes from API 28; before that the blur is made once in software.
-            if (Build.VERSION.SDK_INT >= 28) p.setShadowLayer(blur, 0f, dy, shade)
-            else { val pad = 3 * 40.dp.toPx(); it.nativeCanvas.drawBitmap(shadow.get(size, r, blur, pad, shade), -pad, dy - pad, null) }
-            it.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, r, r, p)
-        }
-    }.padding(top = 36.dp, start = 44.dp, end = 44.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Txt("${d.number}", t.body(28, FontWeight.Bold).copy(color = t.accentInk),
-                        Modifier.background(t.accent, RoundedCornerShape(50)).padding(vertical = 3.dp, horizontal = 16.dp))
-                    Txt(d.name, t.body(28, FontWeight.SemiBold).copy(color = t.ink))
-                    Txt("· ${d.tag}", t.body(28).copy(color = t.mute))
-                }
-                Txt(d.title, t.heading(72, FontWeight.Bold).copy(color = t.ink, letterSpacing = (-0.025).em), lines = 1)
-                Para(d.sub, t.body(32).copy(color = t.mute))
-            }
-            Column(Modifier.width(460.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Txt("Up next · ${d.nextTime}".uppercase(), t.body(24, FontWeight.SemiBold).copy(color = t.dim, letterSpacing = 0.14.em))
-                Txt(d.nextTitle, t.body(34, FontWeight.SemiBold).copy(color = t.ink), lines = 1)
+    val shadow = textShadow()
+    // 80 from the sides and 60 from the bottom (the pause bar's rows sit on the title and progress rows).
+    Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Txt("${d.number}", t.body(22, FontWeight.Bold).copy(color = t.accentInk),
+                Modifier.background(t.accent, RoundedCornerShape(50)).padding(vertical = 2.dp, horizontal = 12.dp))
+            Txt(d.name, t.body(24, FontWeight.SemiBold).copy(color = t.ink, shadow = shadow), lines = 1)
+            Txt("· ${d.tag}", t.body(24).copy(color = t.mute, shadow = shadow), Modifier.weight(1f), lines = 1)
+            // What's next, while the strip doesn't say it: the buttons have its row, or nothing follows tonight.
+            if (d.focus >= 0 || d.tonight.size < 2) {
+                Txt("Up next · ${d.nextTime}".uppercase(), t.body(20, FontWeight.SemiBold).copy(color = t.dim, letterSpacing = 0.14.em, shadow = shadow),
+                    Modifier.padding(start = 52.dp), lines = 1)   // SwiftUI's Spacer(minLength: 40) between two 12 gaps
+                Txt(d.nextTitle, t.body(24, FontWeight.SemiBold).copy(color = t.ink, shadow = shadow), lines = 1)
             }
         }
-        val row = t.body(26, FontWeight.SemiBold).copy(color = t.ink)
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Txt(d.title, t.heading(56, FontWeight.Bold).copy(color = t.ink, letterSpacing = (-0.025).em, shadow = shadow),
+                Modifier.alignByBaseline().weight(1f, fill = false), lines = 1)
+            Txt(d.sub, t.body(28).copy(color = t.mute, shadow = shadow), Modifier.alignByBaseline(), lines = 1)
+        }
+        val row = t.body(24, FontWeight.SemiBold).copy(color = t.ink, shadow = shadow)
+        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(d.elapsed, row.copy(fontFeatureSettings = "tnum"))
-            Bar(d.progress, 8f, 4f, t.line, t.accent, Modifier.weight(1f), d.skipCue, d.bar)
+            Bar(d.progress, 6f, 3f, Color.White.copy(alpha = 0.3f), t.accent, Modifier.weight(1f), d.skipCue, d.bar)
             Txt(d.ends, row)
-            StatusText(d.status, d.statusColor, d.options, row.copy(textAlign = TextAlign.End), t.body(24).copy(color = t.dim), Modifier.widthIn(min = 340.dp))
+            StatusText(d.status, d.statusColor, d.options, row.copy(textAlign = TextAlign.End), t.body(22).copy(color = t.dim, shadow = shadow), Modifier.widthIn(min = 300.dp))
         }
-        Box(Modifier.heightIn(min = 62.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.padding(top = 18.dp).heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
             if (d.focus >= 0) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     d.actions.forEachIndexed { i, label ->
                         val f = i == d.focus && !d.bar
                         val scale by animateFloatAsState(if (f) 1.05f else 1f, tween(150, easing = EaseOut), label = "chip")
                         Box {
-                            Txt(label, t.body(28, FontWeight.SemiBold).copy(color = if (f) t.focusInk else t.ink),
+                            Txt(label, t.body(24, FontWeight.SemiBold).copy(color = if (f) t.focusInk else t.ink),
                                 Modifier.scale(scale).onTouch { run(i) }.background(if (f) t.focusBg else t.panel2, RoundedCornerShape(50))
-                                    .padding(vertical = 14.dp, horizontal = 30.dp))
+                                    .padding(vertical = 10.dp, horizontal = 24.dp))
                             d.menu?.takeIf { it.anchor == i }?.let { TrackList(it, Modifier.above(16.dp)) }
                         }
                     }
                 }
             } else {
                 val measurer = rememberTextMeasurer()
-                ShareRow(16.dp, d.tonight.map { measurer.measure(it.title, t.body(26), maxLines = 1).size.width }) {
-                    Txt("Tonight on ${d.name}".uppercase(), t.body(22, FontWeight.SemiBold).copy(color = t.dim, letterSpacing = 0.14.em))
+                ShareRow(14.dp, d.tonight.map { measurer.measure(it.title, t.body(24), maxLines = 1).size.width }) {
+                    Txt("Tonight on ${d.name}".uppercase(), t.body(20, FontWeight.SemiBold).copy(color = t.dim, letterSpacing = 0.14.em))
                     d.tonight.forEach { x ->
                         Row(Modifier.background(if (x.isNow) t.panel2 else Color.Transparent, RoundedCornerShape(50))
-                            .padding(vertical = 10.dp, horizontal = if (x.isNow) 20.dp else 0.dp),
+                            .padding(vertical = 8.dp, horizontal = if (x.isNow) 18.dp else 0.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (x.isNow) Box(Modifier.size(8.dp).background(t.accent, CircleShape))
-                            Txt(x.time, t.body(24, FontWeight.SemiBold).copy(color = t.accent))
-                            Txt(x.title, t.body(26).copy(color = t.ink), Modifier.weight(1f, fill = false), lines = 1)
+                            Txt(x.time, t.body(22, FontWeight.SemiBold).copy(color = t.accent))
+                            Txt(x.title, t.body(24).copy(color = t.ink), Modifier.weight(1f, fill = false), lines = 1)
                         }
                     }
                 }
@@ -1226,49 +1220,65 @@ private fun Late(d: BannerData, t: Theme, run: (Int) -> Unit) {
     }
 }
 
-/** The prototype's bCable block: a 280px channel-number block beside a bevelled info box, everything square and in caps.
- *  The number block is as tall as the info box (HStack .fixedSize(vertical) with maxHeight .infinity). On tvOS both
- *  `.background(fill)`s sit inside the safe area (80 pt sides, 60 pt bottom), so SwiftUI runs them out to the screen's
- *  edges: the number block left and down, the info box right and down (the 72/56 pt banner margins). */
+/** SwiftUI's .shadow(color: .black.opacity(0.6), radius: 8, y: 2) on the banner's and the pause bar's text, in stage
+ *  points; Skia's blur radius r means sigma 0.57735·r + 0.5. */
+@Composable
+private fun textShadow() = with(LocalDensity.current) { Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2.dp.toPx()), skiaRadius(8.dp.toPx())) }
+
+/** The fade up from the bottom of the picture under the Late Show banner and the pause bar: one for both, so the banner
+ *  going away over a pause doesn't darken it twice. */
+@Composable
+private fun BottomScrim(alpha: () -> Float) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
+        Box(Modifier.fillMaxWidth().height(460.dp).graphicsLayer { this.alpha = alpha() }
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black.copy(alpha = 0.8f))))
+    }
+}
+
+/** The prototype's bCable block: a channel-number block beside a bevelled info box, everything square and in caps, drawn
+ *  at about three quarters of the prototype's size. The number block is as tall as the info box (HStack
+ *  .fixedSize(vertical) with maxHeight .infinity). On tvOS both `.background(fill)`s sit inside the safe area (80 pt
+ *  sides, 60 pt bottom), so SwiftUI runs them out to the screen's edges: the number block left and down, the info box
+ *  right and down (the 72/56 pt banner margins). */
 @Composable
 private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
     val side = if (Platform.isTV) 72f else 0f
     val below = if (Platform.isTV) 56f else 0f
     Layout({
-        Column(Modifier.bevelled(t.accent, t.numberBevelLight, t.numberBevelDark, bleedStart = side, bleedBottom = below).padding(vertical = 20.dp, horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
-            Txt("${d.number}", t.heading(132).copy(color = t.accentInk), Modifier.lineBox(132 * 0.9f))   // CSS line-height: .9
-            Txt(t.heading(d.name), t.heading(30).copy(color = t.accentInk, letterSpacing = 0.06.em, textAlign = TextAlign.Center),
-                Modifier.lineHeightTrim(30f), lines = 2)
+        Column(Modifier.bevelled(t.accent, t.numberBevelLight, t.numberBevelDark, bleedStart = side, bleedBottom = below).padding(vertical = 14.dp, horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+            Txt("${d.number}", t.heading(92).copy(color = t.accentInk), Modifier.lineBox(92 * 0.9f))   // CSS line-height: .9
+            Txt(t.heading(d.name), t.heading(22).copy(color = t.accentInk, letterSpacing = 0.06.em, textAlign = TextAlign.Center),
+                Modifier.lineHeightTrim(22f), lines = 2)
         }
-        Column(Modifier.bevelled(t.bg, t.bevelLight, t.bevelDark, bleedEnd = side, bleedBottom = below).padding(vertical = 24.dp, horizontal = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                Txt(t.heading(d.title), t.heading(68).copy(color = t.ink), Modifier.weight(1f).alignByBaseline().lineBox(68f), lines = 1)
-                Txt(d.timeRange, t.body(32, FontWeight.Bold).copy(color = t.accent), Modifier.alignByBaseline())
+        Column(Modifier.bevelled(t.bg, t.bevelLight, t.bevelDark, bleedEnd = side, bleedBottom = below).padding(vertical = 16.dp, horizontal = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                Txt(t.heading(d.title), t.heading(52).copy(color = t.ink), Modifier.weight(1f).alignByBaseline().lineBox(52f), lines = 1)
+                Txt(d.timeRange, t.body(26, FontWeight.Bold).copy(color = t.accent), Modifier.alignByBaseline())
             }
-            val row = t.body(30, FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
+            val row = t.body(24, FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Para(d.sub, row.copy(color = t.mute), Modifier.weight(1f, fill = false))
-                Txt(d.badge, t.heading(24).copy(color = t.accentInk, letterSpacing = 0.1.em),
-                    Modifier.background(d.badgeBg).padding(top = 3.dp, bottom = 2.dp, start = 12.dp, end = 12.dp))
-                StatusText(d.status, t.dim, d.options, row.copy(color = t.dim), t.body(24, FontWeight.SemiBold).copy(color = t.dim))
+                Txt(d.badge, t.heading(20).copy(color = t.accentInk, letterSpacing = 0.1.em),
+                    Modifier.background(d.badgeBg).padding(top = 2.dp, bottom = 1.dp, start = 10.dp, end = 10.dp))
+                StatusText(d.status, t.dim, d.options, row.copy(color = t.dim), t.body(22, FontWeight.SemiBold).copy(color = t.dim))
             }
-            val bar = t.body(26, FontWeight.Bold).copy(color = t.ink)
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            val bar = t.body(22, FontWeight.Bold).copy(color = t.ink)
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt(d.elapsed, bar.copy(fontFeatureSettings = "tnum"))
-                Bar(d.progress, 12f, 0f, t.panel2, t.accent, Modifier.weight(1f), cue = d.skipCue, focused = d.bar)
+                Bar(d.progress, 10f, 0f, t.panel2, t.accent, Modifier.weight(1f), cue = d.skipCue, focused = d.bar)
                 Txt(d.ends.uppercase(), bar)
             }
-            Row(Modifier.heightIn(min = 52.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 44.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (d.focus >= 0) {
                     // The chips take the whole row: five of them at this size leave no room for the Next line.
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         d.actions.forEachIndexed { i, label ->
                             val f = i == d.focus && !d.bar
                             Box {
-                                Txt(label.uppercase(), t.heading(26).copy(color = if (f) t.focusInk else t.ink, letterSpacing = 0.04.em),
-                                    Modifier.onTouch { run(i) }.background(if (f) t.focusBg else t.panel2).padding(vertical = 8.dp, horizontal = 18.dp), lines = 1)
+                                Txt(label.uppercase(), t.heading(22).copy(color = if (f) t.focusInk else t.ink, letterSpacing = 0.04.em),
+                                    Modifier.onTouch { run(i) }.background(if (f) t.focusBg else t.panel2).padding(vertical = 6.dp, horizontal = 14.dp), lines = 1)
                                 d.menu?.takeIf { it.anchor == i }?.let { TrackList(it, Modifier.above(16.dp)) }
                             }
                         }
@@ -1279,16 +1289,16 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
                         append("Next${if (d.nextTime.isEmpty()) "" else " " + d.nextTime}: ".uppercase())
                         withStyle(SpanStyle(color = t.ink)) { append(d.nextTitle.uppercase()) }
                     }
-                    BasicText(s, Modifier.weight(1f), t.heading(28, FontWeight.Bold).copy(color = t.dim, letterSpacing = 0.04.em),
+                    BasicText(s, Modifier.weight(1f), t.heading(24, FontWeight.Bold).copy(color = t.dim, letterSpacing = 0.04.em),
                         overflow = TextOverflow.Ellipsis, maxLines = 1)
                 } else {
-                    val strip = t.body(24, FontWeight.SemiBold).copy(letterSpacing = 0.04.em)
+                    val strip = t.body(22, FontWeight.SemiBold).copy(letterSpacing = 0.04.em)
                     val measurer = rememberTextMeasurer()
-                    ShareRow(28.dp, d.tonight.map { measurer.measure(it.title.uppercase(), strip, maxLines = 1).size.width }) {
+                    ShareRow(24.dp, d.tonight.map { measurer.measure(it.title.uppercase(), strip, maxLines = 1).size.width }) {
                         Txt("Tonight on ${d.name}".uppercase(), strip.copy(color = t.dim))
                         d.tonight.forEach { x ->
                             Row(Modifier.background(if (x.isNow) t.panel2 else Color.Transparent)
-                                .padding(vertical = 6.dp, horizontal = if (x.isNow) 14.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                .padding(vertical = 5.dp, horizontal = if (x.isNow) 12.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Txt(x.time, strip.copy(color = t.accent))
                                 Txt(x.title.uppercase(), strip.copy(color = t.ink), Modifier.weight(1f, fill = false), lines = 1)
                             }
@@ -1298,7 +1308,7 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
             }
         }
     }) { (num, info), c ->
-        val nw = 280.dp.roundToPx()
+        val nw = 200.dp.roundToPx()
         val gap = 6.dp.roundToPx()
         val iw = (c.maxWidth - nw - gap).coerceAtLeast(0)
         val ip = info.measure(Constraints(iw, iw, 0, c.maxHeight))
@@ -1308,7 +1318,7 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
 }
 
 /** The house spot is an ad (Play's ads policy, App Store 2.5.18): an "Ad" label top left (below a Paused chip), and a
- *  Skip chip bottom right (above the banner) counting down 5 s, then naming the press that skips it; on touch the chip is the button. */
+ *  Skip chip bottom right (above the banner or the pause bar) counting down 5 s, then naming the press that skips it; on touch the chip is the button. */
 @Composable
 private fun SpotChips(started: Instant, now: Instant) {
     val model = LocalModel.current
@@ -1329,7 +1339,7 @@ private fun SpotChips(started: Instant, now: Instant) {
         else if (Platform.isTV) { append("Press "); appendInlineContent("ok", "◉"); append(" to skip  ›") }
         else append("Skip  ›")
     }
-    Box(Modifier.fillMaxSize().padding(end = 72.dp, bottom = if (model.bannerVisible) 480.dp else 64.dp), contentAlignment = Alignment.BottomEnd) {
+    Box(Modifier.fillMaxSize().padding(end = 72.dp, bottom = if (model.bannerVisible || model.playback?.paused == true) 300.dp else 64.dp), contentAlignment = Alignment.BottomEnd) {
         BasicText(s, Modifier.onTouch { model.skipSpot() }.then(chip), text.copy(color = Color.White.copy(alpha = if (skippable) 1f else 0.72f)),
             inlineContent = okGlyph(Color.White))
     }
@@ -1356,23 +1366,6 @@ private fun StatusText(status: String, statusColor: Color, options: Boolean, sty
         }
     }
     BasicText(s, modifier, style, inlineContent = okGlyph(hint.color))
-}
-
-/** The Late Show shadow below API 28: the blurred rounded rect as an alpha mask, rebuilt only when the banner resizes. */
-private class ShadowMask {
-    private var key: List<Any>? = null
-    private var mask: Bitmap? = null
-    fun get(size: Size, r: Float, blur: Float, pad: Float, color: Int): Bitmap {
-        val k = listOf(size, r, blur, pad, color)
-        mask?.let { if (k == key) return it }
-        val b = Bitmap.createBitmap((size.width + 2 * pad).roundToInt(), (size.height + 2 * pad).roundToInt(), Bitmap.Config.ALPHA_8)
-        android.graphics.Canvas(b).drawRoundRect(pad, pad, pad + size.width, pad + size.height, r, r,
-            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color; maskFilter = android.graphics.BlurMaskFilter(blur, android.graphics.BlurMaskFilter.Blur.NORMAL)
-            })
-        mask?.recycle(); mask = b; key = k
-        return b
-    }
 }
 
 /** Laid out with its bottom `gap` above the top of the box it's in and its left edge on the box's; takes no room there. */
@@ -1416,29 +1409,34 @@ private fun TrackList(m: BannerData.Menu, modifier: Modifier) {
     }
 }
 
-/** Paused with the banner down: the program and the banner's progress bar along the bottom, over a scrim. */
+/** Paused with the banner down: the program and the banner's progress bar, over `BottomScrim`. Its two rows are where
+ *  the Late Show banner's title and progress rows are (60 from the bottom, plus the strip's 52 and the 18 above it), so
+ *  the banner going away leaves the title in place; the bar runs on where the banner's status was. */
 @Composable
 private fun PauseBar(info: WatchInfo, now: Instant) {
     val t = LocalTheme.current
     val (elapsed, ends, progress) = info.bar(now)
     val item = info.slot.item
     val mm = t.id == ThemeID.MIDNIGHT
-    // SwiftUI's .shadow(radius: 8, y: 2) in stage points; Skia's blur radius r means sigma 0.57735·r + 0.5.
-    val shadow = with(LocalDensity.current) { Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2.dp.toPx()), (8.dp.toPx() - 0.5f) / 0.57735f) }
+    val shadow = textShadow()
     val model = LocalModel.current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
         // A tap on the bar is not a tap on the picture (Play): it brings the banner's buttons and Back, the pause held.
         // In a paused break the bar takes no taps: the card's pills and the spot's Skip chip under it keep theirs, and
         // a tap anywhere else is the picture's.
-        Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+        Column(Modifier.fillMaxWidth()
             .then(if (info.isBreak) Modifier else Modifier.backgroundTap { model.closeEntry(); model.press(RemoteCommand.select) })
-            .padding(start = 80.dp, end = 80.dp, top = 160.dp, bottom = 64.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Txt(t.heading(item.displayTitle), t.heading(64, FontWeight.Bold).copy(color = Color.White, shadow = shadow), lines = 1)
-            Txt(BannerData.sub(item), t.body(32).copy(color = Color.White.copy(alpha = 0.78f), shadow = shadow))
-            val row = t.body(28, FontWeight.SemiBold).copy(color = Color.White, shadow = shadow)
-            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            .padding(start = 80.dp, end = 80.dp, top = 160.dp, bottom = (60 + 52 + 18).dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Txt(t.heading(item.displayTitle), t.heading(56, FontWeight.Bold).copy(color = Color.White, shadow = shadow,
+                    letterSpacing = if (mm) 0.em else (-0.025).em),   // as the Late banner's
+                    Modifier.alignByBaseline().weight(1f, fill = false), lines = 1)
+                Txt(BannerData.sub(item), t.body(28).copy(color = Color.White.copy(alpha = 0.78f), shadow = shadow), Modifier.alignByBaseline(), lines = 1)
+            }
+            val row = t.body(24, FontWeight.SemiBold).copy(color = Color.White, shadow = shadow)
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt(elapsed, row.copy(fontFeatureSettings = "tnum"))
-                Bar(progress.toFloat(), if (mm) 12f else 8f, if (mm) 0f else 4f, Color.White.copy(alpha = 0.3f), t.accent, Modifier.weight(1f))
+                Bar(progress.toFloat(), if (mm) 10f else 6f, if (mm) 0f else 3f, Color.White.copy(alpha = 0.3f), t.accent, Modifier.weight(1f))
                 Txt(t.heading(ends), row)
             }
         }
