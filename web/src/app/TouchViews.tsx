@@ -37,7 +37,7 @@ export function TouchChrome() {
         <TouchButton glyph={backGlyph} label="Back" action={() => model.touchBack()} />
       </div>
       {model.screen === 'watch' && model.trackMenu == null && model.bannerFocus < 0 && (   // the banner's buttons have their own Pause
-        <div style={{ position: 'fixed', left: '50%', bottom: model.bannerVisible ? '39vh' : '9vh', marginLeft: -22 * S, animation: fade }}>
+        <div style={{ position: 'fixed', left: '50%', bottom: model.bannerVisible ? '30vh' : '3vh', marginLeft: -22 * S, animation: fade }}>
           <TouchButton glyph={paused ? playGlyph : pauseGlyph} label={paused ? 'Play' : 'Pause'} action={() => model.press('play')} />
         </div>
       )}

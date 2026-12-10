@@ -184,6 +184,8 @@ function stage({ info, current, now, loaded, ident, handOff }: StageProps) {
   // (hideBanner clears the focus at the same time): useExit keeps the last BannerData.
   const fade = t.id === 'MIDNIGHT' ? 200 : 250
   const banner = useExit(model.bannerVisible ? new BannerData(info, model, t, now, trailerOn) : null, fade)
+  // Under the Late Show banner (Midnight Movie's draws its own boxes) and under the pause bar.
+  const scrim = useExit((model.bannerVisible ? t.id !== 'MIDNIGHT' : paused) ? true : null, 250)
   // AnimatedContent keyed on `ident != null`: one card to the next just changes its text.
   const shownIdent = useExit(ident, 400)
   // Fading out: the art that was up, not the next channel's.
@@ -253,6 +255,10 @@ function stage({ info, current, now, loaded, ident, handOff }: StageProps) {
         {/* Paused a while with no press: the program's art (a show's own for an episode) over the paused picture. */}
         {art.value != null && <Picture hue={art.value.hue} art={art.value.url}
           style={{ ...at(0, 0, 1920, 1080), animation: art.leaving ? 'fadeOut 800ms ease-in-out forwards' : 'fadeIn 800ms ease-in-out backwards' }} />}
+      </>}
+      {/* On the picture only: the cards and chips drawn next keep their own colors. */}
+      {scrim.value != null && <BottomScrim leaving={scrim.leaving} />}
+      {!ch.isScrambled && <>
         {/* The design mockup's stand-in for the picture: only while no stream is attached, never over live video. */}
         {current?.url == null && (!info.isBreak || trailerOn) && (
           <div style={{ ...at(fx + 80, 0, fw - 160, 1080), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -318,8 +324,8 @@ function stage({ info, current, now, loaded, ident, handOff }: StageProps) {
       )}
       {/* Paused with the banner down, its progress bar stays up. */}
       {paused && !model.bannerVisible && <PauseBar info={info} now={now} />}
-      {/* The fade's layer is the whole banner with its overflow, so the Late Show shadow and the Midnight bleed fade with
-          the panel instead of being clipped to it. */}
+      {/* The fade's layer is the whole banner with its overflow, so the Midnight bleed fades with the boxes instead of
+          being clipped to them. */}
       {banner.value != null && (
         <div class={banner.leaving ? 'watch-banner-out' : 'watch-banner-in'}
           style={{ position: 'absolute', left: 72, right: 72, bottom: 56, animationDuration: `${fade}ms`, willChange: 'transform' }}>
@@ -806,8 +812,8 @@ function avText(code: number): string {
 /**
  * A text subtitle drawn over the picture. Web only: the TVs' players don't show the servers' subtitle renditions, and a
  * burn-in re-encodes the whole picture. Fetches the WebVTT once per url and shows the cues covering the player's time,
- * checked five times a second; above the banner or the pause bar while either is up (the Late Show banner's top is
- * about 455 up). A server pulling a subtitle out of a big file can take seconds the first time, so a load still going
+ * checked five times a second; above the banner or the pause bar while either is up (the banner's top is about 280
+ * up), and above the pointer's Play/Pause there (`TouchChrome`, 30vh) and the dark part of `BottomScrim`. A server pulling a subtitle out of a big file can take seconds the first time, so a load still going
  * after half a second says so, and a failed one says that for a while.
  */
 function Subtitles(props: { url: string; time: () => number; lifted: boolean }) {
@@ -837,7 +843,7 @@ function Subtitles(props: { url: string; time: () => number; lifted: boolean }) 
   }, [cues])
   if (text === '' && notice == null) return null
   return (
-    <div style={{ position: 'absolute', left: 160, right: 160, bottom: props.lifted ? 480 : 90, textAlign: 'center', pointerEvents: 'none' }}>
+    <div style={{ position: 'absolute', left: 160, right: 160, bottom: props.lifted ? 420 : 90, textAlign: 'center', pointerEvents: 'none' }}>
       {text !== ''
         ? <span style={{
             ...t.body(46, 600), color: '#fff', whiteSpace: 'pre-line', lineHeight: 1.35, background: 'rgba(0,0,0,0.55)',
@@ -1036,114 +1042,112 @@ function Banner({ d }: { d: BannerData }) {
   return t.id === 'MIDNIGHT' ? <Midnight d={d} t={t} run={run} point={point} /> : <Late d={d} t={t} run={run} point={point} />
 }
 
+/** No panel: the rows sit on the picture over `BottomScrim`, with a shadow of their own, in four lines (the channel, the
+ *  title with its year or episode, the progress, then the strip or the buttons), 80 from the sides and 60 from the
+ *  bottom (the pause bar's rows sit on the title and progress rows). */
 function Late({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: number) => void; point: (i: number) => void }) {
-  const row = { ...natural(t.body(26, 600)), color: t.ink }
+  const row = { ...natural(t.body(24, 600)), color: t.ink }
+  const kicker = { ...natural(t.body(20, 600)), color: t.dim, letterSpacing: '0.14em', flex: 'none' }
+  // What's next, while the strip doesn't say it: the buttons have its row, or nothing follows tonight.
+  const upNext = d.focus >= 0 || d.tonight.length < 2
   return (
-    <div style={{ position: 'relative' }}>
-      {/* .background(t.bg.opacity(0.92), in: RoundedRectangle(32)).shadow(black 0.5, radius 40, y 30): SwiftUI's radius is
-          the blur's sigma, CSS's blur is 2σ. A layer of its own, so the text ticking every second never re-rasters it. */}
-      <div style={{ ...fillMaxSize, borderRadius: 32, background: withAlpha(t.bg, 0.92), boxShadow: '0 30px 80px rgba(0,0,0,0.5)', willChange: 'transform' }} />
-      <Column gap={22} style={{ position: 'relative', alignItems: 'stretch', padding: '36px 44px 32px' }}>
-        <Row gap={48} style={{ alignItems: 'flex-end' }}>
-          <Column gap={10} style={{ flex: '1 1 0', minWidth: 0 }}>
-            <Row gap={14} style={{ alignItems: 'center' }}>
-              <div style={{ ...natural(t.body(28, 700)), color: t.accentInk, background: t.accent, borderRadius: 999, padding: '3px 16px' }}>{d.number}</div>
-              <div style={{ ...natural(t.body(28, 600)), color: t.ink }}>{d.name}</div>
-              <div style={{ ...natural(t.body(28)), color: t.mute }}>{`· ${d.tag}`}</div>
-            </Row>
-            <div class="ellipsis" style={{ ...natural(t.heading(72, 700)), color: t.ink, letterSpacing: '-0.025em', maxWidth: '100%' }}>{d.title}</div>
-            <Para text={d.sub} style={{ ...natural(t.body(32)), color: t.mute }} />
-          </Column>
-          <Column gap={8} style={{ width: 460, flex: 'none', alignItems: 'flex-end' }}>
-            <div style={{ ...natural(t.body(24, 600)), color: t.dim, letterSpacing: '0.14em', textAlign: 'right', maxWidth: '100%' }}>
-              {`Up next · ${d.nextTime}`.toUpperCase()}
-            </div>
-            <div class="ellipsis" style={{ ...natural(t.body(34, 600)), color: t.ink, maxWidth: '100%' }}>{d.nextTitle}</div>
-          </Column>
+    <Column gap={0} style={{ alignItems: 'stretch', padding: '0 8px 4px' }}>
+      {/* .shadow(color: .black.opacity(0.6), radius: 8, y: 2) on these three rows; CSS's blur is 2σ. */}
+      <Column gap={0} style={{ alignItems: 'stretch', textShadow: '0 2px 16px rgba(0,0,0,0.6)' }}>
+        <Row gap={12} style={{ alignItems: 'center', whiteSpace: 'nowrap' }}>
+          <div style={{ ...natural(t.body(22, 700)), color: t.accentInk, background: t.accent, borderRadius: 999, padding: '2px 12px', textShadow: 'none', flex: 'none' }}>{d.number}</div>
+          <div style={{ ...natural(t.body(24, 600)), color: t.ink, flex: 'none' }}>{d.name}</div>
+          <div class="ellipsis" style={{ ...natural(t.body(24)), color: t.mute, flex: '1 1 0', minWidth: 0 }}>{`· ${d.tag}`}</div>
+          {upNext && <div style={{ ...kicker, paddingLeft: 52 }}>{`Up next · ${d.nextTime}`.toUpperCase()}</div>}{/* Spacer(minLength: 40) between two 12 gaps */}
+          {upNext && <div class="ellipsis" style={{ ...natural(t.body(24, 600)), color: t.ink, minWidth: 0 }}>{d.nextTitle}</div>}
         </Row>
-        <Row gap={24} style={{ alignItems: 'center' }}>
+        <Row gap={20} style={{ alignItems: 'baseline', paddingTop: 4, whiteSpace: 'nowrap' }}>
+          <div class="ellipsis" style={{ ...natural(t.heading(56, 700)), color: t.ink, letterSpacing: '-0.025em', minWidth: 0 }}>{d.title}</div>
+          <div style={{ ...natural(t.body(28)), color: t.mute, flex: 'none' }}>{d.sub}</div>
+        </Row>
+        <Row gap={20} style={{ alignItems: 'center', paddingTop: 14 }}>
           <div style={{ ...row, fontVariantNumeric: 'tabular-nums' }}>{d.elapsed}</div>
-          <Bar progress={d.progress} height={8} radius={4} track={t.line} fill={t.accent} cue={d.skipCue} focused={d.bar} style={{ flex: '1 1 0', minWidth: 0 }} />
+          <Bar progress={d.progress} height={6} radius={3} track="rgba(255,255,255,0.3)" fill={t.accent} cue={d.skipCue} focused={d.bar} style={{ flex: '1 1 0', minWidth: 0 }} />
           <div style={row}>{d.ends}</div>
-          <StatusText status={d.status} statusColor={d.statusColor} options={d.options} style={{ ...row, textAlign: 'right', minWidth: 340 }}
-            hint={{ ...natural(t.body(24)), color: t.dim }} />
+          <StatusText status={d.status} statusColor={d.statusColor} options={d.options} style={{ ...row, textAlign: 'right', minWidth: 300 }}
+            hint={{ ...natural(t.body(22)), color: t.dim }} />
         </Row>
-        <div style={{ minHeight: 62, display: 'flex', alignItems: 'center' }}>
-          {d.focus >= 0 ? (
-            <Row gap={16} style={{ alignItems: 'center' }}>
-              {d.actions.map((label, i) => {
-                const f = i === d.focus && !d.bar
-                return (
-                  <div key={i} style={chipBox}>
-                    <div {...onTouch(() => run(i))} {...onPoint(() => point(i))} style={{
-                      ...natural(t.body(28, 600)), color: f ? t.focusInk : t.ink, background: f ? t.focusBg : t.panel2, borderRadius: 999,
-                      padding: '14px 30px', transform: `scale(${f ? 1.05 : 1})`, transition: 'transform 150ms ease-out',
-                    }}>{label}</div>
-                    {d.menu?.anchor === i && <TrackList m={d.menu} />}
-                  </div>
-                )
-              })}
-            </Row>
-          ) : (
-            <ShareRow spacing={16}>
-              <div style={{ ...natural(t.body(22, 600)), color: t.dim, letterSpacing: '0.14em', flex: 'none' }}>{`Tonight on ${d.name}`.toUpperCase()}</div>
-              {d.tonight.map((x, i) => (
-                <Row key={i} gap={10} style={{
-                  alignItems: 'center', flex: '0 1 auto', minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', borderRadius: 999,
-                  padding: `10px ${x.isNow ? 20 : 0}px`,
-                }}>
-                  {x.isNow && <div style={{ width: 8, height: 8, borderRadius: '50%', background: t.accent, flex: 'none' }} />}
-                  <div style={{ ...natural(t.body(24, 600)), color: t.accent, flex: 'none' }}>{x.time}</div>
-                  <div class="ellipsis" style={{ ...natural(t.body(26)), color: t.ink, minWidth: 0 }}>{x.title}</div>
-                </Row>
-              ))}
-            </ShareRow>
-          )}
-        </div>
       </Column>
-    </div>
+      <div style={{ minHeight: 52, display: 'flex', alignItems: 'center', marginTop: 18 }}>
+        {d.focus >= 0 ? (
+          <Row gap={14} style={{ alignItems: 'center' }}>
+            {d.actions.map((label, i) => {
+              const f = i === d.focus && !d.bar
+              return (
+                <div key={i} style={chipBox}>
+                  <div {...onTouch(() => run(i))} {...onPoint(() => point(i))} style={{
+                    ...natural(t.body(24, 600)), color: f ? t.focusInk : t.ink, background: f ? t.focusBg : t.panel2, borderRadius: 999,
+                    padding: '10px 24px', transform: `scale(${f ? 1.05 : 1})`, transition: 'transform 150ms ease-out',
+                  }}>{label}</div>
+                  {d.menu?.anchor === i && <TrackList m={d.menu} />}
+                </div>
+              )
+            })}
+          </Row>
+        ) : (
+          <ShareRow spacing={14}>
+            <div style={kicker}>{`Tonight on ${d.name}`.toUpperCase()}</div>
+            {d.tonight.map((x, i) => (
+              <Row key={i} gap={10} style={{
+                alignItems: 'center', flex: '0 1 auto', minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', borderRadius: 999,
+                padding: `8px ${x.isNow ? 18 : 0}px`,
+              }}>
+                {x.isNow && <div style={{ width: 8, height: 8, borderRadius: '50%', background: t.accent, flex: 'none' }} />}
+                <div style={{ ...natural(t.body(22, 600)), color: t.accent, flex: 'none' }}>{x.time}</div>
+                <div class="ellipsis" style={{ ...natural(t.body(24)), color: t.ink, minWidth: 0 }}>{x.title}</div>
+              </Row>
+            ))}
+          </ShareRow>
+        )}
+      </div>
+    </Column>
   )
 }
 
 /**
- * The prototype's bCable block: a 280px channel-number block beside a bevelled info box, everything square and in caps.
- * The number block is as tall as the info box (flex stretch). On tvOS both `.background(fill)`s sit inside the safe area
- * (80 pt sides, 60 pt bottom), so SwiftUI runs them out to the screen's edges: the number block left and down, the info
- * box right and down (the 72/56 pt banner margins).
+ * The prototype's bCable block: a channel-number block beside a bevelled info box, everything square and in caps, drawn
+ * at about three quarters of the prototype's size. The number block is as tall as the info box (flex stretch). On tvOS
+ * both `.background(fill)`s sit inside the safe area (80 pt sides, 60 pt bottom), so SwiftUI runs them out to the
+ * screen's edges: the number block left and down, the info box right and down (the 72/56 pt banner margins).
  */
 function Midnight({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: number) => void; point: (i: number) => void }) {
   const side = 72
   const below = 56
-  const row = natural(t.body(30, 600))
-  const strip = { ...natural(t.body(24, 600)), letterSpacing: '0.04em' }
+  const row = natural(t.body(24, 600))
+  const strip = { ...natural(t.body(22, 600)), letterSpacing: '0.04em' }
   return (
     <div style={{ display: 'flex', alignItems: 'stretch' }}>
-      {bevelled(t.accent, numberBevelLight, numberBevelDark, { start: side, bottom: below }, { width: 280, flex: 'none' },
-        <Column gap={8} style={{ height: '100%', alignItems: 'center', justifyContent: 'center', padding: '20px 14px' }}>
-          <div style={{ ...t.heading(132), ...lineBox(132 * 0.9), color: t.accentInk }}>{d.number}</div>{/* CSS line-height: .9 */}
-          <div class="clamp2" style={{ ...t.heading(30), ...lineHeightTrim(30), color: t.accentInk, letterSpacing: '0.06em', textAlign: 'center' }}>
+      {bevelled(t.accent, numberBevelLight, numberBevelDark, { start: side, bottom: below }, { width: 200, flex: 'none' },
+        <Column gap={6} style={{ height: '100%', alignItems: 'center', justifyContent: 'center', padding: '14px 12px' }}>
+          <div style={{ ...t.heading(92), ...lineBox(92 * 0.9), color: t.accentInk }}>{d.number}</div>{/* CSS line-height: .9 */}
+          <div class="clamp2" style={{ ...t.heading(22), ...lineHeightTrim(22), color: t.accentInk, letterSpacing: '0.06em', textAlign: 'center' }}>
             {t.heading(d.name)}
           </div>
         </Column>)}
       <div style={{ width: 6, flex: 'none' }} />
       {bevelled(t.bg, bevelLight, bevelDark, { end: side, bottom: below }, { flex: '1 1 0', minWidth: 0 },
-        <Column gap={14} style={{ alignItems: 'stretch', padding: '24px 36px' }}>
-          <Row gap={32} style={{ alignItems: 'baseline' }}>
-            <div class="ellipsis" style={{ ...t.heading(68), ...lineBox(68), color: t.ink, flex: '1 1 0', minWidth: 0 }}>{t.heading(d.title)}</div>
-            <div style={{ ...natural(t.body(32, 700)), color: t.accent, flex: 'none' }}>{d.timeRange}</div>
+        <Column gap={8} style={{ alignItems: 'stretch', padding: '16px 28px' }}>
+          <Row gap={28} style={{ alignItems: 'baseline' }}>
+            <div class="ellipsis" style={{ ...t.heading(52), ...lineBox(52), color: t.ink, flex: '1 1 0', minWidth: 0 }}>{t.heading(d.title)}</div>
+            <div style={{ ...natural(t.body(26, 700)), color: t.accent, flex: 'none' }}>{d.timeRange}</div>
           </Row>
-          <Row gap={22} style={{ alignItems: 'center' }}>
+          <Row gap={18} style={{ alignItems: 'center' }}>
             <Para text={d.sub} style={{ ...row, color: t.mute, flex: '0 1 auto', minWidth: 0 }} />
-            <div style={{ ...natural(t.heading(24)), color: t.accentInk, letterSpacing: '0.1em', background: d.badgeBg, padding: '3px 12px 2px', flex: 'none' }}>{d.badge}</div>
+            <div style={{ ...natural(t.heading(20)), color: t.accentInk, letterSpacing: '0.1em', background: d.badgeBg, padding: '2px 10px 1px', flex: 'none' }}>{d.badge}</div>
             <StatusText status={d.status} statusColor={t.dim} options={d.options} style={{ ...row, color: t.dim, flex: 'none' }}
-              hint={{ ...natural(t.body(24, 600)), color: t.dim }} />
+              hint={{ ...natural(t.body(22, 600)), color: t.dim }} />
           </Row>
-          <Row gap={24} style={{ ...natural(t.body(26, 700)), color: t.ink, alignItems: 'center' }}>
+          <Row gap={20} style={{ ...natural(t.body(22, 700)), color: t.ink, alignItems: 'center' }}>
             <div style={{ fontVariantNumeric: 'tabular-nums' }}>{d.elapsed}</div>
-            <Bar progress={d.progress} height={12} radius={0} track={t.panel2} fill={t.accent} cue={d.skipCue} focused={d.bar} style={{ flex: '1 1 0', minWidth: 0 }} />
+            <Bar progress={d.progress} height={10} radius={0} track={t.panel2} fill={t.accent} cue={d.skipCue} focused={d.bar} style={{ flex: '1 1 0', minWidth: 0 }} />
             <div>{d.ends.toUpperCase()}</div>
           </Row>
-          <Row gap={24} style={{ alignItems: 'center', minHeight: 52 }}>
+          <Row gap={20} style={{ alignItems: 'center', minHeight: 44 }}>
             {d.focus >= 0 ? (
               // The chips take the whole row: five of them at this size leave no room for the Next line.
               <Row gap={8} style={{ flex: '1 1 0', minWidth: 0 }}>
@@ -1152,8 +1156,8 @@ function Midnight({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: numb
                   return (
                     <div key={i} style={chipBox}>
                       <div class="ellipsis" {...onTouch(() => run(i))} {...onPoint(() => point(i))} style={{
-                        ...natural(t.heading(26)), color: f ? t.focusInk : t.ink, letterSpacing: '0.04em', background: f ? t.focusBg : t.panel2,
-                        padding: '8px 18px', minWidth: 0,
+                        ...natural(t.heading(22)), color: f ? t.focusInk : t.ink, letterSpacing: '0.04em', background: f ? t.focusBg : t.panel2,
+                        padding: '6px 14px', minWidth: 0,
                       }}>{label.toUpperCase()}</div>
                       {d.menu?.anchor === i && <TrackList m={d.menu} />}
                     </div>
@@ -1162,14 +1166,14 @@ function Midnight({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: numb
               </Row>
             ) : d.tonight.length === 0 ? (
               // The prototype's Next line; the "Tonight on" strip says the same and more, so it takes the row when it has entries.
-              <div class="ellipsis" style={{ ...natural(t.heading(28, 700)), color: t.dim, letterSpacing: '0.04em', flex: '1 1 0', minWidth: 0 }}>
+              <div class="ellipsis" style={{ ...natural(t.heading(24, 700)), color: t.dim, letterSpacing: '0.04em', flex: '1 1 0', minWidth: 0 }}>
                 {`Next${d.nextTime === '' ? '' : ' ' + d.nextTime}: `.toUpperCase()}<span style={{ color: t.ink }}>{d.nextTitle.toUpperCase()}</span>
               </div>
             ) : (
-              <ShareRow spacing={28}>
+              <ShareRow spacing={24}>
                 <div style={{ ...strip, color: t.dim, flex: 'none' }}>{`Tonight on ${d.name}`.toUpperCase()}</div>
                 {d.tonight.map((x, i) => (
-                  <Row key={i} gap={10} style={{ flex: '0 1 auto', minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', padding: `6px ${x.isNow ? 14 : 0}px` }}>
+                  <Row key={i} gap={10} style={{ flex: '0 1 auto', minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', padding: `5px ${x.isNow ? 12 : 0}px` }}>
                     <div style={{ ...strip, color: t.accent, flex: 'none' }}>{x.time}</div>
                     <div class="ellipsis" style={{ ...strip, color: t.ink, minWidth: 0 }}>{x.title.toUpperCase()}</div>
                   </Row>
@@ -1183,7 +1187,7 @@ function Midnight({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: numb
 }
 
 /** The house spot is an ad (Play's ads policy, App Store 2.5.18): an "Ad" label top left (below a Paused chip), and a
- *  Skip chip bottom right (above the banner) counting down 5 s, then naming the press that skips it; a click on the chip
+ *  Skip chip bottom right (above the banner or the pause bar) counting down 5 s, then naming the press that skips it; a click on the chip
  *  (the Magic Remote's pointer) skips it too. */
 function SpotChips({ started, now }: { started: Instant; now: Instant }) {
   const model = useModel()
@@ -1203,7 +1207,7 @@ function SpotChips({ started, now }: { started: Instant; now: Instant }) {
         <div style={text}>Message from Soyboi</div>
       </Row>
       <div class="hov" {...onTouch(() => model.skipSpot())} style={{
-        ...chip, ...text, right: 72, bottom: model.bannerVisible ? 480 : 64, whiteSpace: 'pre', color: skippable ? '#fff' : 'rgba(255,255,255,0.72)',
+        ...chip, ...text, right: 72, bottom: model.bannerVisible || model.playback?.paused === true ? 300 : 64, whiteSpace: 'pre', color: skippable ? '#fff' : 'rgba(255,255,255,0.72)',
       }}>
         {skippable ? <>{'Press '}<OkGlyph />{' to skip  ›'}</> : `Skip in ${left}`}
       </div>
@@ -1283,24 +1287,38 @@ function TrackList({ m }: { m: TrackListData }) {
   )
 }
 
-/** Paused with the banner down: the program and the banner's progress bar along the bottom, over a scrim. */
+/** Paused with the banner down: the program and the banner's progress bar, over `BottomScrim`. Its two rows are where
+ *  the Late Show banner's title and progress rows are (60 from the bottom, plus the strip's 52 and the 18 above it), so
+ *  the banner going away leaves the title in place; the bar runs on where the banner's status was. */
 function PauseBar({ info, now }: { info: WatchInfo; now: Instant }) {
   const t = useTheme()
   const b = info.bar(now), item = info.slot.item, mm = t.id === 'MIDNIGHT'
   return (
-    <Column gap={10} style={{
-      position: 'absolute', left: 0, right: 0, bottom: 0, padding: '160px 80px 64px', alignItems: 'stretch', color: '#fff',
-      textShadow: '0 2px 16px rgba(0,0,0,0.6)', background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.8))', pointerEvents: 'none',
+    <Column gap={14} style={{
+      position: 'absolute', left: 0, right: 0, bottom: 0, padding: `160px 80px ${60 + 52 + 18}px`, alignItems: 'stretch', color: '#fff',
+      textShadow: '0 2px 16px rgba(0,0,0,0.6)', pointerEvents: 'none',
     }}>
-      <div class="ellipsis" style={{ ...natural(t.heading(64, 700)) }}>{t.heading(item.displayTitle)}</div>
-      <div style={{ ...natural(t.body(32)), color: 'rgba(255,255,255,0.78)' }}>{BannerData.sub(item)}</div>
-      <Row gap={24} style={{ ...natural(t.body(28, 600)), alignItems: 'center', paddingTop: 14 }}>
+      <Row gap={20} style={{ alignItems: 'baseline', whiteSpace: 'nowrap' }}>
+        <div class="ellipsis" style={{ ...natural(t.heading(56, 700)), letterSpacing: mm ? 0 : '-0.025em', minWidth: 0 }}>{t.heading(item.displayTitle)}</div>{/* as the Late banner's */}
+        <div style={{ ...natural(t.body(28)), color: 'rgba(255,255,255,0.78)', flex: 'none' }}>{BannerData.sub(item)}</div>
+      </Row>
+      <Row gap={20} style={{ ...natural(t.body(24, 600)), alignItems: 'center' }}>
         <div style={{ fontVariantNumeric: 'tabular-nums' }}>{b.elapsed}</div>
-        <Bar progress={b.progress} height={mm ? 12 : 8} radius={mm ? 0 : 4} track="rgba(255,255,255,0.3)" fill={t.accent} style={{ flex: '1 1 0', minWidth: 0 }} />
+        <Bar progress={b.progress} height={mm ? 10 : 6} radius={mm ? 0 : 3} track="rgba(255,255,255,0.3)" fill={t.accent} style={{ flex: '1 1 0', minWidth: 0 }} />
         <div>{t.heading(b.ends)}</div>
       </Row>
     </Column>
   )
+}
+
+/** The fade up from the bottom of the picture under the Late Show banner and the pause bar: one for both, so the banner
+ *  going away over a pause doesn't darken it twice. */
+function BottomScrim({ leaving }: { leaving: boolean }) {
+  return <div style={{
+    position: 'absolute', left: 0, right: 0, bottom: 0, height: 460, pointerEvents: 'none',
+    background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.55) 40%, rgba(0,0,0,0.8))',
+    animation: leaving ? 'fadeOut 250ms ease-out forwards' : 'fadeIn 250ms ease-out backwards',
+  }} />
 }
 
 /** The progress bar, with a ⏪ / ⏩ tag over the playhead while `cue` is −1 / +1 (a skip back or ahead), and a 24-pt knob
@@ -1348,12 +1366,6 @@ function ShareRow({ spacing, children }: { spacing: number; children: ComponentC
  *  (CSS centres the glyphs in a line box shorter than the face's). */
 function lineBox(h: number): JSX.CSSProperties {
   return { height: h, lineHeight: `${h}px`, whiteSpace: 'nowrap' }
-}
-
-/** `color.copy(alpha = a)` for a theme's #rrggbb token. */
-function withAlpha(c: string, a: number): string {
-  const n = parseInt(c.slice(1), 16)
-  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`
 }
 
 /** CSS `border: 6px solid` with mitred light top/left and dark bottom/right edges around a solid fill. The fill (only)
