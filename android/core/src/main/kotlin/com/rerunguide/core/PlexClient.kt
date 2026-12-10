@@ -3,15 +3,22 @@ package com.rerunguide.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.Channel as AnswerChannel
 
 data class PlexPIN(
@@ -357,8 +364,18 @@ class PlexClient(
         val forced: Boolean? = o.boolOrNull("forced")
         /** Plex's "SDH" flag on a subtitle. */
         val hearingImpaired: Boolean? = o.boolOrNull("hearingImpaired")
+        /** The one of its kind the part plays for this account: Plex's own choice, or the last pick put on the part. */
+        val selected: Boolean? = o.boolOrNull("selected")
     }
     private class Part(val id: Int, val Stream: List<Stream>?)
+    /** The part and streams `tracks` read last, by rating key: `playbackSource` follows them to the subtitle that will
+     *  show (the pick, or the one Plex has selected) without asking again. */
+    @Volatile private var kept: Pair<String, Part>? = null
+    /** A film's picks, its decision and the put-back (`playbackSource`), as one unit a cancelled load can't cut short
+     *  (NonCancellable, under the film's lock). The next load of that film waits for it before it reads the streams: read
+     *  between the two PUTs, the Settings' pick would pass for the account's own and be "put back" for good.
+     *  ponytail: a lock per film played stays until the client goes; drop idle ones if that ever adds up. */
+    private val units = ConcurrentHashMap<String, Mutex>()
 
     private fun request(path: String, query: List<Pair<String, String>> = emptyList()): URLRequest =
         plexRequest(plexURL(baseURL, path, query), token = token, clientID = clientID)
@@ -549,8 +566,11 @@ class PlexClient(
         return part ?: throw MediaServerError.notFound("media part for $key")
     }
 
-    override suspend fun tracks(item: MediaItem): List<MediaTrack> =
-        (streams(item.id).Stream ?: emptyList()).mapNotNull { s ->
+    override suspend fun tracks(item: MediaItem): List<MediaTrack> {
+        settled(item.id)
+        val part = streams(item.id)
+        kept = item.id to part
+        return (part.Stream ?: emptyList()).mapNotNull { s ->
             val kind = when (s.streamType) { 2 -> MediaTrack.Kind.audio; 3 -> MediaTrack.Kind.subtitle; else -> return@mapNotNull null }
             var title = s.displayTitle ?: s.title ?: s.language ?: s.codec ?: "Track ${s.id}"
             val t = s.title
@@ -564,30 +584,85 @@ class PlexClient(
             MediaTrack(id = s.id.toString(), kind = kind, language = s.languageCode, title = title,
                        isDefault = s.default ?: false, isForced = s.forced ?: false, hearingImpaired = s.hearingImpaired ?: false)
         }
+    }
 
+    /**
+     * The player's program (`session` "watch") with `tracks`. The transcoder follows the part's *selected* streams, and
+     * the only way to pick them is the PUT every official client makes: it becomes this account's choice for the film in
+     * every Plex app, as a pick in Plex's own apps does. So a pick in the banner is PUT and stays; the Settings' subtitle
+     * (`bySettings`) is PUT, asked for and put back, and the session keeps what it decided (a jump that restarts the
+     * transcoder included, burned in or not: measured 2026-12-09); their Off is no PUT at all (`skipSubtitles=1` alone
+     * leaves the subtitle out). A failed PUT just means the server's choice plays. A text subtitle, the pick or with none
+     * the one Plex has selected, comes as WebVTT in the playlist rather than burned into the picture
+     * (`subtitleInPlaylist`). Any other session (the guide's preview) gets the server's choice as before, with no metadata
+     * round trip. An audio pick stays a PUT.
+     */
     override suspend fun playbackSource(item: MediaItem, startingAt: Double, session: String, tracks: TrackSelection): PlaybackSource {
-        // Server defaults (guide preview, trailers): no metadata round trip.
-        if (!tracks.isDefault) {
-            // The transcoder follows the part's *selected* streams, and the only way to pick them is the PUT every official
-            // client makes. Side effect: it changes the part's default audio/subtitle for this account server-wide, exactly
-            // as choosing a track in Plex's own clients does.
-            // subtitleStreamID=0 clears the subtitle. A failed PUT just means server defaults; playback still starts.
-            val partID = streams(item.id).id
-            val query = mutableListOf("allParts" to "1")
-            tracks.audioID?.let { query.add("audioStreamID" to it) }
-            when (val s = tracks.subtitle) {
-                is TrackSelection.Subtitle.track -> query.add("subtitleStreamID" to s.id)
-                TrackSelection.Subtitle.off -> query.add("subtitleStreamID" to "0")
-                TrackSelection.Subtitle.auto -> {}
-            }
-            val put = request("/library/parts/$partID", query)
-            put.httpMethod = "PUT"
-            try { HTTP.data(put) } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                println("PlexClient.playbackSource: select streams on part $partID: $e")
-            }
+        if (session != "watch") return transcodeSource(ratingKey = item.id, offset = startingAt, session = session, subtitle = tracks.subtitle)
+        settled(item.id)   // the Settings' pick of an earlier load, still on its way back
+        val part = kept?.takeIf { it.first == item.id }?.second ?: if (tracks.isDefault) null else streams(item.id)
+        val subs = part?.Stream?.filter { it.streamType == 3 } ?: emptyList()
+        val selected = subs.firstOrNull { it.selected == true }?.id?.toString()
+        val pick = (tracks.subtitle as? TrackSelection.Subtitle.track)?.id
+        val shown = pick ?: if (tracks.subtitle == TrackSelection.Subtitle.auto) selected else null
+        val text = subs.any { it.id.toString() == shown && (it.codec?.lowercase() ?: "") in textCodecs }
+        val put = when (val s = tracks.subtitle) {
+            TrackSelection.Subtitle.off -> if (tracks.bySettings) null else "0"
+            is TrackSelection.Subtitle.track -> if (tracks.bySettings && s.id == selected) null else s.id
+            TrackSelection.Subtitle.auto -> null
         }
-        return transcodeSource(ratingKey = item.id, offset = startingAt, session = session, subtitle = tracks.subtitle)
+        val back = if (tracks.bySettings && pick != null && put != null) selected ?: "0" else null
+        val query = transcodeQuery(ratingKey = item.id, offset = startingAt, session = session, subtitle = tracks.subtitle, text = text)
+        val answer = if (part != null && (tracks.audioID != null || pick != null || put != null)) {
+            currentCoroutineContext().ensureActive()   // nothing PUT yet, so nothing to put back
+            // Once the load is cancelled the unit asks no more decisions, only puts back: a /decision under the session ends
+            // the stream sent under it, and the next channel's may be on its way.
+            val caller = currentCoroutineContext()[Job]
+            val gone = { caller?.isActive == false }
+            units.computeIfAbsent(item.id) { Mutex() }.withLock {
+                withContext(NonCancellable) {
+                    select(part.id, audio = tracks.audioID, subtitle = put)
+                    var got = if (gone()) null else decide(query); var restore = back
+                    // Another subtitle in the decision, or none: another load of this film (here, or on another device of the
+                    // account, on the same channel) put its pick back meanwhile, or PUT its own. Once more. What goes back is
+                    // the subtitle read before; but a read that already showed the pick (nothing PUT, nothing to put back) may
+                    // have been another load's pick, and if the second decision has ours, the first one's subtitle (none: "0")
+                    // is the better guess at the account's own. ponytail: two devices whose Settings pick different subtitles
+                    // of one film in the same second can still leave one of those picks on it, as every pick stayed before.
+                    val first = decidedSubtitle(got)
+                    if (pick != null && first?.first?.toString() != pick && !gone()) {
+                        select(part.id, subtitle = pick); got = decide(query)
+                        if (tracks.bySettings && back == null && first != null && decidedSubtitle(got)?.first?.toString() == pick) {
+                            restore = first.first?.toString() ?: "0"
+                        }
+                    }
+                    restore?.let { select(part.id, subtitle = it) }
+                    got
+                }
+            }
+        } else decide(query)
+        refuse(answer, ratingKey = item.id)
+        // An answer that can't be read tells nothing either way: the request asked for the text, so the player looks for it.
+        val decided = decidedSubtitle(answer)
+        val inPlaylist = text && (decided == null || decided.first != null && decided.second != "burn" && (pick == null || decided.first?.toString() == pick))
+        return PlaybackSource(url = plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query),
+                              startsAtOffset = true, subtitleInPlaylist = inPlaylist)
+    }
+
+    /** Waits for the picks and put-back of this film that an earlier load started (`units`). */
+    private suspend fun settled(key: String) { units[key]?.withLock {} }
+
+    /** A PUT on the part: the streams its transcodes follow ("0" for no subtitle). A failed one just means the server's
+     *  choice plays. */
+    private suspend fun select(partID: Int, audio: String? = null, subtitle: String?) {
+        val query = listOfNotNull("allParts" to "1", audio?.let { "audioStreamID" to it }, subtitle?.let { "subtitleStreamID" to it })
+        if (query.size == 1) return
+        val put = request("/library/parts/$partID", query)
+        put.httpMethod = "PUT"
+        try { HTTP.data(put) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            println("PlexClient.select: streams on part $partID: $e")
+        }
     }
 
     /** Best-effort `/video/:/transcode/universal/stop` for this device's `session`; PMS prunes stragglers itself. */
@@ -616,15 +691,25 @@ class PlexClient(
     }
 
     /**
-     * Universal-transcoder HLS start for any rating key (items and extras alike); the server starts at `offset`.
-     * The session id is stable per device + purpose, so a reload replaces the old transcode instead of adding one.
-     * Subtitles: `track` → `subtitles=burn` (the HLS transcoder burns the part's selected text/PGS sub into the picture, so
-     * `subtitleInPlaylist` is always false); `off` → `skipSubtitles=1`; `auto` → nothing. Both values are what other
-     * Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
-     * Throws `refused` when /decision says the server won't stream it at all (`refusal`).
+     * Universal-transcoder HLS start for any rating key (items and extras alike) with the server's choice of tracks: the
+     * guide's preview and trailers. Throws `refused` when /decision says the server won't stream it at all.
      */
     private suspend fun transcodeSource(ratingKey: String, offset: Double, session: String,
                                 subtitle: TrackSelection.Subtitle = TrackSelection.Subtitle.auto): PlaybackSource {
+        val query = transcodeQuery(ratingKey, offset, session, subtitle, text = false)
+        refuse(decide(query), ratingKey)
+        return PlaybackSource(url = plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query), startsAtOffset = true)
+    }
+
+    /**
+     * The query of a stream that the server starts at `offset`. The session id is stable per device + purpose, so a
+     * reload replaces the old transcode instead of adding one. Subtitles: a pick (`track`) is burned into the picture
+     * (`subtitles=burn`), or with `text` sent as WebVTT segments (`subtitles=auto` and the WebVTT target, which also
+     * sends the text subtitle Plex has selected itself under `auto`); `off` → `skipSubtitles=1`; `auto` → nothing.
+     * Those are the values other Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
+     */
+    private fun transcodeQuery(ratingKey: String, offset: Double, session: String, subtitle: TrackSelection.Subtitle,
+                               text: Boolean): List<Pair<String, String>> {
         // fMP4 HLS (container=mp4) with hevc in the target, so HEVC sources direct-stream instead of transcoding; HEVC over
         // HLS needs fMP4 per Apple's spec. Profile-Extra grammar as in Plex's own clients.
         // The target only counts under X-Plex-Platform "Generic" (measured on PMS 1.43.5, 2026-10-26): "tvOS", "iOS" and
@@ -640,6 +725,7 @@ class PlexClient(
         if (!ClientDevice.hdr) {
             profile += "+add-limitation(scope=videoCodec&scopeName=hevc&type=match&name=video.colorTrc&list=bt709|smpte170m|bt470bg&isRequired=false)"
         }
+        if (text) profile += "+add-transcode-target(type=subtitleProfile&context=streaming&protocol=hls&container=webvtt&subtitleCodec=webvtt)"
         val identity = plexIdentity()
         val query = mutableListOf(
             "path" to "/library/metadata/$ratingKey", "mediaIndex" to "0", "partIndex" to "0",
@@ -651,25 +737,29 @@ class PlexClient(
         )
         query += capQuery(maxBitrateKbps, session, relay)
         when (subtitle) {
-            is TrackSelection.Subtitle.track -> query.add("subtitles" to "burn")
+            is TrackSelection.Subtitle.track -> query.add("subtitles" to if (text) "auto" else "burn")
             TrackSelection.Subtitle.off -> query.add("skipSubtitles" to "1")
             TrackSelection.Subtitle.auto -> {}
         }
-        // PMS 1.43 can answer start.m3u8 with 400 unless this client first asked for a decision on the same item, as every
-        // official client does: a GET of the same query on /decision. A refusal there is the viewer's answer (it can come
-        // with an error status); anything else, a failed or unreadable decision included, still gives start its try.
+        return query
+    }
+
+    /** PMS 1.43 can answer start.m3u8 with 400 unless this client first asked for a decision on the same query, as every
+     *  official client does: a GET on /decision. Its answer, which can come with an error status; null when none came. */
+    private suspend fun decide(query: List<Pair<String, String>>): ByteArray? {
         val decision = URLRequest(plexURL(baseURL, "/video/:/transcode/universal/decision", query), timeoutInterval = 10.0)
         decision.setValue("application/json", forHTTPHeaderField = "Accept")
-        val answer = try { HTTP.data(decision) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        return try { HTTP.data(decision) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: MediaServerError.http) { e.body.toByteArray() } catch (e: Exception) { null }
-        val d = answer?.let { runCatching { Decision(JSONObject(String(it, Charsets.UTF_8)).getJSONObject("MediaContainer")) }.getOrNull() }
-        val why = d?.let { refusal(general = it.generalDecisionCode, transcode = it.transcodeDecisionCode) }
-        if (d != null && why != null) {
-            println("PlexClient.transcodeSource: /decision for $ratingKey: ${d.generalDecisionCode ?: 0} ${d.generalDecisionText ?: ""}")
-            throw MediaServerError.refused(why)
-        }
-        return PlaybackSource(url = plexURL(baseURL, "/video/:/transcode/universal/start.m3u8", query),
-                              startsAtOffset = true, subtitleInPlaylist = false)
+    }
+
+    /** A refusal in a decision is the viewer's answer; anything else, a failed or unreadable decision included, still
+     *  gives start its try. */
+    private fun refuse(answer: ByteArray?, ratingKey: String) {
+        val d = answer?.let { runCatching { Decision(JSONObject(String(it, Charsets.UTF_8)).getJSONObject("MediaContainer")) }.getOrNull() } ?: return
+        val why = refusal(general = d.generalDecisionCode, transcode = d.transcodeDecisionCode) ?: return
+        println("PlexClient.transcodeSource: /decision for $ratingKey: ${d.generalDecisionCode ?: 0} ${d.generalDecisionText ?: ""}")
+        throw MediaServerError.refused(why)
     }
 
     private class Decision(o: JSONObject) {
@@ -679,6 +769,22 @@ class PlexClient(
     }
 
     companion object {
+        /** The subtitle codecs Plex sends as WebVTT segments (measured for SRT, 2026-12-09). Picture subtitles (PGS, VobSub)
+         *  and ASS are burned into the picture. */
+        internal val textCodecs = setOf("srt", "subrip", "mov_text", "webvtt", "vtt", "smi", "ttml")
+
+        /** The decision's subtitle stream: its id, and "burn" when Plex burns it into the picture; no id when the part has
+         *  none. null when the part can't be read. Read apart from the rest, every field optional, so nothing in it can
+         *  switch the refusal check off. */
+        internal fun decidedSubtitle(answer: ByteArray?): Pair<Int?, String?>? = runCatching {
+            val part = answer?.let { JSONObject(String(it, Charsets.UTF_8)) }?.getJSONObject("MediaContainer")?.objectsOrNull("Metadata")
+                ?.firstOrNull()?.objectsOrNull("Media")?.firstOrNull()?.objectsOrNull("Part")?.firstOrNull()
+            val streams = part?.objectsOrNull("Stream")?.map { Triple(it.intOrNull("id"), it.intOrNull("streamType"), it.stringOrNull("decision")) }
+                ?: return@runCatching null
+            val s = streams.firstOrNull { it.second == 3 } ?: return@runCatching Pair(null, null)
+            s.first?.let { it to s.third }
+        }.getOrNull()
+
         /**
          * maxVideoBitrate and the videoResolution that goes with it for a `session` stream under the Settings cap `setting`
          * (kbit/s; 0 = original, and neither is sent). The guide preview is a muted ~800 px window: at most 720p / 4 Mbps

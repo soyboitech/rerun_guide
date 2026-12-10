@@ -444,7 +444,13 @@ data class MediaTrack(
 }
 
 /** What the viewer asked for. null / auto = the server's default choice. */
-data class TrackSelection(val audioID: String? = null, val subtitle: Subtitle = Subtitle.auto) {
+data class TrackSelection(
+    val audioID: String? = null, val subtitle: Subtitle = Subtitle.auto,
+    /** The subtitle is the Settings' choice (`AppModel.trackSelection`), not one the viewer made in the banner: Plex then
+     *  writes nothing for Off and puts a pick back after its decision (`PlexClient.playbackSource`). Never saved; `copy`
+     *  carries it, so the subtitle retry's Off keeps it. */
+    val bySettings: Boolean = false,
+) {
     sealed interface Subtitle {
         data object auto : Subtitle
         data object off : Subtitle
@@ -531,8 +537,8 @@ data class PlaybackSource(
      */
     val startsAtOffset: Boolean,
     /**
-     * true when a chosen subtitle rides in the HLS playlist as a text rendition the player must select (Jellyfin/Emby);
-     * false when it is burned into the picture (Plex) or no subtitle was requested.
+     * true when a subtitle rides in the HLS playlist as a text rendition the player must select (Jellyfin/Emby's pick,
+     * Plex's pick or its own choice as WebVTT); false when it is burned into the picture or none was requested.
      */
     val subtitleInPlaylist: Boolean = false,
 )

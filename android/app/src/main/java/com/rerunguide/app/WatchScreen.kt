@@ -484,7 +484,7 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
             // The demo's fixed sample is shorter than any slot, so it loops instead of seeking.
             result = Loaded(key, src.url, src.startsAtOffset, offset, null, server.kind == ServerKind.demo,
                 subtitleInPlaylist = src.subtitleInPlaylist, tracks = sel,
-                subtitleRisk = sel.subtitle is TrackSelection.Subtitle.track,
+                subtitleRisk = src.subtitleInPlaylist || sel.subtitle is TrackSelection.Subtitle.track,
                 subtitle = (sel.subtitle as? TrackSelection.Subtitle.track)?.let { s -> tracks.firstOrNull { it.id == s.id } },
                 seek = seek)
         } catch (e: CancellationException) { throw e
@@ -521,8 +521,9 @@ private data class Loaded(
     val key: LoadKey, val url: String?, val startsAtOffset: Boolean, val offset: Double, val trailer: MediaItem?, val loop: Boolean,
     /** What was asked of the server, so the player can finish the subtitle choice (see `WatchPlayerUIView.selectLegible`). */
     val subtitleInPlaylist: Boolean = false, val tracks: TrackSelection = TrackSelection(),
-    /** A subtitle track was picked: the one thing a failure before the first frame is blamed on. Not Plex's auto: the
-     *  fallback's off would make PlexClient change the account-wide subtitle choice. */
+    /** A subtitle track was picked, or the server put its own choice in the playlist (Plex's selected text subtitle): the
+     *  one thing a failure before the first frame is blamed on. The retry's off writes nothing to Plex when the Settings
+     *  or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps). */
     val subtitleRisk: Boolean = false,
     val subtitle: MediaTrack? = null,
     val error: String? = null,
@@ -908,9 +909,11 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         // ponytail: no drift correction after a stall; the picture may lag the banner's clock. Add a periodic resync if it shows.
     }
 
-    /** Jellyfin/Emby carry a chosen subtitle as an HLS text rendition: pick it by its name (the server's DisplayTitle),
-     *  else by its language (as forced as the pick first), else none. "Off" or a burned-in pick keeps text off; Auto
-     *  leaves the player's default alone. Text stays off until the first frame: a selected rendition whose first segment
+    /** The servers carry a chosen subtitle as an HLS text rendition: pick it by its name (the server's DisplayTitle),
+     *  else by its language (as forced as the pick first), else the only one there is (Plex sends one, named "Default"),
+     *  else none. Plex's own choice under Auto comes the same way: its one rendition. "Off" or a burned-in pick keeps
+     *  text off; Auto with nothing in the playlist leaves the player's default alone. Text stays off until the first
+     *  frame, Plex's own choice included: a selected rendition whose first segment
      *  the server holds (Emby: 4–12 s, 30–88 s cold) must never hold back the picture. The parameters outlive the item
      *  here (an AVPlayerItem starts fresh), so every load resets them first. AVPlayer's own default shows forced
      *  subtitles only; ExoPlayer would also turn on a track flagged DEFAULT, so that flag is ignored. */
@@ -918,23 +921,23 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         val p = player ?: return
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, l.tracks.subtitle != TrackSelection.Subtitle.auto).build()
-        legible = l.takeIf { it.subtitleInPlaylist && it.subtitle != null }
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, l.tracks.subtitle != TrackSelection.Subtitle.auto || l.subtitleInPlaylist).build()
+        legible = l.takeIf { it.subtitleInPlaylist }
     }
 
     private fun selectLegible(tracks: Tracks) {
         val l = legible ?: return
-        val want = l.subtitle ?: return
+        val want = l.subtitle   // null: the server's own choice
         val p = player ?: return
         if (!started) return
         val all = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g -> (0 until g.length).map { g to it } }
         if (all.isEmpty()) return   // not loaded yet
         legible = null
-        val code: String? = want.language?.let { languageCode(MediaTrack.terminology(it) ?: it) }
+        val code: String? = want?.language?.let { languageCode(MediaTrack.terminology(it) ?: it) }
         val lang = all.filter { (tg, ti) -> code != null && tg.getTrackFormat(ti).language?.let(::languageCode) == code }
-        val asForced = lang.filter { (tg, ti) -> ((tg.getTrackFormat(ti).selectionFlags and C.SELECTION_FLAG_FORCED) != 0) == want.isForced }
-        val pick: Pair<Tracks.Group, Int> = all.firstOrNull { (tg, ti) -> tg.getTrackFormat(ti).label == want.title }
-            ?: asForced.firstOrNull() ?: lang.firstOrNull() ?: return   // no such rendition: nothing
+        val asForced = lang.filter { (tg, ti) -> ((tg.getTrackFormat(ti).selectionFlags and C.SELECTION_FLAG_FORCED) != 0) == want?.isForced }
+        val pick: Pair<Tracks.Group, Int> = all.firstOrNull { (tg, ti) -> want != null && tg.getTrackFormat(ti).label == want.title }
+            ?: asForced.firstOrNull() ?: lang.firstOrNull() ?: all.singleOrNull() ?: return   // the only one there is, else nothing
         val (g, i) = pick
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()

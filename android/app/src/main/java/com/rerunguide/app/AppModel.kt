@@ -1008,7 +1008,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         playback?.tracks?.takeIf { it.itemID == itemID }?.let { return it.selection }
         return TrackSelection.preferred(tracks, server?.kind, settings.audioLanguage, settings.subtitleMode,
                                         settings.subtitleLanguage ?: deviceLanguage, deviceLanguage,
-                                        captions = captionsAlwaysOn, audioDescription = audioDescriptions)
+                                        captions = captionsAlwaysOn, audioDescription = audioDescriptions).copy(bySettings = true)
     }
 
     val lastChannel: Channel?

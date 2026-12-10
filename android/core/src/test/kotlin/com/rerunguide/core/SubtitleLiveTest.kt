@@ -3,6 +3,8 @@ package com.rerunguide.core
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.net.HttpURLConnection
@@ -10,7 +12,7 @@ import java.net.URI
 import java.net.URL
 
 /**
- * Subtitle delivery against a real Emby server, with the selection AppModel.trackSelection makes ("Forced only"
+ * Subtitle delivery against real Emby and Plex servers, with the selection AppModel.trackSelection makes ("Forced only"
  * and "on"). Skipped unless the env vars are set:
  *   set -a; . path/to/test.env; set +a; ./gradlew :core:test --tests '*SubtitleLiveTest*' --rerun -i
  * Prints statuses, timings and counts only (no tokens, no query values, no subtitle text). Stops every transcode it starts.
@@ -18,7 +20,7 @@ import java.net.URL
  */
 class SubtitleLiveTest {
     private val env = System.getenv()
-    private val secrets = listOf("EMBY_TOKEN", "EMBY_USER_ID", "EMBY_URL").mapNotNull { env[it] }.filter { it.length > 3 }
+    private val secrets = listOf("EMBY_TOKEN", "EMBY_USER_ID", "EMBY_URL", "PLEX_TOKEN", "PLEX_URL").mapNotNull { env[it] }.filter { it.length > 3 }
     private fun say(s: String) = println(secrets.fold(s) { a, t -> a.replace(t, "***") })
     private val session = "subcheck"
 
@@ -49,6 +51,60 @@ class SubtitleLiveTest {
                     for (mode in modes) run(c, "$label${n + 1} ${m.title}", m, mode, expectRendition = label == "SRT", plain = label == "PLAIN")
                 }
         } finally { c.stopPlayback(session) }
+    }
+
+    /**
+     * Plex, the first movie of the first movie library whose part has a selected SRT, asked for as the Settings' Forced
+     * only asks (auto): it comes as the playlist's one WebVTT rendition. Then a Settings pick of an English SRT on
+     * "10 Things I Hate About You" is put back: the account's selection on its part is as it was found.
+     */
+    @Test fun plex() = runBlocking {
+        val url = env["PLEX_URL"]; val token = env["PLEX_TOKEN"]
+        assumeTrue("PLEX_URL / PLEX_TOKEN not set", !url.isNullOrEmpty() && !token.isNullOrEmpty())
+        val base = url!!.trimEnd('/')
+        val c = PlexClient(base, token!!, clientID = "rerunguide-subcheck-kt", serverName = "plex-test")
+        // The player's session name: only it takes the WebVTT path and the picks. Plex keys a transcode by client id and
+        // session, and the client id is this test's own, so this is not the app's stream.
+        val watch = "watch"
+        /** The subtitle streams of `key`'s part, as the server lists them for this account. */
+        fun subs(key: String) = runCatching {
+            JSONObject(get("$base/library/metadata/$key", mapOf("X-Plex-Token" to token, "Accept" to "application/json")).text)
+                .getJSONObject("MediaContainer").getJSONArray("Metadata").getJSONObject(0).getJSONArray("Media").getJSONObject(0)
+                .getJSONArray("Part").getJSONObject(0).getJSONArray("Stream").objects().filter { it.optInt("streamType") == 3 }
+        }.getOrDefault(emptyList())
+        fun JSONObject.srt() = optString("codec").lowercase() in setOf("srt", "subrip")
+        try {
+            val all = c.libraryItems(null)
+            val section = c.libraries().first { it.kind == LibrarySection.Kind.movies }.id
+            val movies = all.filter { it.kind == MediaItem.Kind.movie && it.libraryID == section }
+            var scanned = 0
+            val m = movies.firstOrNull { scanned += 1; subs(it.id).any { s -> s.optBoolean("selected") && s.srt() } }
+            say("plex: movies=${movies.size} scanned=$scanned selectedSrt=${m != null}")
+            assertNotNull("no movie with a selected SRT in the first movie library", m)
+            c.tracks(m!!)   // as every load does first
+            val src = c.playbackSource(m, startingAt = 600.0, session = watch, tracks = TrackSelection(bySettings = true))
+            val master = get(src.url)
+            val renditions = master.text.lines().count { it.startsWith("#EXT-X-MEDIA:") && "TYPE=SUBTITLES" in it }
+            say("plex selected SRT: inPlaylist=${src.subtitleInPlaylist} master ${master.code} subRenditions=$renditions")
+            assertTrue(src.subtitleInPlaylist)
+            assertEquals(1, renditions)
+            c.stopPlayback(watch)   // one stream at a time
+
+            val ten = all.firstOrNull { it.kind == MediaItem.Kind.movie && it.title.startsWith("10 Things I Hate About You") }   // an edition follows
+            assertNotNull("no film titled 10 Things I Hate About You", ten)
+            val key = ten!!.id
+            fun selected() = subs(key).firstOrNull { it.optBoolean("selected") }?.optInt("id")
+            val before = selected()   // none expected
+            val srt = subs(key).firstOrNull { it.srt() && MediaTrack.sameLanguage(it.optString("languageCode"), "eng") }?.getInt("id")
+            assertNotNull("no English SRT on it", srt)
+            c.tracks(ten)
+            val picked = c.playbackSource(ten, startingAt = 600.0, session = watch,
+                                          tracks = TrackSelection(subtitle = TrackSelection.Subtitle.track("$srt"), bySettings = true))
+            val after = selected()
+            say("plex settings pick: selected before=${if (before == null) "none" else "one"} inPlaylist=${picked.subtitleInPlaylist} asFound=${after == before}")
+            assertTrue(picked.subtitleInPlaylist)
+            assertEquals(before, after)
+        } finally { c.stopPlayback(watch) }
     }
 
     private suspend fun run(c: JellyfinClient, label: String, m: MediaItem, mode: String, expectRendition: Boolean, plain: Boolean) {
