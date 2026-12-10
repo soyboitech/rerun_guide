@@ -123,6 +123,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -317,11 +318,16 @@ internal fun PreviewWindow(gi: GuideInfo, portrait: Float? = null, strip: Boolea
     // One ExoPlayer, allocated on the first real load (the Swift AVPlayer), muted, released with the window.
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var ready by remember { mutableStateOf(false) }
+    var backAt by remember { mutableStateOf<Instant?>(null) }   // Debug: the Back whose preview has not played yet
     var aspect by remember { mutableFloatStateOf(0f) }
     DisposableEffect(player) {
         val pl = player ?: return@DisposableEffect onDispose {}
         val l = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) { ready = isPlaying }   // AVPlayer timeControlStatus == .playing
+            override fun onIsPlayingChanged(isPlaying: Boolean) {   // AVPlayer timeControlStatus == .playing
+                ready = isPlaying
+                val b = backAt
+                if (BuildConfig.DEBUG && isPlaying && b != null) { android.util.Log.d("Preview", "playing %.2f s after Back".format(Instant.now().secondsSince(b))); backAt = null }
+            }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
             }
@@ -351,6 +357,9 @@ internal fun PreviewWindow(gi: GuideInfo, portrait: Float? = null, strip: Boolea
     val px = LocalDensity.current.density
     // A new key, or a new client (an address pick replaced it), cancels the previous load (Swift `load?.cancel()`).
     LaunchedEffect(gi.previewKey, model.server) {
+        // First, and only a fresh one: a flag left here would skip a later focus move's dwell.
+        val back = model.previewNow?.takeIf { Instant.now().secondsSince(it) < 2 }; model.previewNow = null
+        backAt = back
         if (gi.ch.isScrambled) { player?.run { pause(); clearMediaItems() }; return@LaunchedEffect }   // nothing to stream
         // Built as the dwell starts, not after it: the build and the TextureView hookup overlap the wait instead of
         // delaying the first frame (AVPlayer has neither cost). Nothing is fetched until the dwell ends.
@@ -370,7 +379,9 @@ internal fun PreviewWindow(gi: GuideInfo, portrait: Float? = null, strip: Boolea
             it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .setViewportSize((max(vw, vh * 16 / 9) * px).toInt(), (max(vh, vw * 9 / 16) * px).toInt(), false).build()
         }
-        delay(1500)   // the dwell (a debounce): each load starts a server transcode
+        // Back from the player the focus is where it stays: no dwell, only the old stream's stop, never longer. Every other
+        // load dwells (a debounce): each load starts a server transcode.
+        if (back != null) withTimeoutOrNull(1500) { model.watchStop?.join() } else delay(1500)
         // tvOS suspends the app at the Home screen, so this never gets further there; foregroundSerial reloads on return.
         if (model.backgrounded) return@LaunchedEffect
         ready = false; player?.run { pause(); clearMediaItems() }

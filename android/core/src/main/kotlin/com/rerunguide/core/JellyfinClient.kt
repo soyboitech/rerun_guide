@@ -385,10 +385,12 @@ class JellyfinClient(
     /**
      * Best-effort kill of the transcode last started for `session` (DELETE /Videos/ActiveEncodings; Jellyfin requires the
      * PlaySessionId, Emby accepts it). A direct-play source stores an id too, which makes the DELETE a harmless no-op.
+     * Gives up after 5 s: the guide's preview and the player's next load wait for it.
      */
     override suspend fun stopPlayback(session: String) {
         val id = sessions.remove(session) ?: return
-        runCatchingNonCancel { HTTP.data(request("/Videos/ActiveEncodings", query = mapOf("DeviceId" to deviceID, "PlaySessionId" to id), method = "DELETE")) }
+        val stop = request("/Videos/ActiveEncodings", query = mapOf("DeviceId" to deviceID, "PlaySessionId" to id), method = "DELETE").also { it.timeoutInterval = 5.0 }
+        runCatchingNonCancel { HTTP.data(stop) }
     }
 
     /** Both servers' "mark played" for this user: POST /Users/{id}/PlayedItems/{item}. */

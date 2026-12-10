@@ -234,7 +234,7 @@ fun WatchScreen() {
     DisposableEffect(Unit) {
         onDispose {
             model.cancelTimer("banner"); model.spotChanged(null); loaded.value = null; model.trailerOnAir = null
-            model.scope.launch { model.server?.stopPlayback("watch") }
+            model.stopWatch()
         }
     }
 }
@@ -436,7 +436,10 @@ private val MediaItem.titleYear get() = title + (year?.let { " ($it)" } ?: "")
  *  (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url null). A trailer
  *  that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them. */
 private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: LoadKey?, skipSpot: Boolean = false, tries: TrailerTries = TrailerTries()) {
-    if (key == null) return
+    // The last stream's stop lands first (`stopWatch`), whichever load put it there; then a load cancelled meanwhile goes
+    // no further, not even to spend the house spot's turn.
+    model.watchStop?.let { it.join(); if (model.watchStop === it) model.watchStop = null }
+    if (key == null || !currentCoroutineContext().isActive) return
     val ch = model.channel(key.channelID) ?: return
     var result = Loaded(key, null, false, 0.0, null, false)
     if (ch.isScrambled) { model.playbackTracks = emptyList(); loaded.value = result; return }   // channel 99 draws itself

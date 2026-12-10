@@ -460,6 +460,12 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     /** Bumped on the way back from the Home screen: the guide's preview reloads on it (its stream was stopped). */
     var foregroundSerial by mutableIntStateOf(0)
     var backgrounded = false
+    /** Set by `toGuide`, taken by the guide's preview: its first load skips the 1.5 s dwell for a focus to settle (the
+     *  focus is where it stays) and waits instead for `watchStop`, never longer. */
+    var previewNow: Instant? = null
+    /** The stop of the player's stream, kept so the guide's preview and the player's next load can wait for it: Plex
+     *  names the next stream by the same session, and a stop still on its way would end it. `stopWatch` starts it. */
+    var watchStop: Job? = null
     /** A started-over program that was playing when the app left: it was held at its position and plays on return. */
     var resumeAfterBackground = false
     /** Phones and tablets: the program is playing on in a picture-in-picture window (MainActivity), which shows the picture alone. */
@@ -1002,6 +1008,15 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         if (sleep != null) { sleep = null; toast("Sleep timer off.") }   // the guide's preview keeps the TV awake
         screen = Screen.guide; overlay = null; focusIndex = 0; editingField = null; fullScreen = false
         windowOffset = 0; remoteHeld = false; bannerVisible = false; bannerFocus = -1; trackMenu = null; rewind = null
+        stopWatch(); previewNow = Instant.now()
+    }
+
+    /** Stops the player's stream: the way back to the guide, and the player going away (which then finds this one).
+     *  The player's next load lets go of it once it has landed. */
+    fun stopWatch() {
+        if (watchStop != null) return
+        val server = server ?: return
+        watchStop = scope.launch { server.stopPlayback("watch") }
     }
 
     // MARK: Channels
