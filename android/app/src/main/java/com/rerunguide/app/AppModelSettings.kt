@@ -121,8 +121,8 @@ val AppModel.settingsRows: List<SettingsRow>
             SettingsRow(SettingsRow.Key.autoOff, "Auto off", if (s.autoOff) "After 4 hours" else "Off", "Pauses the program after 4 hours without ${if (Platform.isTV) "a button press" else "a ${Platform.verb.lowercase()}"}, the way a TV turns itself off, so a stream isn’t left running all night. A one-minute warning comes first."),
             SettingsRow(SettingsRow.Key.quality, "Streaming quality", if (s.maxBitrateKbps == 0) "Original" else "${s.maxBitrateKbps / 1000} Mbps", "Caps the stream the server sends. Lower it for remote servers or a slow connection."),
             SettingsRow(SettingsRow.Key.audio, "Audio language", MediaTrack.languageName(s.audioLanguage) ?: "Default", "Picks this language’s audio track when a program has one. Otherwise the server’s default plays. Takes effect on the next program."),
-            SettingsRow(SettingsRow.Key.subs, "Subtitles", if (AppModel.captionsAlwaysOn) "On (Accessibility)" else mapOf("off" to "Off", "on" to "On")[s.subtitleMode] ?: "Forced only", "On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all. Closed captions turned on in this ${Platform.device}’s Accessibility settings turn them on for every program, SDH first."),
-            SettingsRow(SettingsRow.Key.subLang, "Subtitle language", MediaTrack.languageName(s.subtitleLanguage) ?: "Device language (${MediaTrack.languageName(AppModel.deviceLanguage) ?: "English"})", "Which subtitles to show when they’re on. If a program doesn’t have this language, the first full subtitle track plays instead."),
+            SettingsRow(SettingsRow.Key.subs, "Subtitles", if (AppModel.captionsAlwaysOn) "On (Accessibility)" else mapOf("off" to "Off", "on" to "On", "foreign" to "Foreign language")[s.subtitleMode] ?: "Forced only", "Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Foreign language adds full subtitles when the audio is not in a language of yours. On shows them for every program that has them, in the language below. Off hides them all. Closed captions turned on in this ${Platform.device}’s Accessibility settings turn them on for every program, SDH first."),
+            SettingsRow(SettingsRow.Key.subLang, "Subtitle language", MediaTrack.languageName(s.subtitleLanguage) ?: "Device language (${MediaTrack.languageName(AppModel.deviceLanguage) ?: "English"})", "Which subtitles to show when they’re on. A program without this language gets them in the first of this ${Platform.device}’s languages that it has. Under On, with none of those, its first full subtitle track plays."),
             SettingsRow.head("Profiles"),
             SettingsRow(SettingsRow.Key.profile, "Who’s watching", p.name, "Each profile keeps its own lineup of channels."),
             SettingsRow.head("Library"),
@@ -159,7 +159,7 @@ fun AppModel.pressSettings(cmd: RemoteCommand) {
         SettingsRow.Key.audio -> updateSettings { it.copy(audioLanguage = nextIn(listOf<String?>(null) + AppModel.languages, it.audioLanguage)) }
         SettingsRow.Key.subs -> {   // the device's closed captions win over the mode (`trackSelection`), which is kept for when they're off
             if (AppModel.captionsAlwaysOn) { toast("Closed captions are on in this ${Platform.device}’s Accessibility settings."); return }
-            updateSettings { it.copy(subtitleMode = nextIn(listOf("forced", "on", "off"), it.subtitleMode)) }
+            updateSettings { it.copy(subtitleMode = nextIn(listOf("forced", "foreign", "on", "off"), it.subtitleMode)) }
         }
         SettingsRow.Key.subLang -> updateSettings { it.copy(subtitleLanguage = nextIn(listOf<String?>(null) + AppModel.languages, it.subtitleLanguage)) }
         SettingsRow.Key.profile -> {

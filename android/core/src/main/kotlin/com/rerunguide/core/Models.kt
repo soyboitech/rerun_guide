@@ -393,6 +393,9 @@ data class MediaTrack(
     val isForced: Boolean = false,
     /** The server's SDH flag: `isHearingImpaired` adds the title's. */
     private val hearingImpaired: Boolean = false,
+    /** The one the server plays for this account when nothing is asked: Plex's selected stream, Emby and Jellyfin's
+     *  default audio for the account (`DefaultAudioStreamIndex`), which need not be the file's default. */
+    val isSelected: Boolean = false,
 ) {
     enum class Kind {
         audio, subtitle;
@@ -468,50 +471,66 @@ data class TrackSelection(
 
     companion object {
         /**
-         * The Settings preferences matched against an item's tracks. `subtitleMode` "off" / "on" / anything else = "Forced
-         * only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice), Emby/Jellyfin get
-         * the forced track asked for by index, or none, so the server account's subtitle preference never decides. A forced
-         * track counts only in `subtitleLanguage`, else `deviceLanguage`, else the language of the audio that will play
-         * (picked, else the item's default); a foreign forced track is never shown. `captions` (the device's closed
-         * captions are always on) makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without
-         * subtitle tracks = server default.
-         * Audio in `audioLanguage` is a main track, the server's default first, never a commentary or a description; none
-         * = server default. `audioDescription` (the device asks for audio descriptions) takes a description track first,
-         * in `audioLanguage` or else the language of the item's default track.
+         * The Settings preferences matched against an item's tracks. `subtitleMode` "off" / "on" / "foreign" / anything
+         * else = "Forced only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice),
+         * Emby/Jellyfin get the forced track asked for by index, or none, so the server account's subtitle preference never
+         * decides. A forced track counts only in `subtitleLanguage`, else one of `deviceLanguages` in their order, else the
+         * language of the audio that will play; a foreign forced track is never shown. "foreign" is "on" while the audio
+         * that will play is in a known language that is neither `subtitleLanguage` nor one of `deviceLanguages`
+         * (`audioLanguage` is a taste, not a language understood), with a full track in the first of those languages that
+         * has one, the one not for the hard of hearing first; with none, or with audio the viewer understands, it is Forced
+         * only. The audio that will play: `pickedAudio` (the banner's), else the one picked below, else the one the server
+         * plays for this account (`isSelected`), else the default, else the first. `captions` (the device's closed captions
+         * are always on) makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without subtitle tracks =
+         * server default.
+         * Audio: `pickedAudio`; else in `audioLanguage` a main track, the server's default first, never a commentary or a
+         * description; with none of those, on Emby/Jellyfin the account's own track when it isn't the file's default (a file played
+         * directly would play its default, whatever the account chose); none = server default. `audioDescription` (the
+         * device asks for audio descriptions) takes a description track first, in `audioLanguage` or else the language of
+         * the track the server plays.
          */
         fun preferred(tracks: List<MediaTrack>, server: ServerKind?, audioLanguage: String?,
-                      subtitleMode: String, subtitleLanguage: String, deviceLanguage: String? = null,
-                      captions: Boolean = false, audioDescription: Boolean = false): TrackSelection {
+                      subtitleMode: String, subtitleLanguage: String, deviceLanguages: List<String> = emptyList(),
+                      captions: Boolean = false, audioDescription: Boolean = false, pickedAudio: String? = null): TrackSelection {
             val audio = tracks.filter { it.kind == MediaTrack.Kind.audio }
-            val spoken = audio.filter { MediaTrack.sameLanguage(it.language, audioLanguage ?: (audio.firstOrNull { a -> a.isDefault } ?: audio.firstOrNull())?.language) }
+            val served = audio.firstOrNull { it.isSelected } ?: audio.firstOrNull { it.isDefault } ?: audio.firstOrNull()
+            val spoken = audio.filter { MediaTrack.sameLanguage(it.language, audioLanguage ?: served?.language) }
             val description = if (audioDescription) spoken.firstOrNull { it.isDescription } else null
+            val embyLike = server == ServerKind.emby || server == ServerKind.jellyfin
             val audioID = when {
+                pickedAudio != null -> pickedAudio
                 description != null -> description.id
                 audioLanguage != null -> {
                     val main = spoken.filter { !it.isCommentary && !it.isDescription }
                     (main.firstOrNull { it.isDefault } ?: main.firstOrNull())?.id
                 }
                 else -> null
-            }
+            } ?: served?.takeIf { embyLike && it.isSelected && !it.isDefault }?.id
+            val playing = audio.firstOrNull { it.id == audioID } ?: served
             val subs = tracks.filter { it.kind == MediaTrack.Kind.subtitle }
-            val subtitle: Subtitle = when (if (captions) "on" else subtitleMode) {
+            val languages = listOf(subtitleLanguage) + deviceLanguages
+            val understood = playing?.language?.let { l -> MediaTrack.terminology(l) == null || languages.any { MediaTrack.sameLanguage(it, l) } } ?: true
+            fun forcedOnly(): Subtitle = if (!embyLike) Subtitle.auto else {
+                val forced = subs.filter { it.isForced }
+                val pick = (languages + playing?.language).firstNotNullOfOrNull { lang -> forced.firstOrNull { MediaTrack.sameLanguage(it.language, lang) } }
+                if (pick != null) Subtitle.track(pick.id) else Subtitle.off
+            }
+            val subtitle: Subtitle = when (if (captions) "on" else if (subtitleMode == "foreign" && understood) "forced" else subtitleMode) {
                 "off" -> Subtitle.off
                 "on" -> {
-                    // The chosen language if the program has it (its SDH track first for captions), else any full subtitle
-                    // track; forced-only tracks last.
-                    val full = subs.filter { MediaTrack.sameLanguage(it.language, subtitleLanguage) && !it.isForced }
-                    val pick = (if (captions) full.firstOrNull { it.isHearingImpaired } else null) ?: full.firstOrNull()
-                        ?: subs.firstOrNull { !it.isForced } ?: subs.firstOrNull()
+                    // The chosen language if the program has it (its SDH track first for captions), else the device's next
+                    // language that it has, else any full subtitle track; forced-only tracks last.
+                    val pick = languages.firstNotNullOfOrNull { lang ->
+                        val full = subs.filter { MediaTrack.sameLanguage(it.language, lang) && !it.isForced }
+                        (if (captions) full.firstOrNull { it.isHearingImpaired } else null) ?: full.firstOrNull()
+                    } ?: subs.firstOrNull { !it.isForced } ?: subs.firstOrNull()
                     if (pick != null) Subtitle.track(pick.id) else Subtitle.auto
                 }
-                else -> if (server != ServerKind.emby && server != ServerKind.jellyfin) Subtitle.auto else {
-                    val forced = subs.filter { it.isForced }
-                    val playing = audio.firstOrNull { it.id == audioID } ?: audio.firstOrNull { it.isDefault } ?: audio.firstOrNull()
-                    val langs: List<String?> = listOf(subtitleLanguage, deviceLanguage, playing?.language)
-                    var pick: MediaTrack? = null
-                    for (lang in langs) { pick = forced.firstOrNull { MediaTrack.sameLanguage(it.language, lang) }; if (pick != null) break }
-                    if (pick != null) Subtitle.track(pick.id) else Subtitle.off
-                }
+                "foreign" -> languages.firstNotNullOfOrNull { lang ->
+                    val full = subs.filter { MediaTrack.sameLanguage(it.language, lang) && !it.isForced }
+                    full.firstOrNull { !it.isHearingImpaired } ?: full.firstOrNull()
+                }?.let { Subtitle.track(it.id) } ?: forcedOnly()   // none in a language of the viewer's: Forced only
+                else -> forcedOnly()
             }
             return TrackSelection(audioID, subtitle)
         }

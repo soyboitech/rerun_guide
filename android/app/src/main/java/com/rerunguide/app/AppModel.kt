@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.CaptioningManager
@@ -110,7 +111,8 @@ data class Settings(
     val stationIdents: Boolean = true,
     /** Attract mode: after this many minutes idle on the drifting guide the screen becomes a slow storefront wall; 0 = off. */
     val attractMinutes: Int = 3,
-    /** Subtitles by default: "off" (none), "forced" (only the program's forced track), "on". */
+    /** Subtitles by default: "off" (none), "forced" (only the program's forced track), "foreign" (full subtitles while
+     *  the audio is in a language the viewer doesn't speak, else as "forced"), "on". */
     val subtitleMode: String = "forced",
     /** Which language to show when subtitles are on; null = the device language, else the first subtitle track. */
     val subtitleLanguage: String? = null,
@@ -300,7 +302,8 @@ data class Playback(
     val held: Boolean = false,
 ) {
     enum class Mode { live, start }
-    data class TrackOverride(val itemID: String, val selection: TrackSelection)
+    /** `subtitleSet`: the subtitle was set here (a Subtitles row, or the fallback's Off), so an Audio pick leaves it alone. */
+    data class TrackOverride(val itemID: String, val selection: TrackSelection, val subtitleSet: Boolean = false)
 }
 
 data class Toast(val message: String, val n: Int)
@@ -586,9 +589,15 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
          *  program loads. */
         val audioDescriptions: Boolean get() = Build.VERSION.SDK_INT >= 33 && accessibility?.isAudioDescriptionRequested == true
 
-        /** The device's language as the ISO 639-2 code servers use ("eng", "spa"). */
-        val deviceLanguage: String
-            get() = runCatching { Locale.getDefault().isO3Language }.getOrNull()?.takeIf { it.isNotEmpty() } ?: "eng"
+        /** The device's languages in its order (Settings › System › Languages), as the ISO 639-2 codes servers use ("eng",
+         *  "spa"). */
+        val deviceLanguages: List<String>
+            get() {
+                val all = runCatching { LocaleList.getDefault().let { l -> (0 until l.size()).map { l[it] } } }.getOrNull() ?: listOf(Locale.getDefault())
+                return all.mapNotNull { runCatching { it.isO3Language }.getOrNull()?.takeIf(String::isNotEmpty) }.distinct().ifEmpty { listOf("eng") }
+            }
+        /** The first of them: the subtitle language unless the Settings name one. */
+        val deviceLanguage: String get() = deviceLanguages[0]
 
         /** The library with each film and episode once (`Duplicates`); off the main thread, as `resolveChannels`. */
         suspend fun merged(items: List<MediaItem>, lastResort: Set<String> = emptySet()): List<MediaItem> =
@@ -1006,10 +1015,14 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  the same channel never inherits the override (its stream indices belong to another file). */
     fun trackSelection(tracks: List<MediaTrack>, itemID: String): TrackSelection {
         playback?.tracks?.takeIf { it.itemID == itemID }?.let { return it.selection }
-        return TrackSelection.preferred(tracks, server?.kind, settings.audioLanguage, settings.subtitleMode,
-                                        settings.subtitleLanguage ?: deviceLanguage, deviceLanguage,
-                                        captions = captionsAlwaysOn, audioDescription = audioDescriptions).copy(bySettings = true)
+        return settingsTracks(tracks)
     }
+
+    /** What the Settings choose for `tracks`; `pickedAudio`: with the audio the viewer picked in the banner. */
+    fun settingsTracks(tracks: List<MediaTrack>, pickedAudio: String? = null): TrackSelection =
+        TrackSelection.preferred(tracks, server?.kind, settings.audioLanguage, settings.subtitleMode,
+                                 settings.subtitleLanguage ?: deviceLanguage, deviceLanguages,
+                                 captions = captionsAlwaysOn, audioDescription = audioDescriptions, pickedAudio = pickedAudio).copy(bySettings = true)
 
     val lastChannel: Channel?
         get() {

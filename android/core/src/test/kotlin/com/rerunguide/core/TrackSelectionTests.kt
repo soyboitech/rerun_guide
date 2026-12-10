@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
+import java.net.InetSocketAddress
 
 class TrackSelectionTests {
     private val tracks = listOf(
@@ -22,10 +25,76 @@ class TrackSelectionTests {
         assertEquals(track("3"), pick(tracks, ServerKind.jellyfin))
         // No forced track in the subtitle language: the device language, then the playing audio's; never a foreign one.
         assertEquals(track("3"), pick(tracks, ServerKind.emby, "forced", "spa"))   // English audio
-        assertEquals(track("2"), TrackSelection.preferred(tracks, ServerKind.emby, null, "forced", "spa", deviceLanguage = "fra").subtitle)
+        assertEquals(track("2"), TrackSelection.preferred(tracks, ServerKind.emby, null, "forced", "spa", deviceLanguages = listOf("fra")).subtitle)
         assertEquals(TrackSelection.Subtitle.off, pick(listOf(tracks[1], tracks[2]), ServerKind.emby, "forced", "spa"))   // no audio track to go by
         assertEquals(TrackSelection.Subtitle.off, pick(listOf(MediaTrack("1", MediaTrack.Kind.audio, "spa", "Spanish")) + tracks.drop(1), ServerKind.emby, "forced", "spa"))
         assertEquals(TrackSelection.Subtitle.off, pick(listOf(tracks[0], tracks[3]), ServerKind.emby))   // no forced track: none
+    }
+
+    /** Foreign language: full subtitles in a language of the viewer's while the audio that will play is in another one,
+     *  else Forced only. */
+    @Test fun testForeign() {
+        val ja = MediaTrack("a1", MediaTrack.Kind.audio, "jpn", "Japanese", isDefault = true)
+        val en = MediaTrack("a2", MediaTrack.Kind.audio, "eng", "English")
+        val enServed = MediaTrack("a2", MediaTrack.Kind.audio, "eng", "English", isSelected = true)
+        val sdh = MediaTrack("s1", MediaTrack.Kind.subtitle, "eng", "English (SDH)", hearingImpaired = true)
+        val full = MediaTrack("s2", MediaTrack.Kind.subtitle, "eng", "English")
+        val forcedEn = MediaTrack("s3", MediaTrack.Kind.subtitle, "eng", "English (Forced)", isForced = true)
+        val fr = MediaTrack("s4", MediaTrack.Kind.subtitle, "fre", "French")
+        fun foreign(t: List<MediaTrack>, server: ServerKind = ServerKind.emby, device: List<String> = listOf("eng"), picked: String? = null,
+                    captions: Boolean = false) =
+            TrackSelection.preferred(t, server, null, "foreign", "eng", deviceLanguages = device, captions = captions, pickedAudio = picked)
+        // Japanese audio: the full English track, the SDH one only when it is all there is.
+        assertEquals(track("s2"), foreign(listOf(ja, sdh, full, forcedEn)).subtitle)
+        assertEquals(track("s1"), foreign(listOf(ja, sdh, forcedEn)).subtitle)
+        // None in the subtitle language: the device's next language that has one.
+        assertEquals(track("s4"), foreign(listOf(ja, fr), device = listOf("deu", "fra")).subtitle)
+        // None in any of them: Forced only (Emby: a forced track in a language of the viewer's, else none; Plex: the server's).
+        assertEquals(track("s3"), foreign(listOf(ja, fr, forcedEn)).subtitle)
+        assertEquals(TrackSelection.Subtitle.off, foreign(listOf(ja, fr)).subtitle)
+        assertEquals(TrackSelection.Subtitle.auto, foreign(listOf(ja, fr), ServerKind.plex).subtitle)
+        // Audio in one of the device's languages: Forced only. The Audio language setting is a taste, not a language understood.
+        assertEquals(TrackSelection.Subtitle.off, foreign(listOf(ja, full), device = listOf("eng", "jpn")).subtitle)
+        assertEquals(track("s2"), TrackSelection.preferred(listOf(ja, full), ServerKind.emby, "jpn", "foreign", "eng", deviceLanguages = listOf("eng")).subtitle)
+        // A language the server doesn't know: Forced only.
+        assertEquals(TrackSelection.Subtitle.off, foreign(listOf(MediaTrack("a3", MediaTrack.Kind.audio, "und", "Unknown"), full)).subtitle)
+        // What will play decides: Plex's selected track over the default, the banner's pick over both.
+        assertEquals(TrackSelection.Subtitle.auto, foreign(listOf(ja, enServed, full), ServerKind.plex).subtitle)
+        val picked = foreign(listOf(ja, enServed, full), ServerKind.plex, picked = "a1")
+        assertEquals(track("s2"), picked.subtitle); assertEquals("a1", picked.audioID)
+        // Emby and Jellyfin: the account's own track, when it isn't the file's default, is asked for by name.
+        assertEquals("a2", foreign(listOf(ja, enServed, full), ServerKind.jellyfin).audioID)
+        assertNull(foreign(listOf(ja, full), ServerKind.jellyfin).audioID)
+        assertNull(foreign(listOf(ja, enServed, full), ServerKind.plex).audioID)
+        // Also when the Audio language setting finds no track of its own.
+        assertEquals("a2", TrackSelection.preferred(listOf(ja, enServed, full), ServerKind.jellyfin, "fre", "foreign", "eng", deviceLanguages = listOf("eng")).audioID)
+        // On too: the device's next language before any other full track.
+        assertEquals(track("s2"), TrackSelection.preferred(listOf(en, fr, full), ServerKind.emby, null, "on", "deu", deviceLanguages = listOf("deu", "eng")).subtitle)
+        // Forced only looks through every device language, in order; captions still win over any mode.
+        val forcedFr = MediaTrack("s5", MediaTrack.Kind.subtitle, "fre", "French (Forced)", isForced = true)
+        assertEquals(track("s5"), TrackSelection.preferred(listOf(en, forcedFr), ServerKind.emby, null, "forced", "spa", deviceLanguages = listOf("deu", "fra")).subtitle)
+        assertEquals(track("s1"), foreign(listOf(en, sdh, full), captions = true).subtitle)
+    }
+
+    /** The track the server plays for the account: Plex's `selected` streams, Emby and Jellyfin's `DefaultAudioStreamIndex`. */
+    @Test fun testTheTrackTheServerPlays() {
+        val answers = mapOf(
+            "/Users/u1/Items/x" to """{"MediaSources":[{"Id":"src","DefaultAudioStreamIndex":2,"MediaStreams":[{"Index":1,"Type":"Audio","Language":"eng","IsDefault":true},{"Index":2,"Type":"Audio","Language":"jpn"},{"Index":3,"Type":"Subtitle","Language":"eng"}]}]}""",
+            "/library/metadata/7" to """{"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"id":99,"Stream":[{"id":1,"streamType":2,"languageCode":"eng","default":true},{"id":2,"streamType":2,"languageCode":"jpn","selected":true},{"id":3,"streamType":3,"selected":true}]}]}]}]}}""")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val b = (answers[ex.requestURI.path] ?: "{}").toByteArray(); ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) }
+            }
+            start()
+        }
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val film = MediaItem(id = "x", kind = MediaItem.Kind.movie, title = "F", runtime = 60.0)
+            val emby = runBlocking { JellyfinClient(base, "t", "u1", "d", ServerKind.emby).tracks(film) }
+            assertEquals(listOf("2"), emby.filter { it.isSelected }.map { it.id })
+            val plex = runBlocking { PlexClient(base, "t", "d").tracks(film.copy(id = "7")) }
+            assertEquals(listOf("2", "3"), plex.filter { it.isSelected }.map { it.id })
+        } finally { server.stop(0) }
     }
 
     @Test fun testBibliographicAndTerminologyCodesMatch() {

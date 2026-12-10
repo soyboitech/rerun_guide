@@ -517,7 +517,8 @@ fun AppModel.trackChoices(kind: MediaTrack.Kind): List<TrackChoice> {
     val tracks = playbackTracks.filter { it.kind == kind }
     val sel = trackSelection(playbackTracks, item.id)
     if (kind == MediaTrack.Kind.audio) {
-        val on = tracks.indexOfFirst { it.id == sel.audioID }.takeIf { it >= 0 } ?: tracks.indexOfFirst { it.isDefault }.takeIf { it >= 0 } ?: 0
+        val on = tracks.indexOfFirst { it.id == sel.audioID }.takeIf { it >= 0 } ?: tracks.indexOfFirst { it.isSelected }.takeIf { it >= 0 }
+            ?: tracks.indexOfFirst { it.isDefault }.takeIf { it >= 0 } ?: 0
         return tracks.mapIndexed { i, t -> TrackChoice(AppModel.trackName(t, tracks), i == on) { it.copy(audioID = t.id) } }
     }
     if (tracks.isEmpty()) return emptyList()
@@ -563,13 +564,23 @@ fun AppModel.Companion.trackName(t: MediaTrack, among: List<MediaTrack>): String
 /** Per-program override from the banner: the player reloads at the current position with the new tracks.
  *  The override holds for that program only (`itemID`, default the one on now). A subtitle the viewer changes is
  *  theirs from then on (`bySettings` cleared: on Plex it stays on the film, as in Plex's own apps); the subtitle
- *  retry's Off (`viewer` false) keeps whose choice it was. */
+ *  retry's Off (`viewer` false) keeps whose choice it was. Either one sets `subtitleSet`. Until then an Audio pick takes
+ *  the subtitle the Settings give for the audio just picked (Foreign language: the dub turns them off, the original on
+ *  again). On Plex, where the Settings' answer would be the film's selected subtitle, that is the track being left (or
+ *  one the account chose for itself), so it is Off instead. */
 private fun AppModel.setTracks(itemID: String? = null, viewer: Boolean = true, change: (TrackSelection) -> TrackSelection) {
     val pb = playback ?: return
     val id = itemID ?: watchInfo()?.slot?.item?.id ?: return
     val was = trackSelection(playbackTracks, id)
-    val sel = change(was).let { if (viewer && it.subtitle != was.subtitle) it.copy(bySettings = false) else it }
-    playback = pb.copy(tracks = Playback.TrackOverride(id, sel)); tunes += 1
+    var sel = change(was)
+    var set = pb.tracks?.let { it.itemID == id && it.subtitleSet } ?: false
+    if (sel.subtitle != was.subtitle) { set = true; if (viewer) sel = sel.copy(bySettings = false) }
+    else if (sel.audioID != was.audioID && !set) {
+        var next = settingsTracks(playbackTracks, pickedAudio = sel.audioID).subtitle
+        if (server?.kind == ServerKind.plex && next == TrackSelection.Subtitle.auto && was.subtitle is TrackSelection.Subtitle.track) next = TrackSelection.Subtitle.off
+        sel = sel.copy(subtitle = next)
+    }
+    playback = pb.copy(tracks = Playback.TrackOverride(id, sel, set)); tunes += 1
 }
 
 /** Program `itemID`, asked for with a subtitle, didn't start: reload it at the same position with subtitles off. */

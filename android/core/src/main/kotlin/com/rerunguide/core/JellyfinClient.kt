@@ -390,19 +390,24 @@ class JellyfinClient(
         val IsForced: Boolean? = o.boolOrNull("IsForced")
         val IsHearingImpaired: Boolean? = o.boolOrNull("IsHearingImpaired")
     }
-    private class StreamSource(val Id: String?, val MediaStreams: List<Stream>?)
+    /** `DefaultAudioStreamIndex`: the audio the server plays for this account (its own pick, or the account's choice). */
+    private class StreamSource(val Id: String?, val MediaStreams: List<Stream>?, val DefaultAudioStreamIndex: Int?)
 
     /** Audio/subtitle streams of the item's first MediaSource (same DTO on Emby and Jellyfin); id = the stream Index. */
     override suspend fun tracks(item: MediaItem): List<MediaTrack> {
         val sources = HTTP.json(request("/Users/$userID/Items/${item.id}", query = mapOf("Fields" to "MediaStreams"))) { o ->
-            (o as JSONObject).objectsOrNull("MediaSources")?.map { StreamSource(it.stringOrNull("Id"), it.objectsOrNull("MediaStreams")?.map(::Stream)) }
+            (o as JSONObject).objectsOrNull("MediaSources")?.map {
+                StreamSource(it.stringOrNull("Id"), it.objectsOrNull("MediaStreams")?.map(::Stream), it.intOrNull("DefaultAudioStreamIndex"))
+            }
         }
         sources?.firstOrNull()?.Id?.let { sourceIDs[item.id] = it }
+        val served = sources?.firstOrNull()?.DefaultAudioStreamIndex
         return (sources?.firstOrNull()?.MediaStreams ?: emptyList()).mapNotNull { s ->
             val kind = when (s.Type) { "Audio" -> MediaTrack.Kind.audio; "Subtitle" -> MediaTrack.Kind.subtitle; else -> return@mapNotNull null }
             MediaTrack(id = s.Index.toString(), kind = kind, language = s.Language,
                        title = s.DisplayTitle ?: s.Title ?: s.DisplayLanguage ?: s.Codec ?: "",
-                       isDefault = s.IsDefault ?: false, isForced = s.IsForced ?: false, hearingImpaired = s.IsHearingImpaired ?: false)
+                       isDefault = s.IsDefault ?: false, isForced = s.IsForced ?: false, hearingImpaired = s.IsHearingImpaired ?: false,
+                       isSelected = kind == MediaTrack.Kind.audio && served != null && s.Index == served)
         }
     }
 

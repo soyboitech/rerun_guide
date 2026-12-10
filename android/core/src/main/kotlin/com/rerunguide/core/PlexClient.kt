@@ -582,7 +582,8 @@ class PlexClient(
                 title = if (names.any { t.contains(it, ignoreCase = true) }) t else if (d.contains(t, ignoreCase = true)) d else "$t · $d"
             }
             MediaTrack(id = s.id.toString(), kind = kind, language = s.languageCode, title = title,
-                       isDefault = s.default ?: false, isForced = s.forced ?: false, hearingImpaired = s.hearingImpaired ?: false)
+                       isDefault = s.default ?: false, isForced = s.forced ?: false, hearingImpaired = s.hearingImpaired ?: false,
+                       isSelected = s.selected ?: false)
         }
     }
 
