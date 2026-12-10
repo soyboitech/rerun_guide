@@ -22,13 +22,15 @@ const now: number = f.now
 /**
  * The demo's addedAt is relative to the wall clock when the library loads; the fixture ran at `now` (give or take
  * minutes), so pin it there or "Just Added" drifts as the days pass. Every third film is watched (m3, m6, ...), as in
- * fixturegen, so Unwatched is checked too, and four are rated.
+ * fixturegen, so Unwatched is checked too, and four are rated. Four films and every episode of Strip Mall Heroes are
+ * favorites, for both Viewer's Choice channels.
  */
 const ratings: Record<number, number> = { 1: 8.5, 2: 6.5, 4: 0.4, 5: 9.75 }
+const favorites = new Set([2, 3, 7, 11])
 const lib = DemoMediaServer.items.map(m => {
-  if (m.kind !== 'movie') return m
+  if (m.kind !== 'movie') return m.copy({ favorite: m.seriesID === 'smh' })
   const n = toIntOrNull(m.id.slice(1))!
-  return m.copy({ addedAt: now - n * 6 * 86_400, watched: n % 3 === 0, rating: ratings[n] ?? null })
+  return m.copy({ addedAt: now - n * 6 * 86_400, watched: n % 3 === 0, rating: ratings[n] ?? m.rating, favorite: favorites.has(n) })
 })
 
 type Row = { [k: string]: any }

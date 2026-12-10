@@ -234,6 +234,28 @@
         "Nearest holiday"
       ],
       "tag" : "Films for the nearest holiday"
+    },
+    {
+      "id" : "favorites:movies",
+      "name" : "Viewer’s Choice",
+      "number" : 37,
+      "order" : "Shuffle",
+      "rule" : [
+        "Favorites",
+        "Movies"
+      ],
+      "tag" : "Your favorite films"
+    },
+    {
+      "id" : "favorites:tv",
+      "name" : "Viewer’s Choice TV",
+      "number" : 39,
+      "order" : "In order",
+      "rule" : [
+        "Favorites",
+        "TV"
+      ],
+      "tag" : "Your favorite shows"
     }
   ],
   "bouncer" : [
@@ -6816,6 +6838,947 @@
         "m11",
         "m15",
         "m19"
+      ]
+    },
+    {
+      "days" : [
+        {
+          "day" : 1792825200,
+          "slots" : [
+            {
+              "end" : 1792834200,
+              "item" : "m2",
+              "start" : 1792825200
+            },
+            {
+              "end" : 1792841400,
+              "item" : "m3",
+              "start" : 1792834200
+            },
+            {
+              "end" : 1792848600,
+              "item" : "m7",
+              "start" : 1792841400
+            },
+            {
+              "end" : 1792855800,
+              "item" : "m11",
+              "start" : 1792848600
+            },
+            {
+              "end" : 1792864800,
+              "item" : "m2",
+              "start" : 1792855800
+            },
+            {
+              "end" : 1792872000,
+              "item" : "m3",
+              "start" : 1792864800
+            },
+            {
+              "end" : 1792879200,
+              "item" : "m7",
+              "start" : 1792872000
+            },
+            {
+              "end" : 1792886400,
+              "item" : "m11",
+              "start" : 1792879200
+            },
+            {
+              "end" : 1792895400,
+              "item" : "m2",
+              "start" : 1792886400
+            },
+            {
+              "end" : 1792902600,
+              "item" : "m3",
+              "start" : 1792895400
+            },
+            {
+              "end" : 1792911600,
+              "item" : "m7",
+              "start" : 1792902600
+            }
+          ]
+        },
+        {
+          "day" : 1792911600,
+          "slots" : [
+            {
+              "end" : 1792920600,
+              "item" : "m2",
+              "start" : 1792911600
+            },
+            {
+              "end" : 1792927800,
+              "item" : "m3",
+              "start" : 1792920600
+            },
+            {
+              "end" : 1792935000,
+              "item" : "m7",
+              "start" : 1792927800
+            },
+            {
+              "end" : 1792942200,
+              "item" : "m11",
+              "start" : 1792935000
+            },
+            {
+              "end" : 1792951200,
+              "item" : "m2",
+              "start" : 1792942200
+            },
+            {
+              "end" : 1792958400,
+              "item" : "m3",
+              "start" : 1792951200
+            },
+            {
+              "end" : 1792965600,
+              "item" : "m7",
+              "start" : 1792958400
+            },
+            {
+              "end" : 1792972800,
+              "item" : "m11",
+              "start" : 1792965600
+            },
+            {
+              "end" : 1792981800,
+              "item" : "m2",
+              "start" : 1792972800
+            },
+            {
+              "end" : 1792989000,
+              "item" : "m3",
+              "start" : 1792981800
+            },
+            {
+              "end" : 1792998000,
+              "item" : "m2",
+              "start" : 1792989000
+            }
+          ]
+        },
+        {
+          "day" : 1792998000,
+          "slots" : [
+            {
+              "end" : 1793005200,
+              "item" : "m7",
+              "start" : 1792998000
+            },
+            {
+              "end" : 1793012400,
+              "item" : "m11",
+              "start" : 1793005200
+            },
+            {
+              "end" : 1793019600,
+              "item" : "m3",
+              "start" : 1793012400
+            },
+            {
+              "end" : 1793026800,
+              "item" : "m7",
+              "start" : 1793019600
+            },
+            {
+              "end" : 1793034000,
+              "item" : "m11",
+              "start" : 1793026800
+            },
+            {
+              "end" : 1793041200,
+              "item" : "m7",
+              "start" : 1793034000
+            },
+            {
+              "end" : 1793048400,
+              "item" : "m11",
+              "start" : 1793041200
+            },
+            {
+              "end" : 1793055600,
+              "item" : "m3",
+              "start" : 1793048400
+            },
+            {
+              "end" : 1793064600,
+              "item" : "m2",
+              "start" : 1793055600
+            },
+            {
+              "end" : 1793071800,
+              "item" : "m7",
+              "start" : 1793064600
+            },
+            {
+              "end" : 1793084400,
+              "item" : "m2",
+              "start" : 1793071800
+            }
+          ]
+        }
+      ],
+      "id" : "favorites:movies",
+      "items" : [
+        "m2",
+        "m3",
+        "m7",
+        "m11"
+      ]
+    },
+    {
+      "days" : [
+        {
+          "day" : 1792825200,
+          "slots" : [
+            {
+              "end" : 1792827000,
+              "item" : "smh-s1e3",
+              "start" : 1792825200
+            },
+            {
+              "end" : 1792828800,
+              "item" : "smh-s1e4",
+              "start" : 1792827000
+            },
+            {
+              "end" : 1792830600,
+              "item" : "smh-s2e1",
+              "start" : 1792828800
+            },
+            {
+              "end" : 1792832400,
+              "item" : "smh-s2e2",
+              "start" : 1792830600
+            },
+            {
+              "end" : 1792834200,
+              "item" : "smh-s2e3",
+              "start" : 1792832400
+            },
+            {
+              "end" : 1792836000,
+              "item" : "smh-s2e4",
+              "start" : 1792834200
+            },
+            {
+              "end" : 1792837800,
+              "item" : "smh-s1e1",
+              "start" : 1792836000
+            },
+            {
+              "end" : 1792839600,
+              "item" : "smh-s1e2",
+              "start" : 1792837800
+            },
+            {
+              "end" : 1792841400,
+              "item" : "smh-s1e3",
+              "start" : 1792839600
+            },
+            {
+              "end" : 1792843200,
+              "item" : "smh-s1e4",
+              "start" : 1792841400
+            },
+            {
+              "end" : 1792845000,
+              "item" : "smh-s2e1",
+              "start" : 1792843200
+            },
+            {
+              "end" : 1792846800,
+              "item" : "smh-s2e2",
+              "start" : 1792845000
+            },
+            {
+              "end" : 1792848600,
+              "item" : "smh-s2e3",
+              "start" : 1792846800
+            },
+            {
+              "end" : 1792850400,
+              "item" : "smh-s2e4",
+              "start" : 1792848600
+            },
+            {
+              "end" : 1792852200,
+              "item" : "smh-s1e1",
+              "start" : 1792850400
+            },
+            {
+              "end" : 1792854000,
+              "item" : "smh-s1e2",
+              "start" : 1792852200
+            },
+            {
+              "end" : 1792855800,
+              "item" : "smh-s1e3",
+              "start" : 1792854000
+            },
+            {
+              "end" : 1792857600,
+              "item" : "smh-s1e4",
+              "start" : 1792855800
+            },
+            {
+              "end" : 1792859400,
+              "item" : "smh-s2e1",
+              "start" : 1792857600
+            },
+            {
+              "end" : 1792861200,
+              "item" : "smh-s2e2",
+              "start" : 1792859400
+            },
+            {
+              "end" : 1792863000,
+              "item" : "smh-s2e3",
+              "start" : 1792861200
+            },
+            {
+              "end" : 1792864800,
+              "item" : "smh-s2e4",
+              "start" : 1792863000
+            },
+            {
+              "end" : 1792866600,
+              "item" : "smh-s1e1",
+              "start" : 1792864800
+            },
+            {
+              "end" : 1792868400,
+              "item" : "smh-s1e2",
+              "start" : 1792866600
+            },
+            {
+              "end" : 1792870200,
+              "item" : "smh-s1e3",
+              "start" : 1792868400
+            },
+            {
+              "end" : 1792872000,
+              "item" : "smh-s1e4",
+              "start" : 1792870200
+            },
+            {
+              "end" : 1792873800,
+              "item" : "smh-s2e1",
+              "start" : 1792872000
+            },
+            {
+              "end" : 1792875600,
+              "item" : "smh-s2e2",
+              "start" : 1792873800
+            },
+            {
+              "end" : 1792877400,
+              "item" : "smh-s2e3",
+              "start" : 1792875600
+            },
+            {
+              "end" : 1792879200,
+              "item" : "smh-s2e4",
+              "start" : 1792877400
+            },
+            {
+              "end" : 1792881000,
+              "item" : "smh-s1e1",
+              "start" : 1792879200
+            },
+            {
+              "end" : 1792882800,
+              "item" : "smh-s1e2",
+              "start" : 1792881000
+            },
+            {
+              "end" : 1792884600,
+              "item" : "smh-s1e3",
+              "start" : 1792882800
+            },
+            {
+              "end" : 1792886400,
+              "item" : "smh-s1e4",
+              "start" : 1792884600
+            },
+            {
+              "end" : 1792888200,
+              "item" : "smh-s2e1",
+              "start" : 1792886400
+            },
+            {
+              "end" : 1792890000,
+              "item" : "smh-s2e2",
+              "start" : 1792888200
+            },
+            {
+              "end" : 1792891800,
+              "item" : "smh-s2e3",
+              "start" : 1792890000
+            },
+            {
+              "end" : 1792893600,
+              "item" : "smh-s2e4",
+              "start" : 1792891800
+            },
+            {
+              "end" : 1792895400,
+              "item" : "smh-s1e1",
+              "start" : 1792893600
+            },
+            {
+              "end" : 1792897200,
+              "item" : "smh-s1e2",
+              "start" : 1792895400
+            },
+            {
+              "end" : 1792899000,
+              "item" : "smh-s1e3",
+              "start" : 1792897200
+            },
+            {
+              "end" : 1792900800,
+              "item" : "smh-s1e4",
+              "start" : 1792899000
+            },
+            {
+              "end" : 1792902600,
+              "item" : "smh-s2e1",
+              "start" : 1792900800
+            },
+            {
+              "end" : 1792904400,
+              "item" : "smh-s2e2",
+              "start" : 1792902600
+            },
+            {
+              "end" : 1792906200,
+              "item" : "smh-s2e3",
+              "start" : 1792904400
+            },
+            {
+              "end" : 1792908000,
+              "item" : "smh-s2e4",
+              "start" : 1792906200
+            },
+            {
+              "end" : 1792909800,
+              "item" : "smh-s1e1",
+              "start" : 1792908000
+            },
+            {
+              "end" : 1792911600,
+              "item" : "smh-s1e2",
+              "start" : 1792909800
+            }
+          ]
+        },
+        {
+          "day" : 1792911600,
+          "slots" : [
+            {
+              "end" : 1792913400,
+              "item" : "smh-s1e3",
+              "start" : 1792911600
+            },
+            {
+              "end" : 1792915200,
+              "item" : "smh-s1e4",
+              "start" : 1792913400
+            },
+            {
+              "end" : 1792917000,
+              "item" : "smh-s2e1",
+              "start" : 1792915200
+            },
+            {
+              "end" : 1792918800,
+              "item" : "smh-s2e2",
+              "start" : 1792917000
+            },
+            {
+              "end" : 1792920600,
+              "item" : "smh-s2e3",
+              "start" : 1792918800
+            },
+            {
+              "end" : 1792922400,
+              "item" : "smh-s2e4",
+              "start" : 1792920600
+            },
+            {
+              "end" : 1792924200,
+              "item" : "smh-s1e1",
+              "start" : 1792922400
+            },
+            {
+              "end" : 1792926000,
+              "item" : "smh-s1e2",
+              "start" : 1792924200
+            },
+            {
+              "end" : 1792927800,
+              "item" : "smh-s1e3",
+              "start" : 1792926000
+            },
+            {
+              "end" : 1792929600,
+              "item" : "smh-s1e4",
+              "start" : 1792927800
+            },
+            {
+              "end" : 1792931400,
+              "item" : "smh-s2e1",
+              "start" : 1792929600
+            },
+            {
+              "end" : 1792933200,
+              "item" : "smh-s2e2",
+              "start" : 1792931400
+            },
+            {
+              "end" : 1792935000,
+              "item" : "smh-s2e3",
+              "start" : 1792933200
+            },
+            {
+              "end" : 1792936800,
+              "item" : "smh-s2e4",
+              "start" : 1792935000
+            },
+            {
+              "end" : 1792938600,
+              "item" : "smh-s1e1",
+              "start" : 1792936800
+            },
+            {
+              "end" : 1792940400,
+              "item" : "smh-s1e2",
+              "start" : 1792938600
+            },
+            {
+              "end" : 1792942200,
+              "item" : "smh-s1e3",
+              "start" : 1792940400
+            },
+            {
+              "end" : 1792944000,
+              "item" : "smh-s1e4",
+              "start" : 1792942200
+            },
+            {
+              "end" : 1792945800,
+              "item" : "smh-s2e1",
+              "start" : 1792944000
+            },
+            {
+              "end" : 1792947600,
+              "item" : "smh-s2e2",
+              "start" : 1792945800
+            },
+            {
+              "end" : 1792949400,
+              "item" : "smh-s2e3",
+              "start" : 1792947600
+            },
+            {
+              "end" : 1792951200,
+              "item" : "smh-s2e4",
+              "start" : 1792949400
+            },
+            {
+              "end" : 1792953000,
+              "item" : "smh-s1e1",
+              "start" : 1792951200
+            },
+            {
+              "end" : 1792954800,
+              "item" : "smh-s1e2",
+              "start" : 1792953000
+            },
+            {
+              "end" : 1792956600,
+              "item" : "smh-s1e3",
+              "start" : 1792954800
+            },
+            {
+              "end" : 1792958400,
+              "item" : "smh-s1e4",
+              "start" : 1792956600
+            },
+            {
+              "end" : 1792960200,
+              "item" : "smh-s2e1",
+              "start" : 1792958400
+            },
+            {
+              "end" : 1792962000,
+              "item" : "smh-s2e2",
+              "start" : 1792960200
+            },
+            {
+              "end" : 1792963800,
+              "item" : "smh-s2e3",
+              "start" : 1792962000
+            },
+            {
+              "end" : 1792965600,
+              "item" : "smh-s2e4",
+              "start" : 1792963800
+            },
+            {
+              "end" : 1792967400,
+              "item" : "smh-s1e1",
+              "start" : 1792965600
+            },
+            {
+              "end" : 1792969200,
+              "item" : "smh-s1e2",
+              "start" : 1792967400
+            },
+            {
+              "end" : 1792971000,
+              "item" : "smh-s1e3",
+              "start" : 1792969200
+            },
+            {
+              "end" : 1792972800,
+              "item" : "smh-s1e4",
+              "start" : 1792971000
+            },
+            {
+              "end" : 1792974600,
+              "item" : "smh-s2e1",
+              "start" : 1792972800
+            },
+            {
+              "end" : 1792976400,
+              "item" : "smh-s2e2",
+              "start" : 1792974600
+            },
+            {
+              "end" : 1792978200,
+              "item" : "smh-s2e3",
+              "start" : 1792976400
+            },
+            {
+              "end" : 1792980000,
+              "item" : "smh-s2e4",
+              "start" : 1792978200
+            },
+            {
+              "end" : 1792981800,
+              "item" : "smh-s1e1",
+              "start" : 1792980000
+            },
+            {
+              "end" : 1792983600,
+              "item" : "smh-s1e2",
+              "start" : 1792981800
+            },
+            {
+              "end" : 1792985400,
+              "item" : "smh-s1e3",
+              "start" : 1792983600
+            },
+            {
+              "end" : 1792987200,
+              "item" : "smh-s1e4",
+              "start" : 1792985400
+            },
+            {
+              "end" : 1792989000,
+              "item" : "smh-s2e1",
+              "start" : 1792987200
+            },
+            {
+              "end" : 1792990800,
+              "item" : "smh-s2e2",
+              "start" : 1792989000
+            },
+            {
+              "end" : 1792992600,
+              "item" : "smh-s2e3",
+              "start" : 1792990800
+            },
+            {
+              "end" : 1792994400,
+              "item" : "smh-s2e4",
+              "start" : 1792992600
+            },
+            {
+              "end" : 1792996200,
+              "item" : "smh-s1e1",
+              "start" : 1792994400
+            },
+            {
+              "end" : 1792998000,
+              "item" : "smh-s1e2",
+              "start" : 1792996200
+            }
+          ]
+        },
+        {
+          "day" : 1792998000,
+          "slots" : [
+            {
+              "end" : 1792999800,
+              "item" : "smh-s1e3",
+              "start" : 1792998000
+            },
+            {
+              "end" : 1793001600,
+              "item" : "smh-s1e4",
+              "start" : 1792999800
+            },
+            {
+              "end" : 1793003400,
+              "item" : "smh-s2e1",
+              "start" : 1793001600
+            },
+            {
+              "end" : 1793005200,
+              "item" : "smh-s2e2",
+              "start" : 1793003400
+            },
+            {
+              "end" : 1793007000,
+              "item" : "smh-s2e3",
+              "start" : 1793005200
+            },
+            {
+              "end" : 1793008800,
+              "item" : "smh-s2e4",
+              "start" : 1793007000
+            },
+            {
+              "end" : 1793010600,
+              "item" : "smh-s1e1",
+              "start" : 1793008800
+            },
+            {
+              "end" : 1793012400,
+              "item" : "smh-s1e2",
+              "start" : 1793010600
+            },
+            {
+              "end" : 1793014200,
+              "item" : "smh-s1e3",
+              "start" : 1793012400
+            },
+            {
+              "end" : 1793016000,
+              "item" : "smh-s1e4",
+              "start" : 1793014200
+            },
+            {
+              "end" : 1793017800,
+              "item" : "smh-s2e1",
+              "start" : 1793016000
+            },
+            {
+              "end" : 1793019600,
+              "item" : "smh-s2e2",
+              "start" : 1793017800
+            },
+            {
+              "end" : 1793021400,
+              "item" : "smh-s2e3",
+              "start" : 1793019600
+            },
+            {
+              "end" : 1793023200,
+              "item" : "smh-s2e4",
+              "start" : 1793021400
+            },
+            {
+              "end" : 1793025000,
+              "item" : "smh-s1e1",
+              "start" : 1793023200
+            },
+            {
+              "end" : 1793026800,
+              "item" : "smh-s1e2",
+              "start" : 1793025000
+            },
+            {
+              "end" : 1793028600,
+              "item" : "smh-s1e3",
+              "start" : 1793026800
+            },
+            {
+              "end" : 1793030400,
+              "item" : "smh-s1e4",
+              "start" : 1793028600
+            },
+            {
+              "end" : 1793032200,
+              "item" : "smh-s2e1",
+              "start" : 1793030400
+            },
+            {
+              "end" : 1793034000,
+              "item" : "smh-s2e2",
+              "start" : 1793032200
+            },
+            {
+              "end" : 1793035800,
+              "item" : "smh-s2e3",
+              "start" : 1793034000
+            },
+            {
+              "end" : 1793037600,
+              "item" : "smh-s2e4",
+              "start" : 1793035800
+            },
+            {
+              "end" : 1793039400,
+              "item" : "smh-s1e1",
+              "start" : 1793037600
+            },
+            {
+              "end" : 1793041200,
+              "item" : "smh-s1e2",
+              "start" : 1793039400
+            },
+            {
+              "end" : 1793043000,
+              "item" : "smh-s1e3",
+              "start" : 1793041200
+            },
+            {
+              "end" : 1793044800,
+              "item" : "smh-s1e4",
+              "start" : 1793043000
+            },
+            {
+              "end" : 1793046600,
+              "item" : "smh-s2e1",
+              "start" : 1793044800
+            },
+            {
+              "end" : 1793048400,
+              "item" : "smh-s2e2",
+              "start" : 1793046600
+            },
+            {
+              "end" : 1793050200,
+              "item" : "smh-s2e3",
+              "start" : 1793048400
+            },
+            {
+              "end" : 1793052000,
+              "item" : "smh-s2e4",
+              "start" : 1793050200
+            },
+            {
+              "end" : 1793053800,
+              "item" : "smh-s1e1",
+              "start" : 1793052000
+            },
+            {
+              "end" : 1793055600,
+              "item" : "smh-s1e2",
+              "start" : 1793053800
+            },
+            {
+              "end" : 1793057400,
+              "item" : "smh-s1e3",
+              "start" : 1793055600
+            },
+            {
+              "end" : 1793059200,
+              "item" : "smh-s1e4",
+              "start" : 1793057400
+            },
+            {
+              "end" : 1793061000,
+              "item" : "smh-s2e1",
+              "start" : 1793059200
+            },
+            {
+              "end" : 1793062800,
+              "item" : "smh-s2e2",
+              "start" : 1793061000
+            },
+            {
+              "end" : 1793064600,
+              "item" : "smh-s2e3",
+              "start" : 1793062800
+            },
+            {
+              "end" : 1793066400,
+              "item" : "smh-s2e4",
+              "start" : 1793064600
+            },
+            {
+              "end" : 1793068200,
+              "item" : "smh-s1e1",
+              "start" : 1793066400
+            },
+            {
+              "end" : 1793070000,
+              "item" : "smh-s1e2",
+              "start" : 1793068200
+            },
+            {
+              "end" : 1793071800,
+              "item" : "smh-s1e3",
+              "start" : 1793070000
+            },
+            {
+              "end" : 1793073600,
+              "item" : "smh-s1e4",
+              "start" : 1793071800
+            },
+            {
+              "end" : 1793075400,
+              "item" : "smh-s2e1",
+              "start" : 1793073600
+            },
+            {
+              "end" : 1793077200,
+              "item" : "smh-s2e2",
+              "start" : 1793075400
+            },
+            {
+              "end" : 1793079000,
+              "item" : "smh-s2e3",
+              "start" : 1793077200
+            },
+            {
+              "end" : 1793080800,
+              "item" : "smh-s2e4",
+              "start" : 1793079000
+            },
+            {
+              "end" : 1793082600,
+              "item" : "smh-s1e1",
+              "start" : 1793080800
+            },
+            {
+              "end" : 1793084400,
+              "item" : "smh-s1e2",
+              "start" : 1793082600
+            }
+          ]
+        }
+      ],
+      "id" : "favorites:tv",
+      "items" : [
+        "smh-s1e1",
+        "smh-s1e2",
+        "smh-s1e3",
+        "smh-s1e4",
+        "smh-s2e1",
+        "smh-s2e2",
+        "smh-s2e3",
+        "smh-s2e4"
       ]
     },
     {
@@ -13887,7 +14850,7 @@
     },
     {
       "castLine" : "With Kip Navarro, Bea Saltonstall",
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Sci-Fi"
       ],
@@ -13903,7 +14866,7 @@
     },
     {
       "castLine" : "With Dolores Finch, Hal Pruett",
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Drama"
       ],
@@ -13969,7 +14932,7 @@
     },
     {
       "castLine" : "With Dolores Finch, Kip Navarro",
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Drama"
       ],
@@ -14035,7 +14998,7 @@
     },
     {
       "castLine" : "With Wendell Ash, Nina Castellano",
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Horror"
       ],
@@ -14328,7 +15291,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -14344,7 +15307,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -14360,7 +15323,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -14376,7 +15339,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -14392,7 +15355,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -14408,7 +15371,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -14424,7 +15387,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -14440,7 +15403,7 @@
     },
     {
       "castLine" : null,
-      "favorite" : false,
+      "favorite" : true,
       "genres" : [
         "Comedy"
       ],
@@ -33820,6 +34783,14 @@
     [
       "holiday",
       "Shuffle"
+    ],
+    [
+      "favorites:movies",
+      "Shuffle"
+    ],
+    [
+      "favorites:tv",
+      "In order"
     ]
   ],
   "packed" : [

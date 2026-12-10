@@ -20,12 +20,14 @@ class ParityTest {
     /**
      * The demo's addedAt is relative to the wall clock when the library loads; the fixture ran at `now` (give or take
      * minutes), so pin it there or "Just Added" drifts as the days pass. Every third film (m3, m6, ...) is watched, as in
-     * fixturegen, so Unwatched is checked too, and four are rated.
+     * fixturegen, so Unwatched is checked too, and four are rated. Four films and every episode of Strip Mall Heroes are
+     * favorites, for both Viewer's Choice channels.
      */
     private val ratings = mapOf(1 to 8.5, 2 to 6.5, 4 to 0.4, 5 to 9.75)
+    private val favorites = setOf(2, 3, 7, 11)
     private val lib = DemoMediaServer.items.map { m ->
-        if (m.addedAt == null) m else m.id.drop(1).toInt().let { n ->
-            m.copy(addedAt = now.plusSeconds(-(n * 6).toDouble() * 86_400), watched = n % 3 == 0, rating = ratings[n])
+        if (m.addedAt == null) m.copy(favorite = m.seriesID == "smh") else m.id.drop(1).toInt().let { n ->
+            m.copy(addedAt = now.plusSeconds(-(n * 6).toDouble() * 86_400), watched = n % 3 == 0, rating = ratings[n] ?: m.rating, favorite = n in favorites)
         }
     }
 
