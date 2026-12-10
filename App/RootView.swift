@@ -34,7 +34,7 @@ struct RootView: View {
                     .position(f.center)
                 if p { PortraitRoot() }
                 // On the stage, 200 points above the middle: clear of the banner and of a lifted subtitle (PlayerView
-                // lifts those to the middle while paused or under the banner). Held upright they are in Now playing's
+                // lifts those above the banner while paused or under it). Held upright they are in Now playing's
                 // picture box (PortraitWatch).
                 if !p { PictureControls().position(x: f.center.x, y: f.center.y - 200 * f.scale) }
             }

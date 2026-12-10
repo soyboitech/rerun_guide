@@ -182,10 +182,17 @@ struct WatchScreen: View {
         if ch.isScrambled {
             ScrambleView(seed: Int(info.slot.start.timeIntervalSince1970 / 60), audio: true).at(0, 0, w: 1920, h: 1080)
         } else {
-        // Paused a while with no press: the program's art (a show's own for an episode) over the paused picture.
-        let art = model.pauseArtShown(at: now)
-        ZStack { if art { Picture(hue: ch.hue, art: model.server?.backdropURL(for: item)).transition(.opacity) } }
-            .at(0, 0, w: 1920, h: 1080).animation(.easeInOut(duration: 0.8), value: art)
+            // Paused a while with no press: the program's art (a show's own for an episode) over the paused picture.
+            let art = model.pauseArtShown(at: now)
+            ZStack { if art { Picture(hue: ch.hue, art: model.server?.backdropURL(for: item)).transition(.opacity) } }
+                .at(0, 0, w: 1920, h: 1080).animation(.easeInOut(duration: 0.8), value: art)
+        }
+        // On the picture only, under the Late Show banner (Midnight Movie's draws its own boxes) and the pause bar: the
+        // cards and chips drawn next keep their own colors.
+        let scrim = !model.portrait && (model.bannerVisible ? t.id != .midnight : model.playback?.paused == true)
+        ZStack { if scrim { BottomScrim().transition(.opacity) } }
+            .animation(.easeOut(duration: 0.25), value: scrim)
+        if !ch.isScrambled {
         // The mockup's stand-in for the picture: only while no stream is attached, never over live video.
         if current?.url == nil && (!info.isBreak || trailerOn) {
             VStack(spacing: 14) {
@@ -296,7 +303,7 @@ struct WatchScreen: View {
     }
 
     /// The house spot is an ad (App Store 2.5.18): an "Ad" label top left (below a Paused chip), and a Skip chip bottom
-    /// right (above the banner) counting down 5 s, then naming the press that skips it; on touch the chip is the button.
+    /// right (above the banner or the pause bar) counting down 5 s, then naming the press that skips it; on touch the chip is the button.
     @ViewBuilder private func spotChips(started: Date, now: Date) -> some View {
         let mm = t.id == .midnight, paused = model.playback?.paused == true
         HStack(spacing: 14) {
@@ -315,7 +322,7 @@ struct WatchScreen: View {
             .padding(.vertical, 18).padding(.horizontal, 28).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: t.radius))
             .onTouch { model.skipSpot() }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            .padding(.trailing, 72).padding(.bottom, model.bannerVisible ? 480 : 64)
+            .padding(.trailing, 72).padding(.bottom, model.bannerVisible || paused ? 300 : 64)
     }
 
     private func showIdent(_ kicker: String, sub: String, title: String? = nil, _ sting: StationSting.Kind) {
@@ -856,8 +863,8 @@ private final class PlayerUIView: UIView {
         if !l.startsAtOffset, offset > 0 { player.seek(to: CMTime(seconds: offset, preferredTimescale: 600)) }   // `offset`: asked for again after a skip, it has moved since `sync`
     }
 
-    /// Paused or with the banner up: the cues start 45% down the picture, clear of the pause bar and the banner, as the
-    /// web's and Android's rise. Set on whatever item is current, every update, so a new item gets it too. A cue already
+    /// Paused or with the banner up: the cues start 52% down the picture, clear of the pause bar and the banner and of the
+    /// dark part of `BottomScrim` under them (a second line ends where it is about 20% black), as the web's and Android's rise. Set on whatever item is current, every update, so a new item gets it too. A cue already
     /// on screen keeps its place until it's drawn again, so while paused the frame is drawn again where it is, up or down
     /// (playing, the next cue goes up or comes back down).
     func lift(_ on: Bool) {
@@ -871,7 +878,7 @@ private final class PlayerUIView: UIView {
             player.seek(to: item.currentTime() + CMTime(value: 1, timescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
-    private static let lifted = [AVTextStyleRule(textMarkupAttributes: [kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String: 45])].compactMap { $0 }
+    private static let lifted = [AVTextStyleRule(textMarkupAttributes: [kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String: 52])].compactMap { $0 }
 
     /// The servers carry a chosen subtitle as an HLS text rendition (Emby marks none DEFAULT, so AVPlayer shows nothing
     /// unless told): pick it by its name (the server's DisplayTitle), else by its language (as forced as the pick first),
@@ -1111,101 +1118,105 @@ private struct Banner: View {
             }
     }
 
+    /// No panel: the rows sit on the picture over `BottomScrim`, with a shadow of their own, in four lines (the channel,
+    /// the title with its year or episode, the progress, then the strip or the buttons).
     private var late: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .bottom, spacing: 48) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 14) {
-                        Text("\(d.number)").font(t.body(28, weight: .bold)).foregroundStyle(t.accentInk).padding(.vertical, 3).padding(.horizontal, 16).background(t.accent, in: Capsule())
-                        Text(d.name).font(t.body(28, weight: .semibold)).foregroundStyle(t.ink)
-                        Text("· \(d.tag)").font(t.body(28))
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("\(d.number)").font(t.body(22, weight: .bold)).foregroundStyle(t.accentInk).padding(.vertical, 2).padding(.horizontal, 12).background(t.accent, in: Capsule())
+                    Text(d.name).font(t.body(24, weight: .semibold)).foregroundStyle(t.ink)
+                    Text("· \(d.tag)").font(t.body(24)).foregroundStyle(t.mute)
+                    Spacer(minLength: 40)
+                    // What's next, while the strip doesn't say it: the buttons have its row, or nothing follows tonight.
+                    if d.focus >= 0 || d.tonight.count < 2 {
+                        Text("Up next · \(d.nextTime)".uppercased()).font(t.body(20, weight: .semibold)).tracking(em: 0.14, size: 20).foregroundStyle(t.dim)
+                        Text(d.nextTitle).font(t.body(24, weight: .semibold)).foregroundStyle(t.ink)
                     }
-                    .foregroundStyle(t.mute)
-                    Text(d.title).font(t.heading(72, weight: .bold)).tracking(em: -0.025, size: 72).lineLimit(1).foregroundStyle(t.ink)
-                    Text(d.sub).font(t.body(32)).foregroundStyle(t.mute)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: 8) {
-                    Text("Up next · \(d.nextTime)".uppercased()).font(t.body(24, weight: .semibold)).tracking(em: 0.14, size: 24).foregroundStyle(t.dim)
-                    Text(d.nextTitle).font(t.body(34, weight: .semibold)).lineLimit(1).foregroundStyle(t.ink)
+                .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 20) {
+                    Text(d.title).font(t.heading(56, weight: .bold)).tracking(em: -0.025, size: 56).foregroundStyle(t.ink)
+                    Text(d.sub).font(t.body(28)).foregroundStyle(t.mute)
                 }
-                .frame(width: 460, alignment: .trailing)
+                .lineLimit(1).padding(.top, 4)
+                HStack(spacing: 20) {
+                    Text(d.elapsed).monospacedDigit()
+                    Bar(progress: d.progress, height: 6, radius: 3, track: .white.opacity(0.3), fill: t.accent, cue: d.skipCue, focused: d.bar)
+                    Text(d.ends)
+                    (Text(d.status).foregroundStyle(d.statusColor) + optionsHint.font(t.body(22)).foregroundStyle(t.dim))
+                        .frame(minWidth: 300, alignment: .trailing)
+                }
+                .font(t.body(24, weight: .semibold)).foregroundStyle(t.ink).padding(.top, 14)
             }
-            HStack(spacing: 24) {
-                Text(d.elapsed).monospacedDigit()
-                Bar(progress: d.progress, height: 8, radius: 4, track: t.line, fill: t.accent, cue: d.skipCue, focused: d.bar)
-                Text(d.ends)
-                (Text(d.status).foregroundStyle(d.statusColor) + optionsHint.font(t.body(24)).foregroundStyle(t.dim))
-                    .frame(minWidth: 340, alignment: .trailing)
-            }
-            .font(t.body(26, weight: .semibold)).foregroundStyle(t.ink)
-            HStack(spacing: 16) {
+            .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
+            HStack(spacing: 14) {
                 if d.focus >= 0 {
                     ForEach(Array(d.actions.enumerated()), id: \.offset) { i, label in
                         let f = i == d.focus && !d.bar
-                        Text(label).font(t.body(28, weight: .semibold)).foregroundStyle(f ? t.focusInk : t.ink)
-                            .padding(.vertical, 14).padding(.horizontal, 30).background(f ? t.focusBg : t.panel2, in: Capsule())
+                        Text(label).font(t.body(24, weight: .semibold)).foregroundStyle(f ? t.focusInk : t.ink)
+                            .padding(.vertical, 10).padding(.horizontal, 24).background(f ? t.focusBg : t.panel2, in: Capsule())
                             .onTouch { run(i) }
                             .scaleEffect(f ? 1.05 : 1).animation(.easeOut(duration: 0.15), value: f)
                             .overlay(alignment: .topLeading) { trackList(over: i) }
                     }
                 } else {
-                    Text("Tonight on \(d.name)".uppercased()).font(t.body(22, weight: .semibold)).tracking(em: 0.14, size: 22).foregroundStyle(t.dim).fixedSize()
+                    Text("Tonight on \(d.name)".uppercased()).font(t.body(20, weight: .semibold)).tracking(em: 0.14, size: 20).foregroundStyle(t.dim).fixedSize()
                     ForEach(Array(d.tonight.enumerated()), id: \.offset) { _, x in
                         HStack(spacing: 10) {
                             if x.isNow { Circle().fill(t.accent).frame(width: 8, height: 8) }
-                            Text(x.time).font(t.body(24, weight: .semibold)).foregroundStyle(t.accent).fixedSize()
-                            Text(x.title).font(t.body(26)).foregroundStyle(t.ink).lineLimit(1).truncationMode(.tail)
+                            Text(x.time).font(t.body(22, weight: .semibold)).foregroundStyle(t.accent).fixedSize()
+                            Text(x.title).font(t.body(24)).foregroundStyle(t.ink).lineLimit(1).truncationMode(.tail)
                         }
-                        .padding(.vertical, 10).padding(.horizontal, x.isNow ? 20 : 0)
+                        .padding(.vertical, 8).padding(.horizontal, x.isNow ? 18 : 0)
                         .background(x.isNow ? t.panel2 : .clear, in: Capsule())
                     }
                 }
             }
-            .frame(minHeight: 62)
+            .frame(minHeight: 52).padding(.top, 18)
         }
-        .padding(.top, 36).padding(.horizontal, 44).padding(.bottom, 32)
-        .background(t.bg.opacity(0.92), in: RoundedRectangle(cornerRadius: 32))
-        .shadow(color: .black.opacity(0.5), radius: 40, y: 30)
+        .padding(.horizontal, 8).padding(.bottom, 4)   // 80 from the sides and 60 from the bottom (the pause bar's rows sit on the title and progress rows)
+        .background { Color.clear.contentShape(Rectangle()) }   // a tap between the rows is still the banner's (`plainTap`)
     }
 
-    /// The prototype's bCable block: a 280px channel-number block beside a bevelled info box, everything square and in caps.
+    /// The prototype's bCable block: a channel-number block beside a bevelled info box, everything square and in caps.
+    /// Drawn at about three quarters of the prototype's size.
     private var midnight: some View {
         HStack(alignment: .top, spacing: 6) {
-            VStack(spacing: 8) {
-                Text("\(d.number)").font(t.heading(132)).frame(height: 132 * 0.9)   // CSS line-height: .9
-                Text(t.heading(d.name)).font(t.heading(30)).tracking(em: 0.06, size: 30).multilineTextAlignment(.center).lineLimit(2)
-                    .padding(.vertical, t.lineHeightTrim(30))
+            VStack(spacing: 6) {
+                Text("\(d.number)").font(t.heading(92)).frame(height: 92 * 0.9)   // CSS line-height: .9
+                Text(t.heading(d.name)).font(t.heading(22)).tracking(em: 0.06, size: 22).multilineTextAlignment(.center).lineLimit(2)
+                    .padding(.vertical, t.lineHeightTrim(22))
             }
             .foregroundStyle(t.accentInk)
-            .padding(.vertical, 20).padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .bevelled(t.accent, light: t.numberBevelLight, dark: t.numberBevelDark).frame(width: 280)
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline, spacing: 32) {
-                    Text(t.heading(d.title)).font(t.heading(68)).lineLimit(1).frame(height: 68).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(d.timeRange).font(t.body(32, weight: .bold)).foregroundStyle(t.accent).fixedSize()
+            .padding(.vertical, 14).padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .bevelled(t.accent, light: t.numberBevelLight, dark: t.numberBevelDark).frame(width: 200)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 28) {
+                    Text(t.heading(d.title)).font(t.heading(52)).lineLimit(1).frame(height: 52).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(d.timeRange).font(t.body(26, weight: .bold)).foregroundStyle(t.accent).fixedSize()
                 }
-                HStack(spacing: 22) {
+                HStack(spacing: 18) {
                     Text(d.sub).foregroundStyle(t.mute)
-                    Text(d.badge).font(t.heading(24)).tracking(em: 0.1, size: 24).foregroundStyle(t.accentInk)
-                        .padding(.top, 3).padding(.bottom, 2).padding(.horizontal, 12).background(d.badgeBg)
-                    (Text(d.status) + optionsHint.font(t.body(24, weight: .semibold))).foregroundStyle(t.dim)
+                    Text(d.badge).font(t.heading(20)).tracking(em: 0.1, size: 20).foregroundStyle(t.accentInk)
+                        .padding(.top, 2).padding(.bottom, 1).padding(.horizontal, 10).background(d.badgeBg)
+                    (Text(d.status) + optionsHint.font(t.body(22, weight: .semibold))).foregroundStyle(t.dim)
                 }
-                .font(t.body(30, weight: .semibold))
-                HStack(spacing: 24) {
+                .font(t.body(24, weight: .semibold))
+                HStack(spacing: 20) {
                     Text(d.elapsed).monospacedDigit()
-                    Bar(progress: d.progress, height: 12, radius: 0, track: t.panel2, fill: t.accent, cue: d.skipCue, focused: d.bar)
+                    Bar(progress: d.progress, height: 10, radius: 0, track: t.panel2, fill: t.accent, cue: d.skipCue, focused: d.bar)
                     Text(d.ends.uppercased())
                 }
-                .font(t.body(26, weight: .bold)).foregroundStyle(t.ink)
-                HStack(spacing: 24) {
+                .font(t.body(22, weight: .bold)).foregroundStyle(t.ink)
+                HStack(spacing: 20) {
                     if d.focus >= 0 {
                         // The chips take the whole row: five of them at this size leave no room for the Next line.
                         HStack(spacing: 8) {
                             ForEach(Array(d.actions.enumerated()), id: \.offset) { i, label in
                                 let f = i == d.focus && !d.bar
-                                Text(label.uppercased()).font(t.heading(26)).tracking(em: 0.04, size: 26).foregroundStyle(f ? t.focusInk : t.ink).lineLimit(1)
-                                    .padding(.vertical, 8).padding(.horizontal, 18).background(f ? t.focusBg : t.panel2)
+                                Text(label.uppercased()).font(t.heading(22)).tracking(em: 0.04, size: 22).foregroundStyle(f ? t.focusInk : t.ink).lineLimit(1)
+                                    .padding(.vertical, 6).padding(.horizontal, 14).background(f ? t.focusBg : t.panel2)
                                     .onTouch { run(i) }
                                     .overlay(alignment: .topLeading) { trackList(over: i) }
                             }
@@ -1214,25 +1225,25 @@ private struct Banner: View {
                     } else if d.tonight.isEmpty {
                         // The prototype's Next line; the "Tonight on" strip says the same and more, so it takes the row when it has entries.
                         (Text("Next\(d.nextTime.isEmpty ? "" : " " + d.nextTime): ".uppercased()) + Text(d.nextTitle.uppercased()).foregroundStyle(t.ink))
-                            .font(t.heading(28, weight: .bold)).tracking(em: 0.04, size: 28).foregroundStyle(t.dim).lineLimit(1)
+                            .font(t.heading(24, weight: .bold)).tracking(em: 0.04, size: 24).foregroundStyle(t.dim).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        HStack(spacing: 28) {
+                        HStack(spacing: 24) {
                             Text("Tonight on \(d.name)".uppercased()).foregroundStyle(t.dim).fixedSize()
                             ForEach(Array(d.tonight.enumerated()), id: \.offset) { _, x in
                                 HStack(spacing: 10) {
                                     Text(x.time).foregroundStyle(t.accent).fixedSize()
                                     Text(x.title.uppercased()).foregroundStyle(t.ink).lineLimit(1)
                                 }
-                                .padding(.vertical, 6).padding(.horizontal, x.isNow ? 14 : 0).background(x.isNow ? t.panel2 : .clear)
+                                .padding(.vertical, 5).padding(.horizontal, x.isNow ? 12 : 0).background(x.isNow ? t.panel2 : .clear)
                             }
                         }
-                        .font(t.body(24, weight: .semibold)).tracking(em: 0.04, size: 24)
+                        .font(t.body(22, weight: .semibold)).tracking(em: 0.04, size: 22)
                     }
                 }
-                .frame(minHeight: 52)
+                .frame(minHeight: 44)
             }
-            .padding(.vertical, 24).padding(.horizontal, 36)
+            .padding(.vertical, 16).padding(.horizontal, 28)
             .bevelled(t.bg, light: t.bevelLight, dark: t.bevelDark)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -1283,27 +1294,42 @@ private struct TrackList: View {
     }
 }
 
-/// Paused with the banner down: the program and the banner's progress bar along the bottom, over a scrim.
+/// The fade up from the bottom of the picture under the Late Show banner and the pause bar: one view for both, so the
+/// banner going away over a pause doesn't darken it twice.
+private struct BottomScrim: View {
+    var body: some View {
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.4),
+                               .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 460).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Paused with the banner down: the program and the banner's progress bar, over `BottomScrim`. Its two rows are where
+/// the Late Show banner's title and progress rows are (60 from the bottom, plus the strip's 52 and the 18 above it), so
+/// the banner going away leaves the title in place; the bar runs on where the banner's status was.
 private struct PauseBar: View {
     let info: WatchInfo, now: Date
     @Environment(\.theme) private var t
     @Environment(AppModel.self) private var model
     var body: some View {
         let b = info.bar(at: now), item = info.slot.item, mm = t.id == .midnight
-        VStack(alignment: .leading, spacing: 10) {
-            Text(t.heading(item.displayTitle)).font(t.heading(64, weight: .bold)).lineLimit(1)
-            Text(BannerData.sub(item)).font(t.body(32)).foregroundStyle(.white.opacity(0.78))
-            HStack(spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 20) {
+                Text(t.heading(item.displayTitle)).font(t.heading(56, weight: .bold)).tracking(em: mm ? 0 : -0.025, size: 56)   // as the Late banner's
+                Text(BannerData.sub(item)).font(t.body(28)).foregroundStyle(.white.opacity(0.78))
+            }
+            .lineLimit(1)
+            HStack(spacing: 20) {
                 Text(b.elapsed).monospacedDigit()
-                Bar(progress: b.progress, height: mm ? 12 : 8, radius: mm ? 0 : 4, track: .white.opacity(0.3), fill: t.accent)
+                Bar(progress: b.progress, height: mm ? 10 : 6, radius: mm ? 0 : 3, track: .white.opacity(0.3), fill: t.accent)
                 Text(t.heading(b.ends))
             }
-            .font(t.body(28, weight: .semibold)).padding(.top, 14)
+            .font(t.body(24, weight: .semibold))
         }
         .foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 8, y: 2)
-        .padding(.horizontal, 80).padding(.top, 160).padding(.bottom, 64)
+        .padding(.horizontal, 80).padding(.top, 160).padding(.bottom, 60 + 52 + 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
         // A tap on the bar is not a tap on the picture (Play): it brings the banner's buttons and Back, the pause
         // held. In a paused break the bar takes no taps: the card's pills and the spot's Skip chip under it keep
         // theirs, and a tap anywhere else is the picture's.
