@@ -334,6 +334,8 @@ final class AppModel {
     /// one-minute warning went up since. Not observed: every touch writes it.
     @ObservationIgnored var lastInput = Date.now
     @ObservationIgnored var autoOffWarnedAt: Date? = nil
+    /// The last press of the app's own remote (`press`, `page`): a media command right behind it is that press (`remote`).
+    @ObservationIgnored var lastPress = Date.distantPast
     /// Start over: the VHS rewind on screen, from where the program was (see `tune()`).
     var rewind: Rewind? = nil
     struct Rewind: Equatable { let from: TimeInterval; let started: Date }
@@ -634,7 +636,7 @@ final class AppModel {
 
     /// Dispatch a remote press to whichever overlay/screen owns the remote right now.
     func press(_ cmd: RemoteCommand) {
-        noteInput()
+        noteInput(); lastPress = .now
         if overlay == nil, pressEntry(cmd) { return }
         switch overlay {
         case .options: return pressOptions(cmd)
@@ -665,7 +667,7 @@ final class AppModel {
     /// Down there has had its one); an open Audio / Subtitles menu takes it as Up / Down. The editor's fields end at
     /// Delete, which needs no confirmation, and the rest are short.
     func page(_ cmd: RemoteCommand, key: Bool) {
-        noteInput()
+        noteInput(); lastPress = .now
         guard overlay == nil, editingField == nil, !portrait, cmd == .up || cmd == .down else { return }
         if screen == .watch {
             if key, !answersAutoOff() { if trackMenu == nil { flip(cmd == .up ? 1 : -1) } else { press(cmd) } }

@@ -142,8 +142,8 @@ extension AppModel {
     /// Sample station's one looped clip has nowhere to skip to.
     func pictureSkips(_ info: WatchInfo) -> Bool { !info.isBreak && !info.channel.isScrambled && server?.kind != .demo }
 
-    /// The picture's 10 s buttons: the remote's Left and Right on the player (`skip`). As any press there, it puts a
-    /// typed channel number away, and while paused the program's art.
+    /// The picture's 10 s buttons and the system's skips (`remote`): the remote's Left and Right on the player (`skip`).
+    /// As any press there, it puts a typed channel number away, and while paused the program's art.
     func pictureSkip(_ seconds: TimeInterval) {
         closeEntry()
         if playback?.paused == true { armPauseArt() }

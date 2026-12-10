@@ -107,7 +107,10 @@ struct WatchScreen: View {
                    paused: ((model.playback?.paused ?? false) && model.playback?.held != true) || (model.server == nil && !model.pip),
                    held: model.playback?.held == true,
                    lifted: (model.playback?.paused == true || model.bannerVisible) && !model.portrait && !model.pip,   // clear of the pause bar and the banner
-                   match: model.settings.matchContent, seek: model.seek, tune: model.tunes) { err, started, key, url, seek in
+                   match: model.settings.matchContent, seek: model.seek, tune: model.tunes,
+                   nowPlaying: ch.isScrambled ? nil : NowPlayingInfo(title: item.displayTitle, channel: "Channel \(ch.number) · \(ch.name)",
+                                                                     art: model.server?.artworkURL(path: item.artworkPath), live: info.live || info.isBreak,
+                                                                     position: info.position, runtime: item.runtime, paused: model.playback?.paused == true)) { err, started, key, url, seek in
             // Same key, url nil: no reload; the title card / station card returns and `sync` stops calling play().
             // Only for what is loaded now: a failure of the last item can land after `loaded` moved on, before `sync`. Not
             // while away or while a plain-http link is dropped (a stopped session failing): the way back reloads anyway.
@@ -169,7 +172,9 @@ struct WatchScreen: View {
                     if !Task.isCancelled, loaded?.seek == replacing { replacing = nil }
                 }
             }
-        } onLanded: { if loaded?.key == loadKey(model.watchInfo()) { model.seekLanded(behind: $0) } }   // not onto a program tuned to since
+        } onLanded: {
+            if loaded?.key == loadKey(model.watchInfo()) { model.seekLanded(behind: $0) }   // not onto a program tuned to since
+        } onRemote: { model.remote($0) }
         .at(0, 0, w: 1920, h: 1080)
         // Its view takes no taps (WatchScreen's do), and so tvOS no longer counts it as covering RemoteCaptureView: a
         // keyboard that closed over a tune (Options › Go to channel) could hand the focus back to nothing, the remote dead.
@@ -440,6 +445,8 @@ private struct PlayerView: UIViewRepresentable {
     let seek: AppModel.Seek
     /// The model's tunes: another one is the viewer's, and gives a program held for other audio the sound back.
     let tune: Int
+    /// What the system's Now Playing shows (`NowPlaying`): nil on channel 99.
+    let nowPlaying: NowPlayingInfo?
     /// A stream the player could not play (item status .failed / failed to play to end, or no first frame in time: see
     /// `watchdog`), with the error's text, whether its first frame had shown, and the key, url and skips (`Loaded.seek`)
     /// it was loaded for.
@@ -461,14 +468,18 @@ private struct PlayerView: UIViewRepresentable {
     var onSeek: (Bool) -> Void = { _ in }
     /// A skip's seek is over and the picture runs again, so many seconds further behind the model's clock than before.
     var onLanded: (TimeInterval) -> Void = { _ in }
+    /// A command from Control Center, the lock screen, headphones, a TV's own remote or the Mac's media keys (`NowPlaying`).
+    var onRemote: (MediaCommand) -> Void = { _ in }
     func makeUIView(context: Context) -> PlayerUIView { PlayerUIView() }
-    func updateUIView(_ v: PlayerUIView, context: Context) { v.onFail = onFail; v.onEnd = onEnd; v.onStatus = onStatus; v.onPiP = onPiP; v.onFocusLoss = onFocusLoss; v.onInterruption = onInterruption; v.onSeek = onSeek; v.onLanded = onLanded; v.match = match; v.sync(loaded, paused: paused, held: held, seek: seek, tune: tune); v.lift(lifted) }
+    func updateUIView(_ v: PlayerUIView, context: Context) { v.onFail = onFail; v.onEnd = onEnd; v.onStatus = onStatus; v.onPiP = onPiP; v.onFocusLoss = onFocusLoss; v.onInterruption = onInterruption; v.onSeek = onSeek; v.onLanded = onLanded; v.match = match; v.onRemote = onRemote; v.sync(loaded, paused: paused, held: held, seek: seek, tune: tune); v.lift(lifted); v.showNowPlaying(nowPlaying) }
     static func dismantleUIView(_ v: PlayerUIView, coordinator: ()) { v.stop() }
 }
 
 private final class PlayerUIView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
-    private var player: AVQueuePlayer? = AVQueuePlayer()
+    private var player: AVQueuePlayer?
+    /// The system's Now Playing for this player alone (`showNowPlaying`).
+    private let nowPlaying: NowPlaying
     private var looper: AVPlayerLooper?
     private var key: LoadKey?, url: URL?
     /// The spot's item while it plays; its end (and only its end) calls `onEnd`.
@@ -500,6 +511,7 @@ private final class PlayerUIView: UIView {
     var onInterruption: ((Bool) -> Void)?
     var onSeek: ((Bool) -> Void)?
     var onLanded: ((TimeInterval) -> Void)?
+    var onRemote: ((MediaCommand) -> Void)?
     /// The model's skips (`AppModel.seek`) the picture has in it: the load's own (`loadSeek`), then every one the stream
     /// followed. Nil while nothing on screen follows them. `seekAsked`: the last press a miss was reported for (once each).
     private var seekSeen: AppModel.Seek?, loadSeek: AppModel.Seek?, seekAsked = 0
@@ -559,7 +571,15 @@ private final class PlayerUIView: UIView {
     }
 
     override init(frame: CGRect) {
+        let p = AVQueuePlayer()
+        player = p; nowPlaying = NowPlaying(player: p)
         super.init(frame: frame)
+        nowPlaying.onCommand = { [weak self] in self?.onRemote?($0) }
+        // Behind the Home screen it goes, unless picture in picture plays on (`showNowPlaying`): with the audio background
+        // mode, a headset's Play would wake the app otherwise.
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in guard let self, !inPiP else { return }; nowPlaying.drop() }
+            .store(in: &observers)
         isUserInteractionEnabled = false   // taps on the picture reach WatchScreen (Play/Pause), never this layer
         playerLayer.player = player
         playerLayer.videoGravity = .resizeAspect
@@ -877,8 +897,14 @@ private final class PlayerUIView: UIView {
         }
     }
 
+    /// The program for the system's Now Playing, while the app is in front or picture in picture plays on.
+    func showNowPlaying(_ i: NowPlayingInfo?) {
+        nowPlaying.show(inPiP || UIApplication.shared.applicationState != .background ? i : nil)
+    }
+
     /// Picture in picture ends here too: a window still up (a sign-out while away) may close with this view unannounced.
     func stop() {
+        nowPlaying.drop()
         #if os(tvOS)
         matched?.preferredDisplayCriteria = nil   // the TV's own mode on every way out
         #endif
@@ -889,13 +915,21 @@ private final class PlayerUIView: UIView {
 extension PlayerUIView: @preconcurrency AVPictureInPictureControllerDelegate {
     // Will start, the earliest word: `enteredBackground` must see it when the scene reaches the background (did start lands
     // only about 0.2 s before that).
-    func pictureInPictureControllerWillStartPictureInPicture(_: AVPictureInPictureController) { inPiP = true; interruptedInPiP = false; onPiP?(true, false) }
+    func pictureInPictureControllerWillStartPictureInPicture(_: AVPictureInPictureController) {
+        inPiP = true; interruptedInPiP = false; nowPlaying.inPiP = true; onPiP?(true, false)
+    }
     // Paused: the window's own pause (`sync` left the player alone until now), which the model never heard about. A call
     // that stopped it in the window for a while counts the same, playing again or not: the picture is behind the clock.
     func pictureInPictureControllerDidStopPictureInPicture(_: AVPictureInPictureController) {
-        inPiP = false; onPiP?(false, player?.timeControlStatus == .paused || interruptedInPiP); interruptedInPiP = false
+        inPiP = false; onPiP?(false, player?.timeControlStatus == .paused || interruptedInPiP); interruptedInPiP = false; pipEnded()
     }
-    func pictureInPictureController(_: AVPictureInPictureController, failedToStartPictureInPictureWithError _: Error) { inPiP = false; onPiP?(false, false) }
+    func pictureInPictureController(_: AVPictureInPictureController, failedToStartPictureInPictureWithError _: Error) { inPiP = false; onPiP?(false, false); pipEnded() }
+    /// The window closed from the Home screen, or never opened, with the app still away: its Now Playing goes as the app
+    /// goes Home (nothing else tells this view; a headset's Play would pause a live program there).
+    private func pipEnded() {
+        nowPlaying.inPiP = false
+        if UIApplication.shared.applicationState == .background { nowPlaying.drop() }
+    }
 }
 #endif
 

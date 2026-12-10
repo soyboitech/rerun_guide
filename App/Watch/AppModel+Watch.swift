@@ -91,6 +91,34 @@ extension AppModel {
         }
     }
 
+    /// A command from outside the app's own remote handling (`NowPlaying`): Control Center, the lock screen, headphones, a
+    /// TV's own remote over HDMI-CEC or a learned infrared one, the Mac's media keys. Toggle is the remote's own Play/Pause
+    /// (`press`). Play and Pause act only when they change something, as Android's separate Play and Pause keys do: a break
+    /// counts as paused (Play there is "watch it again"), and a Pause with nothing to pause gives up a call's hold. Skips
+    /// and channel changes act only on the bare player, the skips not during the house spot and as the picture's 10 s
+    /// buttons do (`pictureSkip`).
+    // On the Apple TV a Siri Remote press comes as a Pause command while the program plays and as a press while it is
+    // paused (tvOS 27.2.1), so the second of two quick presses is often a command. Play and Pause always pass: they act
+    // only when they change something. ponytail: a toggle, skip or channel change within half a second after a press is
+    // taken for that press, which it would undo or repeat if a remote sent both; drop a press that follows a command too
+    // if a TV shows that.
+    func remote(_ c: MediaCommand) {
+        if c != .play, c != .pause, Date.now.timeIntervalSince(lastPress) < 0.5 { return }
+        noteInput()
+        guard !answersAutoOff() else { return }
+        let bare = screen == .watch && overlay == nil
+        let paused = bare ? playback?.paused == true || watchInfo()?.isBreak == true : nil
+        switch c {
+        case .toggle: press(.play)
+        case .play: if paused != false { press(.play) }
+        // A break counts as paused, but on the Apple TV the remote's press comes as this command in a break too: as the
+        // press, it watches the program again.
+        case .pause: if paused == false || Platform.isTV && bare && playback?.paused == false { press(.play) } else { audioInterrupted(false, resume: false) }
+        case .skip(let s): if bare, SpotOnAir.shared.started == nil { pictureSkip(s) }
+        case .channel(let d): if bare { flip(d) }
+        }
+    }
+
     /// In a break, for its card: the viewer saw this program end, so it "just ended" whatever the clock says; otherwise
     /// the card gives the clock time it ended at. A break after a program watched behind the clock reads live
     /// (`watchInfo`), but its playback is still the started-over one, on this slot, until the next program
