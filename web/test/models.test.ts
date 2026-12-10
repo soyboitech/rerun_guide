@@ -150,10 +150,54 @@ test('forced only picks the forced track on Emby and Jellyfin', () => {
   assert.deepEqual(pick(tracks, 'emby'), track('3'))
   assert.deepEqual(pick(tracks, 'jellyfin'), track('3'))
   assert.deepEqual(pick(tracks, 'emby', 'forced', 'spa'), track('3'))   // English audio
-  assert.deepEqual(TrackSelection.preferred(tracks, 'emby', null, 'forced', 'spa', 'fra').subtitle, track('2'))
+  assert.deepEqual(TrackSelection.preferred(tracks, 'emby', null, 'forced', 'spa', ['fra']).subtitle, track('2'))
   assert.deepEqual(pick([tracks[1], tracks[2]], 'emby', 'forced', 'spa'), off)   // no audio track to go by
   assert.deepEqual(pick([audio('1', 'spa', 'Spanish'), ...tracks.slice(1)], 'emby', 'forced', 'spa'), off)
   assert.deepEqual(pick([tracks[0], tracks[3]], 'emby'), off)   // no forced track: none
+})
+
+/** Foreign language: full subtitles in a language of the viewer's while the audio that will play is in another one,
+ *  else Forced only. */
+test('foreign language', () => {
+  const ja: MediaTrack = { ...audio('a1', 'jpn', 'Japanese'), isDefault: true }
+  const en = audio('a2', 'eng', 'English')
+  const enServed: MediaTrack = { ...en, isSelected: true }
+  const sdh: MediaTrack = { ...sub('s1', 'eng', 'English (SDH)'), isHearingImpaired: true }
+  const full = sub('s2', 'eng', 'English')
+  const forcedEn = sub('s3', 'eng', 'English (Forced)', false, true)
+  const fr = sub('s4', 'fre', 'French')
+  const foreign = (t: MediaTrack[], server: 'plex' | 'emby' | 'jellyfin' = 'emby', device = ['eng'], picked: string | null = null, captions = false) =>
+    TrackSelection.preferred(t, server, null, 'foreign', 'eng', device, captions, false, picked)
+  // Japanese audio: the full English track, the SDH one only when it is all there is.
+  assert.deepEqual(foreign([ja, sdh, full, forcedEn]).subtitle, track('s2'))
+  assert.deepEqual(foreign([ja, sdh, forcedEn]).subtitle, track('s1'))
+  // None in the subtitle language: the device's next language that has one.
+  assert.deepEqual(foreign([ja, fr], 'emby', ['deu', 'fra']).subtitle, track('s4'))
+  // None in any of them: Forced only (Emby: a forced track in a language of the viewer's, else none; Plex: the server's).
+  assert.deepEqual(foreign([ja, fr, forcedEn]).subtitle, track('s3'))
+  assert.deepEqual(foreign([ja, fr]).subtitle, off)
+  assert.deepEqual(foreign([ja, fr], 'plex').subtitle, auto)
+  // Audio in one of the device's languages: Forced only. The Audio language setting is a taste, not a language understood.
+  assert.deepEqual(foreign([ja, full], 'emby', ['eng', 'jpn']).subtitle, off)
+  assert.deepEqual(TrackSelection.preferred([ja, full], 'emby', 'jpn', 'foreign', 'eng', ['eng']).subtitle, track('s2'))
+  // A language the server doesn't know: Forced only.
+  assert.deepEqual(foreign([audio('a3', 'und', 'Unknown'), full]).subtitle, off)
+  // What will play decides: Plex's selected track over the default, the banner's pick over both.
+  assert.deepEqual(foreign([ja, enServed, full], 'plex').subtitle, auto)
+  const picked = foreign([ja, enServed, full], 'plex', ['eng'], 'a1')
+  assert.deepEqual([picked.subtitle, picked.audioID], [track('s2'), 'a1'])
+  // Emby and Jellyfin: the account's own track, when it isn't the file's default, is asked for by name.
+  assert.equal(foreign([ja, enServed, full], 'jellyfin').audioID, 'a2')
+  assert.equal(foreign([ja, full], 'jellyfin').audioID, null)
+  assert.equal(foreign([ja, enServed, full], 'plex').audioID, null)
+  // Also when the Audio language setting finds no track of its own.
+  assert.equal(TrackSelection.preferred([ja, enServed, full], 'jellyfin', 'fre', 'foreign', 'eng', ['eng']).audioID, 'a2')
+  // On too: the device's next language before any other full track.
+  assert.deepEqual(TrackSelection.preferred([en, fr, full], 'emby', null, 'on', 'deu', ['deu', 'eng']).subtitle, track('s2'))
+  // Forced only looks through every device language, in order; captions still win over any mode.
+  const forcedFr = sub('s5', 'fre', 'French (Forced)', false, true)
+  assert.deepEqual(TrackSelection.preferred([en, forcedFr], 'emby', null, 'forced', 'spa', ['deu', 'fra']).subtitle, track('s5'))
+  assert.deepEqual(foreign([en, sdh, full], 'emby', ['eng'], null, true).subtitle, track('s1'))
 })
 
 test('bibliographic and terminology codes match', () => {
@@ -191,7 +235,7 @@ test('captions turn subtitles on, SDH first', () => {
   const sdh = MediaTrack.make({ id: '5', kind: 'subtitle', language: 'eng', title: 'English (SDH SUBRIP)' })
   const flagged = MediaTrack.make({ id: '6', kind: 'subtitle', language: 'eng', title: 'English CC', isHearingImpaired: true })
   const cc = (t: MediaTrack[], server: 'plex' | 'emby', mode: string, captions: boolean) =>
-    TrackSelection.preferred(t, server, null, mode, 'eng', null, captions).subtitle
+    TrackSelection.preferred(t, server, null, mode, 'eng', [], captions).subtitle
   assert.deepEqual(cc([...tracks, sdh, flagged], 'emby', 'off', true), track('5'))
   assert.deepEqual(cc([...tracks, sdh, flagged], 'plex', 'forced', true), track('5'))
   assert.deepEqual(cc([...tracks, flagged], 'emby', 'off', true), track('6'))
@@ -214,7 +258,7 @@ test('audio skips commentary and takes descriptions when asked', () => {
     audio('5', 'spa', 'Spanish (DVS)'),
   ]
   const spoken = (t: MediaTrack[], lang: string | null, description = false) =>
-    TrackSelection.preferred(t, 'plex', lang, 'off', 'eng', null, false, description).audioID
+    TrackSelection.preferred(t, 'plex', lang, 'off', 'eng', [], false, description).audioID
   assert.equal(spoken(a, 'eng'), '2')
   assert.equal(spoken(a, 'spa'), '4')
   const twoMain = [audio('8', 'eng', 'English (AAC Stereo)'), { ...audio('9', 'eng', 'English (AC3 5.1)'), isDefault: true }]

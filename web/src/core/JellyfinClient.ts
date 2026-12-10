@@ -480,7 +480,10 @@ export class JellyfinClient extends MediaServer {
   /** Audio/subtitle streams of the item's first MediaSource (same DTO on Emby and Jellyfin); id = the stream Index. */
   async tracks(item: MediaItem): Promise<MediaTrack[]> {
     const sources = await HTTP.json(this.request(`/Users/${this.userID}/Items/${item.id}`, { Fields: 'MediaStreams' }), o =>
-      objectsOrNull(asObject(o), 'MediaSources')?.map(s => ({ Id: stringOrNull(s, 'Id'), MediaStreams: objectsOrNull(s, 'MediaStreams')?.map(stream) ?? null })) ?? null)
+      objectsOrNull(asObject(o), 'MediaSources')?.map(s => ({
+        Id: stringOrNull(s, 'Id'), MediaStreams: objectsOrNull(s, 'MediaStreams')?.map(stream) ?? null,
+        DefaultAudioStreamIndex: intOrNull(s, 'DefaultAudioStreamIndex'),   // the audio the server plays for this account
+      })) ?? null)
     const first = sources?.[0]
     if (first?.Id != null) this.sourceIDs.set(item.id, first.Id)
     this.textSubtitles.set(item.id, new Set((first?.MediaStreams ?? []).filter(s => s.Type === 'Subtitle' && s.IsTextSubtitleStream === true).map(s => s.Index)))
@@ -491,6 +494,7 @@ export class JellyfinClient extends MediaServer {
       out.push(MediaTrack.make({
         id: `${s.Index}`, kind, language: s.Language, title: s.DisplayTitle ?? s.Title ?? s.DisplayLanguage ?? s.Codec ?? '',
         isDefault: s.IsDefault ?? false, isForced: s.IsForced ?? false, isHearingImpaired: s.IsHearingImpaired ?? false,
+        isSelected: kind === 'audio' && first?.DefaultAudioStreamIndex != null && s.Index === first.DefaultAudioStreamIndex,
       }))
     }
     return out

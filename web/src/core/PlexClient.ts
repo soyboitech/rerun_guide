@@ -480,11 +480,14 @@ interface Stream {
   readonly forced: boolean | null
   /** Plex's "SDH" flag on a subtitle. */
   readonly hearingImpaired: boolean | null
+  /** The stream Plex plays for this account when nothing is asked. */
+  readonly selected: boolean | null
 }
 const stream = (o: JSONObject): Stream => ({
   id: getInt(o, 'id'), streamType: getInt(o, 'streamType'), codec: stringOrNull(o, 'codec'), language: stringOrNull(o, 'language'),
   languageCode: stringOrNull(o, 'languageCode'), title: stringOrNull(o, 'title'), displayTitle: stringOrNull(o, 'displayTitle'),
   default: boolOrNull(o, 'default'), forced: boolOrNull(o, 'forced'), hearingImpaired: boolOrNull(o, 'hearingImpaired'),
+  selected: boolOrNull(o, 'selected'),
 })
 interface Part {
   readonly id: number
@@ -753,7 +756,7 @@ export class PlexClient extends MediaServer {
       }
       out.push(MediaTrack.make({
         id: `${s.id}`, kind, language: s.languageCode, title, isDefault: s.default ?? false, isForced: s.forced ?? false,
-        isHearingImpaired: s.hearingImpaired ?? false,
+        isHearingImpaired: s.hearingImpaired ?? false, isSelected: s.selected ?? false,
       }))
     }
     return out

@@ -152,7 +152,7 @@ Object.defineProperty(AppModel.prototype, 'settingsRows', {
     const service = this.server != null ? ServerKind.displayName(this.server.kind) : 'your server'
     const fmt = new Intl.NumberFormat()
     const saver = s.screensaver === 'logo' ? 'Bouncing logo' : s.screensaver === 'soyboi' ? 'Bouncing Soyboi' : 'Storefront wall'
-    const subs = s.subtitleMode === 'off' ? 'Off' : s.subtitleMode === 'on' ? 'On' : 'Forced only'
+    const subs = s.subtitleMode === 'off' ? 'Off' : s.subtitleMode === 'on' ? 'On' : s.subtitleMode === 'foreign' ? 'Foreign language' : 'Forced only'
     const Row = (key: SettingsRow.Key, label: string, value = '', desc = '') => new SettingsRow(key, label, value, desc)
     return [
       SettingsRow.head('Appearance'),
@@ -171,8 +171,9 @@ Object.defineProperty(AppModel.prototype, 'settingsRows', {
       Row('autoOff', 'Auto off', s.autoOff ? 'After 4 hours' : 'Off', 'Pauses the program after 4 hours without a button press, the way a TV turns itself off, so a stream isn’t left running all night. A one-minute warning comes first.'),
       Row('quality', 'Streaming quality', s.maxBitrateKbps === 0 ? 'Original' : `${Math.trunc(s.maxBitrateKbps / 1000)} Mbps`, 'Caps the stream the server sends. Lower it for remote servers or a slow connection.'),
       Row('audio', 'Audio language', MediaTrack.languageName(s.audioLanguage) ?? 'Default', 'Picks this language’s audio track when a program has one. Otherwise the server’s default plays. Takes effect on the next program.'),
-      Row('subs', 'Subtitles', subs, 'On shows subtitles for every program that has them, in the language below. Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Off hides them all.'),
-      Row('subLang', 'Subtitle language', MediaTrack.languageName(s.subtitleLanguage) ?? `Device language (${MediaTrack.languageName(AppModel.deviceLanguage) ?? 'English'})`, 'Which subtitles to show when they’re on. If a program doesn’t have this language, the first full subtitle track plays instead.'),
+      Row('subs', 'Subtitles', subs, 'Forced only shows just the foreign-dialogue subtitles a program marks as needed, like broadcast TV. Foreign language adds full subtitles when the audio is not in a language of yours. On shows them for every program that has them, in the language below. Off hides them all.' +
+        (this.server?.kind === 'plex' ? ' On Plex, subtitles become part of the picture, so those programs take longer to start.' : '')),
+      Row('subLang', 'Subtitle language', MediaTrack.languageName(s.subtitleLanguage) ?? `Device language (${MediaTrack.languageName(AppModel.deviceLanguage) ?? 'English'})`, `Which subtitles to show when they’re on. A program without this language gets them in this ${Platform.device}’s language if it has that. Under On, with neither, its first full subtitle track plays.`),
       SettingsRow.head('Profiles'),
       Row('profile', 'Who’s watching', p.name, 'Each profile keeps its own lineup of channels.'),
       SettingsRow.head('Library'),
@@ -209,7 +210,7 @@ AppModel.prototype.pressSettings = function (this: AppModel, cmd: RemoteCommand)
       this.rebuildServer()
       break
     case 'audio': this.updateSettings(it => ({ ...it, audioLanguage: nextIn([null, ...AppModel.languages], it.audioLanguage) })); break
-    case 'subs': this.updateSettings(it => ({ ...it, subtitleMode: nextIn(['forced', 'on', 'off'], it.subtitleMode) })); break
+    case 'subs': this.updateSettings(it => ({ ...it, subtitleMode: nextIn(['forced', 'foreign', 'on', 'off'], it.subtitleMode) })); break
     case 'subLang': this.updateSettings(it => ({ ...it, subtitleLanguage: nextIn([null, ...AppModel.languages], it.subtitleLanguage) })); break
     case 'profile': {
       const i = Math.max(0, this.persisted.profiles.findIndex(p => p.id === this.persisted.currentProfileID))

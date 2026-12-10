@@ -137,7 +137,8 @@ export interface Settings {
   readonly stationIdents: boolean
   /** Attract mode: after this many minutes idle on the drifting guide the screen becomes a slow storefront wall; 0 = off. */
   readonly attractMinutes: number
-  /** Subtitles by default: "off" (none), "forced" (only the program's forced track), "on". */
+  /** Subtitles by default: "off" (none), "forced" (only the program's forced track), "foreign" (full subtitles while
+   *  the audio is in a language the viewer doesn't speak, else as "forced"), "on". */
   readonly subtitleMode: string
   /** Which language to show when subtitles are on; null = the device language, else the first subtitle track. */
   readonly subtitleLanguage: string | null
@@ -407,7 +408,8 @@ export function Playback(channelID: string, mode: Playback.Mode, programStart: I
 }
 export namespace Playback {
   export type Mode = 'live' | 'start'
-  export interface TrackOverride { readonly itemID: string; readonly selection: TrackSelection }
+  /** `subtitleSet`: the subtitle was set here (a Subtitles row, or the fallback's Off), so an Audio pick leaves it alone. */
+  export interface TrackOverride { readonly itemID: string; readonly selection: TrackSelection; readonly subtitleSet?: boolean }
 }
 
 export interface Toast {
@@ -1124,12 +1126,19 @@ export class AppModel {
   trackSelection(tracks: readonly MediaTrack[], itemID: string): TrackSelection {
     const o = this.playback?.tracks
     if (o != null && o.itemID === itemID) return o.selection
+    return this.settingsTracks(tracks)
+  }
+
+  /** What the Settings choose for `tracks`; `pickedAudio`: with the audio the viewer picked in the banner. The device's
+   *  languages are its one menu language: what `navigator.languages` holds on LG and Samsung is unknown, and a desktop
+   *  Chromium adds English after any other, which would count English as understood. */
+  settingsTracks(tracks: readonly MediaTrack[], pickedAudio: string | null = null): TrackSelection {
     const s = this.settings
     // ponytail: the TV's own closed caption and audio description settings are not read (`captions` and
     // `audioDescription` stay false), so Settings' Subtitles alone decides. Read webOS's and Tizen's accessibility
     // settings here if viewers ask.
     return TrackSelection.preferred(tracks, this.server?.kind ?? null, s.audioLanguage, s.subtitleMode,
-      s.subtitleLanguage ?? AppModel.deviceLanguage, AppModel.deviceLanguage)
+      s.subtitleLanguage ?? AppModel.deviceLanguage, [AppModel.deviceLanguage], false, false, pickedAudio)
   }
 
   get lastChannel(): Channel | null {

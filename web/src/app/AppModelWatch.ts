@@ -600,6 +600,7 @@ AppModel.prototype.trackChoices = function (this: AppModel, kind: MediaTrack.Kin
   const tracks = this.playbackTracks.filter(t => t.kind === kind), sel = this.trackSelection(this.playbackTracks, item.id)
   if (kind === 'audio') {
     let on = tracks.findIndex(t => t.id === sel.audioID)
+    if (on < 0) on = tracks.findIndex(t => t.isSelected === true)
     if (on < 0) on = Math.max(0, tracks.findIndex(t => t.isDefault === true))
     return tracks.map((t, i) => new TrackChoice(AppModel.trackName(t, tracks), i === on, s => s.copy({ audioID: t.id })))
   }
@@ -636,14 +637,25 @@ AppModel.prototype.pressTrackMenu = function (this: AppModel, cmd: RemoteCommand
 }
 
 /** Per-program override from the banner: the player reloads at the current position with the new tracks. The override
- *  holds for that program only (`itemID`, null = the one on now). */
+ *  holds for that program only (`itemID`, null = the one on now). A subtitle set here (a Subtitles row, or the
+ *  fallback's Off) sets `subtitleSet`. Until then an Audio pick takes the subtitle the Settings give for the audio just
+ *  picked (Foreign language: the dub turns them off, the original on again). On Plex, where the Settings' answer would
+ *  be the film's selected subtitle, that is the track being left (or one the account chose for itself), so it is Off
+ *  instead. */
 function setTracks(m: AppModel, itemID: string | null, change: (s: TrackSelection) => TrackSelection) {
   const pb = m.playback
   if (pb == null) return
   const id = itemID ?? m.watchInfo()?.slot.item.id
   if (id == null) return
-  const old = m.trackSelection(m.playbackTracks, id), next = change(old)
-  m.playback = { ...pb, tracks: { itemID: id, selection: next } }
+  const old = m.trackSelection(m.playbackTracks, id)
+  let next = change(old), set = pb.tracks?.itemID === id && pb.tracks.subtitleSet === true
+  if (!TrackSelection.sameSubtitle(next.subtitle, old.subtitle)) set = true
+  else if (next.audioID !== old.audioID && !set) {
+    let sub = m.settingsTracks(m.playbackTracks, next.audioID).subtitle
+    if (m.server?.kind === 'plex' && sub.kind === 'auto' && old.subtitle.kind === 'track') sub = TrackSelection.Subtitle.off
+    next = next.copy({ subtitle: sub })
+  }
+  m.playback = { ...pb, tracks: { itemID: id, selection: next, subtitleSet: set } }
   // Web: a subtitle the app draws, or none, is the same stream on Jellyfin/Emby (subtitle -1), so only an audio change or a
   // burned-in subtitle (before or after) reloads it; the drawn one just switches over the picture.
   const burns = (s: TrackSelection) => s.subtitle.kind === 'track' && m.server?.drawnSubtitleURL(id, s.subtitle.id) == null

@@ -584,6 +584,9 @@ export interface MediaTrack {
   /** SDH (subtitles for the deaf and hard of hearing): the server's flag, or "SDH" as a word in a subtitle's title
    *  (`MediaTrack.make`). */
   readonly isHearingImpaired?: boolean
+  /** The one the server plays for this account when nothing is asked: Plex's selected stream, Emby and Jellyfin's
+   *  default audio for the account (`DefaultAudioStreamIndex`), which need not be the file's default. */
+  readonly isSelected?: boolean
 }
 
 // ISO 639-2/T code, 639-1 code, English name. Java names languages in the device's language; Intl.DisplayNames would
@@ -676,6 +679,10 @@ export class TrackSelection {
 
   get isDefault(): boolean { return this.audioID == null && this.subtitle.kind === 'auto' }
 
+  static sameSubtitle(a: TrackSelection.Subtitle, b: TrackSelection.Subtitle): boolean {
+    return a.kind === b.kind && (a.kind !== 'track' || a.id === (b as { readonly id: string }).id)
+  }
+
   /** {"audioID": "2", "subtitle": "auto" | "off" | {"track": "5"}}. */
   toJson(): JSONObject {
     const s = this.subtitle
@@ -691,50 +698,77 @@ export class TrackSelection {
   }
 
   /**
-   * The Settings preferences matched against an item's tracks. `subtitleMode` "off" / "on" / anything else = "Forced
-   * only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice), Emby/Jellyfin get
-   * the forced track asked for by index, or none, so the server account's subtitle preference never decides. A forced
-   * track counts only in `subtitleLanguage`, else `deviceLanguage`, else the language of the audio that will play
-   * (picked, else the item's default); a foreign forced track is never shown. `captions` (the device's closed
-   * captions are always on) makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without subtitle
-   * tracks = server default.
-   * Audio in `audioLanguage` is a main track, the server's default first, never a commentary or a description; none
-   * = server default. `audioDescription` (the device asks for audio descriptions) takes a description track first, in
-   * `audioLanguage` or else the language of the item's default track.
+   * The Settings preferences matched against an item's tracks. `subtitleMode` "off" / "on" / "foreign" / anything else
+   * = "Forced only": Plex leaves that to the server (an explicit Plex pick changes the account-wide choice),
+   * Emby/Jellyfin get the forced track asked for by index, or none, so the server account's subtitle preference never
+   * decides. A forced track counts only in `subtitleLanguage`, else one of `deviceLanguages` in their order, else the
+   * language of the audio that will play; a foreign forced track is never shown. "foreign" is "on" while the audio
+   * that will play is in a known language that is neither `subtitleLanguage` nor one of `deviceLanguages`
+   * (`audioLanguage` is a taste, not a language understood), with a full track in the first of those languages that
+   * has one, the one not for the hard of hearing first; with none, or with audio the viewer understands, it is Forced
+   * only. The audio that will play: `pickedAudio` (the banner's), else the one picked below, else the one the server
+   * plays for this account (`isSelected`), else the default, else the first. `captions` (the device's closed captions
+   * are always on) makes any mode "on", with an SDH track first in `subtitleLanguage`. "on" without subtitle tracks =
+   * server default.
+   * Audio: `pickedAudio`; else in `audioLanguage` a main track, the server's default first, never a commentary or a
+   * description; with none of those, on Emby/Jellyfin the account's own track when it isn't the file's default (a file played
+   * directly would play its default, whatever the account chose); none = server default. `audioDescription` (the
+   * device asks for audio descriptions) takes a description track first, in `audioLanguage` or else the language of
+   * the track the server plays.
    */
   static preferred(tracks: readonly MediaTrack[], server: ServerKind | null, audioLanguage: string | null,
-                   subtitleMode: string, subtitleLanguage: string, deviceLanguage: string | null = null,
-                   captions = false, audioDescription = false): TrackSelection {
+                   subtitleMode: string, subtitleLanguage: string, deviceLanguages: readonly string[] = [],
+                   captions = false, audioDescription = false, pickedAudio: string | null = null): TrackSelection {
     const audio = tracks.filter(t => t.kind === 'audio')
-    const spoken = audio.filter(t => MediaTrack.sameLanguage(t.language, audioLanguage ?? (audio.find(a => a.isDefault) ?? audio[0])?.language))
+    const served = audio.find(t => t.isSelected === true) ?? audio.find(t => t.isDefault === true) ?? audio[0]
+    const spoken = audio.filter(t => MediaTrack.sameLanguage(t.language, audioLanguage ?? served?.language))
     const described = audioDescription ? spoken.find(t => MediaTrack.isDescription(t)) : undefined
+    const embyLike = server === 'emby' || server === 'jellyfin'
     let audioID: string | null = null
-    if (described != null) audioID = described.id
+    if (pickedAudio != null) audioID = pickedAudio
+    else if (described != null) audioID = described.id
     else if (audioLanguage != null) {
       const main = spoken.filter(t => !MediaTrack.isCommentary(t) && !MediaTrack.isDescription(t))
       audioID = (main.find(t => t.isDefault) ?? main[0])?.id ?? null
     }
+    if (audioID == null && embyLike && served?.isSelected === true && served.isDefault !== true) audioID = served.id
+    const playing = audio.find(t => t.id === audioID) ?? served
     const subs = tracks.filter(t => t.kind === 'subtitle')
-    const mode = captions ? 'on' : subtitleMode
+    const languages = [subtitleLanguage, ...deviceLanguages]
+    const heard = playing?.language
+    const understood = heard == null || MediaTrack.terminology(heard) == null || languages.some(l => MediaTrack.sameLanguage(l, heard))
+    const forcedOnly = (): TrackSelection.Subtitle => {
+      if (!embyLike) return TrackSelection.Subtitle.auto
+      const forced = subs.filter(t => t.isForced)
+      for (const lang of [...languages, heard]) {
+        const pick = forced.find(t => MediaTrack.sameLanguage(t.language, lang))
+        if (pick) return TrackSelection.Subtitle.track(pick.id)
+      }
+      return TrackSelection.Subtitle.off
+    }
+    const mode = captions ? 'on' : subtitleMode === 'foreign' && understood ? 'forced' : subtitleMode
     let subtitle: TrackSelection.Subtitle
     if (mode === 'off') subtitle = TrackSelection.Subtitle.off
     else if (mode === 'on') {
-      // The chosen language if the program has it (its SDH track first for captions), else any full subtitle track;
-      // forced-only tracks last.
-      const full = subs.filter(t => MediaTrack.sameLanguage(t.language, subtitleLanguage) && !t.isForced)
-      const pick = (captions ? full.find(t => t.isHearingImpaired) : undefined) ?? full[0] ?? subs.find(t => !t.isForced) ?? subs[0]
-      subtitle = pick ? TrackSelection.Subtitle.track(pick.id) : TrackSelection.Subtitle.auto
-    } else if (server !== 'emby' && server !== 'jellyfin') subtitle = TrackSelection.Subtitle.auto
-    else {
-      const forced = subs.filter(t => t.isForced)
-      const playing = audio.find(t => t.id === audioID) ?? audio.find(t => t.isDefault) ?? audio[0]
+      // The chosen language if the program has it (its SDH track first for captions), else the device's next language that
+      // it has, else any full subtitle track; forced-only tracks last.
       let pick: MediaTrack | undefined
-      for (const lang of [subtitleLanguage, deviceLanguage, playing?.language]) {
-        pick = forced.find(t => MediaTrack.sameLanguage(t.language, lang))
+      for (const lang of languages) {
+        const full = subs.filter(t => MediaTrack.sameLanguage(t.language, lang) && !t.isForced)
+        pick = (captions ? full.find(t => t.isHearingImpaired) : undefined) ?? full[0]
         if (pick) break
       }
-      subtitle = pick ? TrackSelection.Subtitle.track(pick.id) : TrackSelection.Subtitle.off
-    }
+      pick = pick ?? subs.find(t => !t.isForced) ?? subs[0]
+      subtitle = pick ? TrackSelection.Subtitle.track(pick.id) : TrackSelection.Subtitle.auto
+    } else if (mode === 'foreign') {
+      let pick: MediaTrack | undefined
+      for (const lang of languages) {
+        const full = subs.filter(t => MediaTrack.sameLanguage(t.language, lang) && !t.isForced)
+        pick = full.find(t => !t.isHearingImpaired) ?? full[0]
+        if (pick) break
+      }
+      subtitle = pick ? TrackSelection.Subtitle.track(pick.id) : forcedOnly()   // none in a language of the viewer's: Forced only
+    } else subtitle = forcedOnly()
     return new TrackSelection(audioID, subtitle)
   }
 
