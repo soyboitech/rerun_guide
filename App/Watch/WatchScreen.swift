@@ -1161,19 +1161,32 @@ private struct Banner: View {
                             .overlay(alignment: .topLeading) { trackList(over: i) }
                     }
                 } else {
-                    Text("Tonight on \(d.name)".uppercased()).font(t.body(20, weight: .semibold)).tracking(em: 0.14, size: 20).foregroundStyle(t.dim).fixedSize()
-                    ForEach(Array(d.tonight.enumerated()), id: \.offset) { _, x in
-                        HStack(spacing: 10) {
-                            if x.isNow { Circle().fill(t.accent).frame(width: 8, height: 8) }
-                            Text(x.time).font(t.body(22, weight: .semibold)).foregroundStyle(t.accent).fixedSize()
-                            Text(x.title).font(t.body(24)).foregroundStyle(t.ink).lineLimit(1).truncationMode(.tail)
+                    // The first of `StripTry.all` that fits (ViewThatFits measures ideal widths, and a cut title's is
+                    // 48, a letter or two). So a full row is cut from its end, never ends on a sliver of a title or a
+                    // time alone, and names the next program while it can.
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(StripTry.all(d.tonight.count), id: \.self) { s in
+                            HStack(spacing: 14) {
+                                Text("Tonight on \(d.name)".uppercased()).font(t.body(20, weight: .semibold)).tracking(em: 0.14, size: 20).foregroundStyle(t.dim).fixedSize()
+                                ForEach(0..<s.shown, id: \.self) { i in
+                                    let x = d.tonight[i]
+                                    HStack(spacing: 10) {
+                                        if x.isNow { Circle().fill(t.accent).frame(width: 8, height: 8) }
+                                        Text(x.time).font(t.body(22, weight: .semibold)).foregroundStyle(t.accent).fixedSize()
+                                        Text(x.title).font(t.body(24)).foregroundStyle(t.ink).lineLimit(1).truncationMode(.tail)
+                                            .frame(minWidth: i > s.whole ? 48 : nil, idealWidth: i >= s.whole ? 48 : nil, alignment: .leading)
+                                    }
+                                    .padding(.vertical, 8).padding(.horizontal, x.isNow ? 18 : 0)
+                                    .background(x.isNow ? t.panel2 : .clear, in: Capsule())
+                                    .layoutPriority(Double(s.shown - i))   // ahead of the entries after it, so the cut falls on the last ones
+                                }
+                            }
                         }
-                        .padding(.vertical, 8).padding(.horizontal, x.isNow ? 18 : 0)
-                        .background(x.isNow ? t.panel2 : .clear, in: Capsule())
                     }
                 }
             }
-            .frame(minHeight: 52).padding(.top, 18)
+            // Full width for both of SwiftUI's layout passes (the second got only the width the first reported, and cut titles).
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.top, 18)
         }
         .padding(.horizontal, 8).padding(.bottom, 4)   // 80 from the sides and 60 from the bottom (the pause bar's rows sit on the title and progress rows)
         .background { Color.clear.contentShape(Rectangle()) }   // a tap between the rows is still the banner's (`plainTap`)
@@ -1228,17 +1241,25 @@ private struct Banner: View {
                             .font(t.heading(24, weight: .bold)).tracking(em: 0.04, size: 24).foregroundStyle(t.dim).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        HStack(spacing: 24) {
-                            Text("Tonight on \(d.name)".uppercased()).foregroundStyle(t.dim).fixedSize()
-                            ForEach(Array(d.tonight.enumerated()), id: \.offset) { _, x in
-                                HStack(spacing: 10) {
-                                    Text(x.time).foregroundStyle(t.accent).fixedSize()
-                                    Text(x.title.uppercased()).foregroundStyle(t.ink).lineLimit(1)
+                        ViewThatFits(in: .horizontal) {   // as in Late Show
+                            ForEach(StripTry.all(d.tonight.count), id: \.self) { s in
+                                HStack(spacing: 24) {
+                                    Text("Tonight on \(d.name)".uppercased()).foregroundStyle(t.dim).fixedSize()
+                                    ForEach(0..<s.shown, id: \.self) { i in
+                                        let x = d.tonight[i]
+                                        HStack(spacing: 10) {
+                                            Text(x.time).foregroundStyle(t.accent).fixedSize()
+                                            Text(x.title.uppercased()).foregroundStyle(t.ink).lineLimit(1)
+                                                .frame(minWidth: i > s.whole ? 40 : nil, idealWidth: i >= s.whole ? 40 : nil, alignment: .leading)
+                                        }
+                                        .padding(.vertical, 5).padding(.horizontal, x.isNow ? 12 : 0).background(x.isNow ? t.panel2 : .clear)
+                                        .layoutPriority(Double(s.shown - i))
+                                    }
                                 }
-                                .padding(.vertical, 5).padding(.horizontal, x.isNow ? 12 : 0).background(x.isNow ? t.panel2 : .clear)
                             }
                         }
                         .font(t.body(22, weight: .semibold)).tracking(em: 0.04, size: 22)
+                        .frame(maxWidth: .infinity, alignment: .leading)   // full width for both layout passes, as in Late Show
                     }
                 }
                 .frame(minHeight: 44)
@@ -1248,6 +1269,19 @@ private struct Banner: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(t.ink)
+    }
+}
+
+/// A "Tonight on" strip to try: its first `shown` entries, the first `whole` of them whole and the rest cut to what is
+/// left, with room for a letter or two of each title.
+private struct StripTry: Hashable {
+    let shown, whole: Int
+    /// Best first: all the entries, then one fewer, down to none, each with its last entry whole and then cut. Before the
+    /// program on now alone come the first two both cut, so the next program is named while it can be.
+    static func all(_ n: Int) -> [StripTry] {
+        stride(from: n, to: 0, by: -1).flatMap { k in
+            [StripTry(shown: k, whole: k), StripTry(shown: k, whole: k - 1)] + (k == 2 ? [StripTry(shown: 2, whole: 0)] : [])
+        } + [StripTry(shown: 0, whole: 0)]
     }
 }
 
