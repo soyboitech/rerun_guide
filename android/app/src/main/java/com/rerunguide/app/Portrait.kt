@@ -112,7 +112,7 @@ fun PortraitRoot() {
         if (!sheet) PortraitToast(Modifier.align(Alignment.BottomCenter), bottom = if (watching) 24.dp else 100.dp)
         // Midnight Movie's screen lines and vignette over everything but playback.
         if (t.id == ThemeID.MIDNIGHT && model.settings.crtLines && !watching) Box(Modifier.fillMaxSize().crt(0.09f, 0.62f to 0.38f))
-        if (o != null && sheet) { PortraitSheet(o); PortraitToast(Modifier.align(Alignment.BottomCenter), bottom = 24.dp) }
+        if (o != null && sheet) { PortraitSheet(o); PortraitToast(Modifier.align(Alignment.BottomCenter), bottom = 24.dp, onSheet = true) }
     }
 }
 
@@ -165,17 +165,18 @@ internal val Theme.pGroup: Shape get() = if (id == ThemeID.MIDNIGHT) RectangleSh
 internal val Theme.pCell: Shape get() = if (id == ThemeID.MIDNIGHT) RectangleShape else RoundedCornerShape(12.dp)
 
 /** A toast at the foot of the screen, or of a sheet while one is up (`PortraitSheet`): a sheet hides what is under it.
+ *  On a sheet ([onSheet]) it is drawn in the inverse colors, because a sheet's cards are `panel2` like the toast.
  *  ponytail: a toast still up when a sheet opens or closes is drawn, and spoken, once more in its new place. */
 @Composable
-private fun PortraitToast(modifier: Modifier, bottom: Dp) {
+private fun PortraitToast(modifier: Modifier, bottom: Dp, onSheet: Boolean = false) {
     val model = LocalModel.current
     val t = LocalTheme.current
     val toast = model.toast ?: return
-    PText(toast.message, t.pBody(15, FontWeight.SemiBold).copy(textAlign = TextAlign.Center), t.ink,
+    PText(toast.message, t.pBody(15, FontWeight.SemiBold).copy(textAlign = TextAlign.Center), if (onSheet) t.bg else t.ink,
         modifier.semantics { liveRegion = LiveRegionMode.Polite }   // TalkBack reads it as it appears
             .windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = bottom)
             .shadow(16.dp, RoundedCornerShape(if (t.id == ThemeID.MIDNIGHT) 0.dp else 16.dp))
-            .background(t.panel2, RoundedCornerShape(if (t.id == ThemeID.MIDNIGHT) 0.dp else 16.dp)).padding(horizontal = 18.dp, vertical = 12.dp))
+            .background(if (onSheet) t.ink else t.panel2, RoundedCornerShape(if (t.id == ThemeID.MIDNIGHT) 0.dp else 16.dp)).padding(horizontal = 18.dp, vertical = 12.dp))
 }
 
 // MARK: - Tab bar
