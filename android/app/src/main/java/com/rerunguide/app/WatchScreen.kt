@@ -1203,7 +1203,7 @@ private fun Late(d: BannerData, t: Theme, run: (Int) -> Unit) {
                 }
             } else {
                 val measurer = rememberTextMeasurer()
-                ShareRow(14.dp, d.tonight.map { measurer.measure(it.title, t.body(24), maxLines = 1).size.width }) {
+                ShareRow(14.dp, 48.dp, d.tonight.map { measurer.measure(it.title, t.body(24), maxLines = 1).size.width }) {
                     Txt("Tonight on ${d.name}".uppercase(), t.body(20, FontWeight.SemiBold).copy(color = t.dim, letterSpacing = 0.14.em))
                     d.tonight.forEach { x ->
                         Row(Modifier.background(if (x.isNow) t.panel2 else Color.Transparent, RoundedCornerShape(50))
@@ -1294,7 +1294,7 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
                 } else {
                     val strip = t.body(22, FontWeight.SemiBold).copy(letterSpacing = 0.04.em)
                     val measurer = rememberTextMeasurer()
-                    ShareRow(24.dp, d.tonight.map { measurer.measure(it.title.uppercase(), strip, maxLines = 1).size.width }) {
+                    ShareRow(24.dp, 40.dp, d.tonight.map { measurer.measure(it.title.uppercase(), strip, maxLines = 1).size.width }) {
                         Txt("Tonight on ${d.name}".uppercase(), strip.copy(color = t.dim))
                         d.tonight.forEach { x ->
                             Row(Modifier.background(if (x.isNow) t.panel2 else Color.Transparent)
@@ -1480,39 +1480,45 @@ private fun Bar(progress: Float, height: Float, radius: Float, track: Color, fil
     }
 }
 
-/** SwiftUI's HStack for the "Tonight on" strip, as tvOS runs it. Each pass gives the first child (the fixedSize kicker)
- *  its full width, then the others, least flexible first (`flex`: the title's width; ties keep their order), an equal
- *  share of what is left. The row is measured with the full width, then laid out again with only the width it reported
- *  and centred in it. So a "now" pill whose title is no longer than a later one's, but which carries its own padding,
- *  gets less than it needs on the second pass: it truncates and the row sits a few points right, as on the Apple TV
- *  ("Reunion Week…" beside "The Last Payphone"). */
+/** SwiftUI's HStack for the "Tonight on" strip, as the Apple apps lay it out: the first of [stripTries] that fits,
+ *  counting each whole entry at its full width and each cut one at its width without its title (`flex`: the titles'
+ *  widths) plus `minTitle`. The first child (the fixedSize kicker) keeps its full width. Then each entry takes all it
+ *  wants of what is left once the ones after it keep their width without their title, and those after the first cut
+ *  one `minTitle` too. So a full row is cut from its end, never ends on a sliver of a title or a time alone, names the
+ *  next program while it can, and squeezes no time (Txt would wrap it). One pass, placed from the leading edge. */
 @Composable
-private fun ShareRow(spacing: Dp, flex: List<Int>, content: @Composable () -> Unit) {
+private fun ShareRow(spacing: Dp, minTitle: Dp, flex: List<Int>, content: @Composable () -> Unit) {
     Layout(content) { ms, c ->
         if (ms.isEmpty()) return@Layout layout(c.minWidth, c.minHeight) {}
         val gap = spacing.roundToPx()
-        val first = ms[0].measure(Constraints(maxHeight = c.maxHeight))
-        val rest = ms.drop(1)
-        val want = rest.map { it.maxIntrinsicWidth(c.maxHeight) }
-        val order = rest.indices.sortedBy { flex.getOrElse(it) { 0 } }
-        fun alloc(proposal: Int): IntArray {
-            val a = IntArray(rest.size)
-            var left = (proposal - first.width - gap * rest.size).coerceAtLeast(0)
-            order.forEachIndexed { n, i -> a[i] = min(want[i], left / (rest.size - n)); left -= a[i] }
-            return a
+        val least = minTitle.roundToPx()
+        val es = ms.drop(1)
+        val want = es.map { it.maxIntrinsicWidth(c.maxHeight) }
+        val bare = want.mapIndexed { i, w -> w - flex.getOrElse(i) { 0 } }
+        val kicker = ms[0].measure(Constraints(maxHeight = c.maxHeight))
+        val room = if (c.hasBoundedWidth) c.maxWidth - kicker.width else Constraints.Infinity
+        val (shown, whole) = stripTries(es.size).firstOrNull { (k, w) ->
+            (0 until k).sumOf { i -> gap + if (i < w) want[i] else bare[i] + least } <= room
+        } ?: (0 to 0)
+        var left = room - gap * shown
+        val ps = listOf(kicker) + (0 until shown).map { i ->
+            val w = min(want[i], left - (i + 1 until shown).sumOf { j -> bare[j] + if (j > whole) least else 0 })
+            left -= w
+            es[i].measure(Constraints(maxWidth = w, maxHeight = c.maxHeight))
         }
-        val ideal = first.width + gap * rest.size + want.sum()
-        val reported = if (c.hasBoundedWidth) first.width + gap * rest.size + alloc(c.maxWidth).sum() else ideal
-        val second = alloc(reported)
-        val ps = listOf(first) + rest.mapIndexed { i, m -> m.measure(Constraints(maxWidth = second[i], maxHeight = c.maxHeight)) }
         val h = ps.maxOf { it.height }.coerceIn(c.minHeight, c.maxHeight)
-        val w = reported.coerceIn(c.minWidth, c.maxWidth)
-        layout(w, h) {
-            var x = (reported - (ps.sumOf { it.width } + gap * (ps.size - 1))) / 2
+        layout((ps.sumOf { it.width } + gap * (ps.size - 1)).coerceIn(c.minWidth, c.maxWidth), h) {
+            var x = 0
             ps.forEach { it.placeRelative(x, (h - it.height) / 2); x += it.width + gap }
         }
     }
 }
+
+/** The strips the "Tonight on" row tries, best first, as (entries shown, how many of them whole), as the Apple apps'
+ *  StripTry.all: all the entries, then one fewer, down to none, each with its last entry whole and then cut. Before the
+ *  program on now alone come the first two both cut, so the next program is named while it can be. */
+private fun stripTries(n: Int): List<Pair<Int, Int>> =
+    (n downTo 1).flatMap { k -> listOf(k to k, k to k - 1) + if (k == 2) listOf(2 to 0) else emptyList() } + (0 to 0)
 
 @Composable
 private fun Txt(text: String, style: TextStyle, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE) =
