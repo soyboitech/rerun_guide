@@ -42,8 +42,9 @@ struct GuideScreen: View {
             }
             if t.id == .midnight && model.settings.crtLines {
                 // Off tvOS the CRT overlay runs on past the stage into the window's margins (the stage isn't clipped); 600 covers
-                // them. Negative padding: it draws bigger without making the guide's layout bigger.
-                CRTOverlay(lines: 0.09, vignette: (0.62, 0.38)).frame(width: sw, height: 1080).padding(Platform.isTV ? 0 : -600)
+                // them. Negative padding inside the stage-sized frame: it draws bigger without making the guide's layout bigger
+                // (outside the frame it shrank the layout instead, and the lines stopped two thirds across and halfway down).
+                CRTOverlay(lines: 0.09, vignette: (0.62, 0.38)).padding(Platform.isTV ? 0 : -600).frame(width: sw, height: 1080)
             }
         }
         .frame(width: sw, height: 1080)
