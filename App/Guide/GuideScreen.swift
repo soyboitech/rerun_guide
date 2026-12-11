@@ -761,9 +761,14 @@ private struct GuideGrid: View {
                 .animation(held ? .glide : nil, value: raw)
         }
         .frame(width: width, height: height, alignment: .top)
+        // Runs on to the stage's right edge, 80 past the grid: a focused Late Show cell grows 4 % about its middle, so one
+        // that runs to the window's end would lose its rounded end and ▶ at the grid's edge. Top and bottom stay the grid's.
         .mask {
-            if t.mm { Color.black }
-            else { LinearGradient(stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+            Group {
+                if t.mm { Color.black }
+                else { LinearGradient(stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+            }
+            .padding(.trailing, -80)
         }
         .contentShape(Rectangle())   // taps only inside the viewport: the masked slack rows sit over the header and hint pills
         .at(80, t.mm ? 596 : 616, w: width, h: height)
