@@ -925,14 +925,17 @@ function GuideGrid(props: { now: Instant; ws: Instant; gf: ProgramKey }) {
     }
   }
   return (<>
-    {scrollBars && <ScrollBar view={height} content={loop} offset={0} thumb={bar} style={{ left: 80 + width + 12, top: mm ? 596 : 616, height }} />}
-    {/* Clicks only inside the viewport (the clip): the slack rows sit over the header and hint pills. */}
-    <div style={{ ...at(80, mm ? 596 : 616, width, height), overflow: 'hidden' }}>
+    {/* Clicks only inside the viewport (the clip): the slack rows sit over the header and hint pills. 80 wider than the
+        rows, to the stage's right edge (Swift's mask): a focused Late Show cell grows 4 % about its middle, so one that
+        runs to the window's end would lose its rounded end and ▶ at the rows' edge. */}
+    <div style={{ ...at(80, mm ? 596 : 616, width + 80, height), overflow: 'hidden' }}>
       <div ref={track} style={{ position: 'absolute', left: 0, top: 0, width, willChange: 'transform' }}>{rows}</div>
       {/* The rows fade into the background: the background color faded in over them (the CSS mask's picture, since the
           bottom fifth has nothing behind it but t.bg), without an offscreen mask every frame. */}
-      {!mm && <div style={{ ...at(0, 0, width, height), background: `linear-gradient(transparent 78%, ${t.bg})`, pointerEvents: 'none' }} />}
+      {!mm && <div style={{ ...at(0, 0, width + 80, height), background: `linear-gradient(transparent 78%, ${t.bg})`, pointerEvents: 'none' }} />}
     </div>
+    {/* Over the rows, and in Late Show clear of a focused cell's grown end (24 past the rows at most). */}
+    {scrollBars && <ScrollBar view={height} content={loop} offset={0} thumb={bar} style={{ left: 80 + width + (mm ? 12 : 36), top: mm ? 596 : 616, height }} />}
   </>)
 }
 
