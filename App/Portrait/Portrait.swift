@@ -48,18 +48,20 @@ struct PortraitRoot: View {
 }
 
 /// A toast at the foot of the screen, or of a sheet while one is up (`PortraitSheet`): a sheet hides what is under it.
+/// On a sheet it is drawn in the inverse colors, because a sheet's cards are `panel2` like the toast.
 /// ponytail: a toast still up when a sheet opens or closes is drawn, and spoken, once more in its new place.
 private struct PortraitToast: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var t
     let bottom: CGFloat
+    var onSheet = false
 
     var body: some View {
         ZStack {
             if let toast = model.toast {
-                Text(toast.message).font(t.pBody(15, .semibold, .subheadline)).foregroundStyle(t.ink).multilineTextAlignment(.center)
+                Text(toast.message).font(t.pBody(15, .semibold, .subheadline)).foregroundStyle(onSheet ? t.bg : t.ink).multilineTextAlignment(.center)
                     .padding(.vertical, 12).padding(.horizontal, 18)
-                    .background(RoundedRectangle(cornerRadius: t.id == .midnight ? 0 : 16).fill(t.panel2).shadow(color: .black.opacity(0.5), radius: 16, y: 8))
+                    .background(RoundedRectangle(cornerRadius: t.id == .midnight ? 0 : 16).fill(onSheet ? t.ink : t.panel2).shadow(color: .black.opacity(0.5), radius: 16, y: 8))
                     .padding(.horizontal, 16).padding(.bottom, bottom)
                     .transition(.opacity.combined(with: .offset(y: 10)))
                     .id(toast.n)
@@ -489,7 +491,7 @@ private struct PortraitSheet: View {
             }
             .accessibilityHidden(true)
         }
-        .overlay(alignment: .bottom) { if model.overlay != nil { PortraitToast(bottom: 24) } }
+        .overlay(alignment: .bottom) { if model.overlay != nil { PortraitToast(bottom: 24, onSheet: true) } }
         .presentationDetents([.height(min(height, 760)), .large])
         .presentationDragIndicator(.hidden)
         .presentationBackground(t.panel)
