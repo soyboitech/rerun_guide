@@ -1032,8 +1032,10 @@ private fun GuideGrid(now: Instant, ws: Instant, gf: ProgramKey) {
     val still = if (!held || cut) target else null   // paused, or a page: drawn at the target straight away
     val mask = !t.mm
     val px = LocalDensity.current.density
+    // 80 wider than the rows, to the stage's right edge (Swift's mask): a focused Late Show cell grows 4 % about its middle,
+    // so one that runs to the window's end would lose its rounded end and ▶ at the rows' edge.
     Box(
-        Modifier.at(80, if (t.mm) 596 else 616, width, height)
+        Modifier.at(80, if (t.mm) 596 else 616, width + 80, height)
             // Taps only inside the viewport (clip): the masked slack rows sit over the header and hint pills.
             .graphicsLayer { clip = true }
             .drawWithContent {
