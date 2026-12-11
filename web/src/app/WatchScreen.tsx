@@ -1094,7 +1094,7 @@ function Late({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: number) 
             <div style={kicker}>{`Tonight on ${d.name}`.toUpperCase()}</div>
             {d.tonight.map((x, i) => (
               <Row key={i} gap={10} style={{
-                alignItems: 'center', flex: '0 1 auto', minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', borderRadius: 999,
+                alignItems: 'center', ...entryFlex(x.isNow), minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', borderRadius: 999,
                 padding: `8px ${x.isNow ? 18 : 0}px`,
               }}>
                 {x.isNow && <div style={{ width: 8, height: 8, borderRadius: '50%', background: t.accent, flex: 'none' }} />}
@@ -1173,7 +1173,7 @@ function Midnight({ d, t, run, point }: { d: BannerData; t: Theme; run: (i: numb
               <ShareRow spacing={24}>
                 <div style={{ ...strip, color: t.dim, flex: 'none' }}>{`Tonight on ${d.name}`.toUpperCase()}</div>
                 {d.tonight.map((x, i) => (
-                  <Row key={i} gap={10} style={{ flex: '0 1 auto', minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', padding: `5px ${x.isNow ? 12 : 0}px` }}>
+                  <Row key={i} gap={10} style={{ ...entryFlex(x.isNow), minWidth: 0, background: x.isNow ? t.panel2 : 'transparent', padding: `5px ${x.isNow ? 12 : 0}px` }}>
                     <div style={{ ...strip, color: t.accent, flex: 'none' }}>{x.time}</div>
                     <div class="ellipsis" style={{ ...strip, color: t.ink, minWidth: 0 }}>{x.title.toUpperCase()}</div>
                   </Row>
@@ -1354,12 +1354,21 @@ function Bar({ progress, height, radius, track, fill, cue = 0, focused = false, 
   )
 }
 
-/** SwiftUI's HStack for the "Tonight on" strip, as tvOS runs it: the kicker (first child, `flex: none`) at its full
- *  width, the entries (`flex: 0 1 auto`) sharing what's left, each title cut with an ellipsis.
- *  ponytail: CSS flex shrinks the entries in proportion to their widths, not tvOS's equal shares least-flexible first, and
- *  skips its second-pass truncation quirk; measure the titles with a canvas if the difference shows. */
+/** SwiftUI's HStack for the "Tonight on" strip, as near as CSS flex gets: the kicker (first child, `flex: none`) at its
+ *  full width, then the entries (`entryFlex`), each title cut with an ellipsis: the one on now whole while the later
+ *  ones can give way, sharing what's left equally.
+ *  ponytail: the Apple and Android apps fill a full row in order instead (each entry whole before the next gets any,
+ *  except that the next program keeps its time and a letter or two; the first that does not fit is cut to what is
+ *  left, or left out with the rest when that holds less than its time and a letter or two), where CSS clips a later
+ *  entry squeezed past its time; measure the entries with a canvas if that shows. */
 function ShareRow({ spacing, children }: { spacing: number; children: ComponentChildren }) {
   return <Row gap={spacing} style={{ alignItems: 'center', minWidth: 0, maxWidth: '100%' }}>{children}</Row>
+}
+
+/** A strip entry's flex (`ShareRow`): the one on now at its own width, shrinking only once the later ones are gone; a
+ *  later one grown from 0 to at most its own width, and clipped rather than spilling past the row. */
+function entryFlex(isNow: boolean): JSX.CSSProperties {
+  return isNow ? { flex: '0 1 auto' } : { flex: '1 1 0', maxWidth: 'max-content', overflow: 'hidden' }
 }
 
 /** `.frame(height: h)` on one line of display type: an `h`-tall box with the text centred in it, overflowing unclipped
