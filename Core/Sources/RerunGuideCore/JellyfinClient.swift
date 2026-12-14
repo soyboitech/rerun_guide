@@ -366,8 +366,8 @@ public final class JellyfinClient: MediaServer, Sendable {
 
     /// POST /Sessions/Playing, …/Progress and …/Stopped, as both servers' own apps send them. Start and progress name the
     /// play session and the audio and subtitle that play: Jellyfin (up to 10.11) stores a report's two indices as the
-    /// account's choice for the item, a missing one included. The stop names no play session: Jellyfin would end its
-    /// transcode, and the app stops its own streams.
+    /// account's choice for the item, a missing one included, and it counts a play at the start. The stop names no play
+    /// session: Jellyfin would end its transcode, and the app stops its own streams.
     public func report(_ event: PlaybackReport, item: MediaItem, position: TimeInterval, session: String) async {
         var o: [String: Any] = ["ItemId": item.id, "PositionTicks": Int64(position * 10_000_000)]
         if let sid = sourceIDs.withLock({ $0[item.id] }) { o["MediaSourceId"] = sid }

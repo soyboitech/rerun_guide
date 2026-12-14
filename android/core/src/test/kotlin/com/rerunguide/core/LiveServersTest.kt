@@ -15,7 +15,8 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * The Plex and Emby clients against real servers. Skipped unless the env vars are set (README › Android, Google TV and Fire TV):
+ * The Plex and Emby clients against real servers. Skipped unless the env vars are set: PLEX_URL and PLEX_TOKEN, and
+ * EMBY_URL, EMBY_TOKEN and EMBY_USER_ID. Keep them in a file outside the repo:
  *   set -a; . path/to/test.env; set +a; ./gradlew :core:test --tests '*LiveServersTest*' --rerun -i
  * Prints a redacted summary (no tokens, no query strings), one `P|` line per check. LIVE_DUMP_DIR, when set, gets one
  * canonical line per item for a field-level diff.

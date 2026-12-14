@@ -4,7 +4,9 @@ import Foundation
 /// Jellyfin/Emby answer "who is JellyfinServer?" / "who is EmbyServer?" on 7359 with JSON {Address, Id, Name};
 /// Plex GDM answers "M-SEARCH * HTTP/1.1" on 32414 with an HTTP-style header block (Name, Port, Resource-Identifier).
 /// Never throws: no entitlement (sendto EPERM), no reply, or no network → []. BSD sockets on purpose: NWConnection
-/// cannot send to 255.255.255.255, and Jellyfin only answers the broadcast.
+/// cannot send to 255.255.255.255, and Jellyfin only answers the broadcast. On iPhone and iPad the broadcast needs the
+/// Multicast Networking entitlement, which Apple grants on request (developer.apple.com/contact/request/networking-multicast);
+/// until project.yml has it, the address screen there takes typed addresses only.
 public enum LocalDiscovery {
     public static func find(kind: ServerKind) async -> [PlexServer] {
         let port: UInt16, probe: String

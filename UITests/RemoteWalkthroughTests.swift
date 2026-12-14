@@ -1,7 +1,9 @@
 import XCTest
 
 /// Drives the app with the Siri Remote (XCUIRemote) and saves a screenshot after each step.
-/// Set SHOT_DIR in the test environment to a writable host directory; the simulator shares the host filesystem.
+/// Set SHOT_DIR in the test environment to a writable host directory; the simulator shares the host filesystem. From the
+/// command line, on a booted simulator: `TEST_RUNNER_SHOT_DIR=/tmp/shots xcodebuild test -project RerunGuide.xcodeproj
+/// -scheme RerunGuide -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation)' -only-testing:RerunGuideUITests`.
 /// Pre-seed the app's "persisted" defaults (demo server) before running so it opens on the guide.
 @MainActor
 final class RemoteWalkthroughTests: XCTestCase {

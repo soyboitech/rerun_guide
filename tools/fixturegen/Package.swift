@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// Writes android/core/src/test/resources/parity-fixture.json from the Swift Core (see README › Android, Google TV and Fire TV).
+// Writes android/core/src/test/resources/parity-fixture.json from the Swift Core (see README › Keeping the schedules the same).
 import PackageDescription
 let package = Package(
     name: "fixturegen",

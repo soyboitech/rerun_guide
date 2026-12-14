@@ -7,7 +7,7 @@ xcuserdata/
 *.xcodeproj/
 Design/
 
-# Secrets and signing material never belong here (the Play upload key lives outside the repo; see README).
+# Secrets and signing material never belong here (the Play upload key lives outside the repo).
 .env
 *.env
 *.jks
