@@ -148,11 +148,7 @@ fun AddressScreen() {
     val model = LocalModel.current
     val t = LocalTheme.current
     val n = model.foundServers.size
-    // At most three server rows fit above Continue; the window slides with focus so Continue never leaves the screen.
-    val cap = 3
-    val near = minOf(maxOf(model.focusIndex - 1, 0), maxOf(n - 1, 0))
-    val start = minOf(maxOf(near - 1, 0), maxOf(n - cap, 0))
-    val end = minOf(start + cap, n)
+    val shown = rowWindow(n, cap = 3, focus = model.focusIndex - 1)
     val account = model.foundServers.any { it.accessToken.isNotEmpty() }   // rows from the account, not ones found on the network
     val source = if (account) "On your ${model.serviceKind.displayName} account" else "Spotted on your network"
     FormScreen(model.serviceKind.displayName, "Which server?",
@@ -161,8 +157,8 @@ fun AddressScreen() {
             ValueText(model.typedAddress, "http://", model.focusIndex == 0, Modifier.weight(1f))
         }
         if (n > 0 || model.discovering) {
-            SectionLabel(if (n > cap) "$source · ${start + 1}–$end of $n" else source)
-            for (i in start until end) {
+            SectionLabel(if (shown.count() < n) "$source · ${shown.first + 1}–${shown.last + 1} of $n" else source)
+            for (i in shown) {
                 val s = model.foundServers[i]
                 val f = model.focusIndex == i + 1
                 FormRow(s.name, f, Modifier.tapSelects(model) { model.focusIndex = i + 1 }) {
@@ -265,10 +261,13 @@ fun LibrariesScreen() {
     val model = LocalModel.current
     val t = LocalTheme.current
     val n = model.librarySections.size
+    val shown = rowWindow(n, cap = if (n > 4) 3 else 4, focus = model.focusIndex)
     LaunchedEffect(Unit) { model.fetchLibraries() }
     FormScreen("Connected to ${model.server?.serverName ?: ""}", "What goes in the lineup?",
         "Pick the libraries Rerun Guide may schedule. You can change this in the Settings any time.") {
-        model.librarySections.forEachIndexed { i, s ->
+        if (shown.count() < n) SectionLabel("On this server · ${shown.first + 1}–${shown.last + 1} of $n")
+        for (i in shown) {
+            val s = model.librarySections[i]
             key(s.id) {
                 val f = model.focusIndex == i
                 val on = s.id in model.librarySelection
@@ -381,6 +380,13 @@ private fun Header(kicker: String?, title: String, sub: String?, width: Float = 
             t.heading(88).copy(color = t.ink, letterSpacing = t.tracking(t.headingTracking)))
         if (sub != null) Para(sub, t.body(32).copy(color = subColor ?: t.mute))
     }
+}
+
+/** The rows of an `n`-row list a FormScreen shows: at most `cap`, as many as fit above Continue and its error line. The
+ *  window slides with the focused row, so Continue never leaves the screen. */
+private fun rowWindow(n: Int, cap: Int, focus: Int): IntRange {
+    val start = minOf(maxOf(minOf(focus, n - 1) - 1, 0), maxOf(n - cap, 0))
+    return start until minOf(start + cap, n)
 }
 
 /** The "Sign in" template: header + a 1100-wide column of rows at (140, 450), gap 14. */
