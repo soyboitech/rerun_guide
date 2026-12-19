@@ -1,7 +1,7 @@
 /// <reference types="node" />
-// ParityTest.kt: the Swift Core's output for the demo library (parity-fixture.json, written by tools/fixturegen against
-// RerunGuideCore). The web port must agree value for value, so a channel airs the same thing at the same minute on an
-// Apple TV, a Google TV and an LG or Samsung TV.
+// ParityTest.kt: the Swift Core's output for the demo library (parity-fixture-1.2.json, written by tools/fixturegen
+// against the 1.2 RerunGuideCore). This port is frozen at 1.2: it must agree with that version value for value, while the
+// Apple and Android apps have moved on.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -15,8 +15,8 @@ import { Channel, ChannelDefinition, LibrarySection, MediaItem, PlayOrder, RuleC
 import { SpotRotation } from '../src/core/SpotRotation'
 import * as Time from '../src/core/Time'
 
-// Read in place, never copied. Same depth from test/ and .test-build/.
-const f = JSON.parse(readFileSync(new URL('../../android/core/src/test/resources/parity-fixture.json', import.meta.url), 'utf8'))
+// Same depth from test/ and .test-build/.
+const f = JSON.parse(readFileSync(new URL('../test/parity-fixture-1.2.json', import.meta.url), 'utf8'))
 process.env.TZ = f.timeZone   // npm test already runs in Los Angeles; this keeps a bare `node --test` honest
 const now: number = f.now
 

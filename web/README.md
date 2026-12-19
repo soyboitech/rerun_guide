@@ -8,7 +8,7 @@
 - `src/app/`: port of `android/app` (same file names; screens are `.tsx`). `Platform.ts` holds everything LG-, Samsung- or browser-specific.
 - `src/main.tsx`: `MainActivity.kt`: platform setup, the model, keys, lifecycle, the render loop.
 - `src/index.html`, `src/styles.css`: the page shell, `@font-face`, keyframes, shared classes.
-- `test/`: Node tests for the core (`npm test`), including the Swift parity check against `android/core/src/test/resources/parity-fixture.json` (read in place, never copied).
+- `test/`: Node tests for the core (`npm test`), including the Swift parity check against `test/parity-fixture-1.2.json`: this port is frozen at 1.2, so it keeps that version's file.
 - `platform/webos/`, `platform/tizen/`: `appinfo.json` / `config.xml` and icons.
 - `assets/scramble.gif`: channel 99 (see below). Fonts, the house spots and images are copied at build time from `App/` and `android/` so they exist once in the repo.
 - `build.mjs`: the build, the dev server and the test runner (the `npm run` scripts).

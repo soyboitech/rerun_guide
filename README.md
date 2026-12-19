@@ -101,7 +101,7 @@ See [web/README.md](web/README.md) and [roku/README.md](roku/README.md).
 
 ### Keeping the schedules the same
 
-The Swift code writes a file of finished schedules, and the tests of the other ports check theirs against it. After changing how `Core/` builds channels or schedules, write it again from the top folder:
+The Swift code writes a file of finished schedules, and the Android tests check theirs against it (the LG and Samsung app is frozen at 1.2 and keeps that version's file). After changing how `Core/` builds channels or schedules, write it again from the top folder:
 
 ```bash
 swift run --package-path tools/fixturegen fixturegen android/core/src/test/resources/parity-fixture.json

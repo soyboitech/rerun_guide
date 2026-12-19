@@ -71,7 +71,7 @@ const at = (iso: string) => Date.parse(iso) / 1000
 
 test('local days in Los Angeles: 23 and 25 hours across DST', () => {
   assert.equal(new Intl.DateTimeFormat().resolvedOptions().timeZone, 'America/Los_Angeles')
-  const fixtureNow = 1792897200   // parity-fixture.json "now": 2026-10-24 20:00 PDT
+  const fixtureNow = 1792897200   // parity-fixture-1.2.json "now": 2026-10-24 20:00 PDT
   const day = startOfDay(fixtureNow)
   assert.equal(day, at('2026-10-24T07:00:00Z'))
   assert.deepEqual(localYMD(day), { y: 2026, m: 10, d: 24 })

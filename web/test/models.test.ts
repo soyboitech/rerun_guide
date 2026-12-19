@@ -12,8 +12,8 @@ import {
 } from '../src/core/Models'
 import { HTTP, URLRequest, percentEncode, queryString } from '../src/core/MediaServer'
 
-// Read in place, never copied (README: android/core's ParityTest uses the same file). Same depth from test/ and .test-build/.
-const fixture = JSON.parse(readFileSync(new URL('../../android/core/src/test/resources/parity-fixture.json', import.meta.url), 'utf8'))
+// Same depth from test/ and .test-build/.
+const fixture = JSON.parse(readFileSync(new URL('../test/parity-fixture-1.2.json', import.meta.url), 'utf8'))
 
 test('FNV-1a matches the Swift fixture', () => {
   const cases: { s: string; h: string }[] = fixture.fnv1a
