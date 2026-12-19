@@ -995,7 +995,8 @@ enum class Holiday(val rawValue: String) {
             christmas -> listOf("christmas", "xmas", "santa claus", "north pole", "yuletide", "scrooge", "grinch", "nutcracker", "kris kringle", "reindeer")
         }
 
-    /** Genres that make a film this holiday's: a date for Valentine's, a scare for Halloween (not a kids' one: `RuleChip.genre`). */
+    /** Genres that make a film this holiday's: a date for Valentine's, a scare for Halloween (not a kids' one: `RuleChip.genre`,
+     *  nor a Christmas film: `has`). */
     internal val genres: List<String>
         get() = when (this) {
             valentines -> listOf("Romance")
@@ -1006,13 +1007,29 @@ enum class Holiday(val rawValue: String) {
     /** Films that are this holiday's by name, title and year, though their title and overview may never say so. */
     internal val named: List<Pair<String, Int>>
         get() = when (this) {
+            newYear -> listOf("When Harry Met Sally..." to 1989)
             christmas -> listOf("Die Hard" to 1988, "Gremlins" to 1984)
             else -> emptyList()
         }
 
-    /** A film for this holiday. */
+    /** Films that aren't this holiday's, title and year, though their overview says one of its words ("a bizarre Christmas
+     *  present", a man called Jesus) or they have its genre (a war film tagged Horror). */
+    internal val notNamed: List<Pair<String, Int>>
+        get() = when (this) {
+            newYear -> listOf("Fruitvale Station" to 2013)
+            valentines -> listOf("Leprechaun 3" to 1995)
+            easter -> listOf("The Coffee Table" to 2022, "The Jesus Rolls" to 2019, "Ready Player One" to 2018)
+            july4 -> listOf("Vengeance: A Love Story" to 2017)
+            halloween -> listOf("Come and See" to 1985, "Salò, or the 120 Days of Sodom" to 1976)
+            christmas -> listOf("Hardware" to 1990, "Frozen" to 2013)
+            else -> emptyList()
+        }
+
+    /** A film for this holiday. `notNamed`'s years are a year either way: servers disagree on a film's year. */
     internal fun has(item: MediaItem): Boolean =
-        item.kind == MediaItem.Kind.movie && (ChannelBuilder.mentions(item, words) || genres.any { ChannelBuilder.matches(RuleChip.genre(it), item) }
+        item.kind == MediaItem.Kind.movie && notNamed.none { (title, year) -> abs((item.year ?: 0) - year) <= 1 && titled(item, title) }
+            && (ChannelBuilder.mentions(item, words)
+            || genres.any { ChannelBuilder.matches(RuleChip.genre(it), item) } && !christmas.has(item)
             || named.any { (title, year) -> item.year == year && titled(item, title) })
 
     /** What the holiday channel airs on a day, and its holiday's name (Swift's `(name, films)` tuple). */
