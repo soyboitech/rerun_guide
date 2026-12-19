@@ -23,7 +23,7 @@ Apple TV, running the Sample station. Every title, person and listing in it is m
 
 ## What it does
 
-- **Builds the channels for you**: genres, show marathons, directors, actors, years, classics, new arrivals, films you haven't seen, your favorites and holiday films.
+- **Builds the channels for you**: genres, show marathons, directors, actors, years, classics, new arrivals, films you haven't seen, your favorites, holiday films, and your server's playlists and collections.
 - **Lets you change them**: rename, renumber or hide any channel, or make one from a director, an actor, a show, a playlist or a collection.
 - **Plays live or from the start**: join a program in progress, or start it from the beginning. If you leave one you started from the beginning, your server keeps your place in Continue Watching. Live viewing leaves your watch history alone.
 - **Fills the gaps**: trailers from your own library play between programs, or a quiet station card.
