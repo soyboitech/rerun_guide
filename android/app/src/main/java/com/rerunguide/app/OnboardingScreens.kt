@@ -207,9 +207,10 @@ fun LinkScreen() {
                     }
                 }
                 Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Box(Modifier.size(14.dp)
-                        .graphicsLayer { alpha = if (model.linked || model.authError != null) 1f else pulse }
-                        .background(if (model.linked) hex("#7fd39a") else t.accent, CircleShape))
+                    if (model.linked && model.authError == null) Spinner(hex("#7fd39a"), Modifier.size(32.dp), 0.5f)
+                    else Box(Modifier.size(14.dp)
+                        .graphicsLayer { alpha = if (model.authError != null) 1f else pulse }
+                        .background(t.accent, CircleShape))
                     BasicText(status, style = t.body(30).copy(color = if (model.authError == null) t.mute else t.accent))
                 }
             }
