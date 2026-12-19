@@ -193,7 +193,10 @@ extension Date {
     private static let timeF: DateFormatter = { let f = DateFormatter(); f.locale = locale; f.dateFormat = "h:mm"; return f }()
     private static let apF: DateFormatter = { let f = DateFormatter(); f.locale = locale; f.dateFormat = "a"; return f }()
     private static let dateF: DateFormatter = { let f = DateFormatter(); f.locale = .current; f.dateFormat = "EEE MMM d"; return f }()
+    private static let weekdayF: DateFormatter = { let f = DateFormatter(); f.locale = .current; f.dateFormat = "EEE"; return f }()
     static func time(_ d: Date) -> String { timeF.string(from: d) }
+    /// The guide's time labels: "8:00", or "Sun 8:00" on another day than `now`'s.
+    static func time(_ d: Date, from now: Date) -> String { (Calendar.current.isDate(d, inSameDayAs: now) ? "" : weekdayF.string(from: d) + " ") + time(d) }
     static func ap(_ d: Date) -> String { apF.string(from: d) }
     /// "WED OCT 22" (the Midnight Movie time bar).
     static func date(_ d: Date) -> String { dateF.string(from: d).uppercased() }
@@ -203,10 +206,12 @@ extension Date {
         let x = ap(a), y = ap(b)
         return time(a) + (x != y ? " " + x : "") + " – " + time(b) + " " + y
     }
-    /// "Starts in 45 min", "Starts in 2 hr 5 min" (spoken: "2 hours 5 minutes"): the guide reaches a day ahead.
+    /// "Starts in 45 min", "Starts in 2 hr 5 min" (spoken: "2 hours 5 minutes"), "Starts in 1 day 21 hr": the guide reaches
+    /// 3 days ahead.
     nonisolated static func startsIn(_ seconds: TimeInterval, spoken: Bool = false) -> String {
-        let m = Int((seconds / 60).rounded(.up)), h = m / 60, r = m % 60
+        let m = Int((seconds / 60).rounded(.up)), d = m / 1440, h = m / 60 % 24, r = m % 60
         let hs = spoken ? "\(h) hour\(h == 1 ? "" : "s")" : "\(h) hr", ms = spoken ? "\(r) minute\(r == 1 ? "" : "s")" : "\(r) min"
+        if d > 0 { return "Starts in \(d) day\(d == 1 ? "" : "s")" + (h == 0 ? "" : " " + hs) }
         return "Starts in " + (h == 0 ? ms : r == 0 ? hs : hs + " " + ms)
     }
 }

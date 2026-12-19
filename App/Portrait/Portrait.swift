@@ -509,7 +509,7 @@ private struct ProgramInfo: View {
     var body: some View {
         if let (ch, slot) = model.program(key) {
             let now = Date.now, st = model.status(slot, at: now), acts = model.infoActions(key)
-            let chip: String = switch st { case .live, .break: "On now"; case .later: "Later · \(Clock.time(slot.start))"; case .past: "Earlier" }
+            let chip: String = switch st { case .live, .break: "On now"; case .later: "Later · \(Clock.time(slot.start, from: now))"; case .past: "Earlier" }
             let when: String = switch st {
             case .live: "\(Int(now.timeIntervalSince(slot.start) / 60)) min in"
             case .break: "\(model.breakTrails(ch, slot: slot) ? "Trailers" : "Station break") until \(Clock.time(slot.end))"

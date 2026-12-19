@@ -2,7 +2,7 @@ import SwiftUI
 import RerunGuideCore
 
 /// Tonight's Lineup held upright (iOS handoff §1): header, the selected channel's preview, then the listings: channels
-/// down (looping, like the TV's) and 24 hours across (the TV guide's reach), with the channel column and time header pinned. Left alone
+/// down (looping, like the TV's) and 3 days across (the TV guide's reach), with the channel column and time header pinned. Left alone
 /// they drift; a touch stops them until the idle setting runs out. At the accessibility text sizes the grid becomes a
 /// list of what's on now and next.
 struct PortraitGuide: View {
@@ -112,7 +112,7 @@ extension AppModel {
         let when: String = switch status(s, at: now) {
         case .live: "On now, \(Int(now.timeIntervalSince(s.start) / 60)) minutes in"
         case .break: "On now, \(breakTrails(ch, slot: s) ? "trailers" : "station break") until \(Clock.time(s.end))"
-        case .later: "Later"
+        case .later: Clock.startsIn(s.start.timeIntervalSince(now), spoken: true)
         case .past: "Earlier"
         }
         let what = [s.item.displayTitle, s.item.kind == .episode ? s.item.title : nil].compactMap { $0 }.joined(separator: ", ")
@@ -120,7 +120,7 @@ extension AppModel {
     }
 }
 
-/// Half hours across the track: 24 hours, as far as the TV guide pages ahead (`AppModel.maxWindowOffset`).
+/// Half hours across the track: 3 days, as far as the TV guide pages ahead (`AppModel.maxWindowOffset`).
 @MainActor private let blocks = AppModel.maxWindowOffset + 3
 
 /// Handoff literals that aren't theme tokens (the iOS mockup's TH table).
@@ -177,7 +177,7 @@ private struct PortraitGrid: View {
             TimelineView(.animation(paused: !drifts && !coasting)) { ctx in
                 let p = pos(at: ctx.date, maxX: maxX)
                 VStack(spacing: 0) {
-                    TimeHeader(gi: gi, x: p.x, colW: colW, slotW: slotW).frame(height: headH)
+                    TimeHeader(gi: gi, x: p.x, visW: visW, colW: colW, slotW: slotW).frame(height: headH)
                     rows(p, gridH: gridH, visW: visW)
                 }
             }
@@ -268,11 +268,11 @@ private struct PortraitGrid: View {
     private func rows(_ p: CGPoint, gridH: CGFloat, visW: CGFloat) -> some View {
         let list = model.visibleChannels, first = Int((p.y / rowH).rounded(.down)), count = Int(gridH / rowH) + 2
         let nowX = CGFloat(gi.now.timeIntervalSince(gi.ws) / GuideGenerator.blockLength) * slotW
-        // The half hours whose programs are built: the stretch in view and one either side. All of them for VoiceOver and
-        // Switch Control, which move through a row's programs past the edge of the view.
-        let all = voiceOver || switchControl
-        let lo = all ? 0 : max(0, Int((p.x / slotW).rounded(.down)) - 1)
-        let hi = all ? blocks : min(blocks, Int(((p.x + visW) / slotW).rounded(.up)) + 1)
+        // The half hours whose programs are built: the stretch in view and one either side. A day either side for VoiceOver
+        // and Switch Control, which move through a row's programs past the edge of the view.
+        let slack = voiceOver || switchControl ? 48 : 1
+        let lo = max(0, Int((p.x / slotW).rounded(.down)) - slack)
+        let hi = min(blocks, Int(((p.x + visW) / slotW).rounded(.up)) + slack)
         return HStack(spacing: 0) {
             ColumnRows(channels: list, first: first, count: count, rowH: rowH).equatable()
                 .offset(y: -p.y)
@@ -294,14 +294,14 @@ private struct PortraitGrid: View {
     }
 }
 
-/// Half-hour labels across the track. Late Show: a now pill on the current time. Midnight Movie: the clock in a red
+/// Half-hour labels across the track, those in view. Late Show: a now pill on the current time. Midnight Movie: the clock in a red
 /// block over the channel column and red labels on a dark bar.
 private struct TimeHeader: View {
     @Environment(\.theme) private var t
-    let gi: GuideInfo, x: CGFloat, colW: CGFloat, slotW: CGFloat
+    let gi: GuideInfo, x: CGFloat, visW: CGFloat, colW: CGFloat, slotW: CGFloat
 
     var body: some View {
-        let labels = (0..<blocks).map { gi.ws + Double($0) * GuideGenerator.blockLength }
+        let lo = Int(x / slotW), hi = min(blocks, Int(((x + visW) / slotW).rounded(.up)))
         let nowX = CGFloat(gi.now.timeIntervalSince(gi.ws) / GuideGenerator.blockLength) * slotW
         HStack(spacing: 0) {
             ZStack {
@@ -317,12 +317,12 @@ private struct TimeHeader: View {
             .frame(width: colW)
             ZStack(alignment: .topLeading) {
                 if t.mm { t.timeBar.padding(.bottom, 4) }
-                ForEach(labels.indices, id: \.self) { i in
-                    let lx = CGFloat(i) * slotW
+                ForEach(lo..<max(lo, hi), id: \.self) { i in
+                    let lx = CGFloat(i) * slotW, d = gi.ws + Double(i) * GuideGenerator.blockLength
                     if t.mm {
                         HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text(Clock.time(labels[i])).font(t.pBody(16, .bold, .footnote))
-                            Text(Clock.ap(labels[i])).font(t.pBody(11, .bold, .caption2))
+                            Text(t.heading(Clock.time(d, from: gi.now))).font(t.pBody(16, .bold, .footnote))
+                            Text(Clock.ap(d)).font(t.pBody(11, .bold, .caption2))
                         }
                         .foregroundStyle(t.accent).padding(.leading, 10)
                         .frame(width: slotW, alignment: .leading).frame(maxHeight: .infinity)
@@ -331,7 +331,7 @@ private struct TimeHeader: View {
                         .offset(x: lx - x)
                     } else {
                         // A label the now pill would sit on gives way to it.
-                        Text(Clock.time(labels[i])).font(t.pBody(13, .semibold, .footnote)).foregroundStyle(t.dim)
+                        Text(Clock.time(d, from: gi.now)).font(t.pBody(13, .semibold, .footnote)).foregroundStyle(t.dim)
                             .padding(.leading, 6).padding(.top, 8)
                             .opacity((-20..<66).contains(nowX - lx) ? 0 : 1)
                             .offset(x: lx - x)
@@ -388,7 +388,7 @@ private struct ColumnRows: View, Equatable {
     }
 }
 
-/// The track: each row's programs in half hours `lo ..< hi` of the 24 hours, at their places on the endless track.
+/// The track: each row's programs in half hours `lo ..< hi` of the 3 days, at their places on the endless track.
 private struct TrackRows: View, Equatable {
     @Environment(AppModel.self) private var model
     let channels: [Channel], first: Int, count: Int, ws: Date, lo: Int, hi: Int, now: Date, gf: ProgramKey, rowH: CGFloat, slotW: CGFloat

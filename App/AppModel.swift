@@ -571,8 +571,8 @@ final class AppModel {
         return floored.addingTimeInterval(Double(offset ?? windowOffset) * block)
     }
     static let windowSpan: TimeInterval = 90 * 60
-    /// How many 30-min pages Right can move the window ahead: the last one ends 24 hours past the current half hour.
-    static let maxWindowOffset = 45
+    /// How many 30-min pages Right can move the window ahead: the last one ends 3 days past the current half hour.
+    static let maxWindowOffset = 3 * 48 - 3
 
     /// One channel's lineup for the day containing `day`, memoized.
     // ponytail: no warm; the first guide frame after a rebuild computes the lineup-day on the main thread. Add an

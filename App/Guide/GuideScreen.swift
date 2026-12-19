@@ -694,7 +694,7 @@ private struct TimeHeader: View {
             .foregroundStyle(t.accentInk).frame(width: 300, height: 60).background(t.accent)
             HStack(spacing: 0) {
                 ForEach(labels, id: \.self) { d in
-                    HStack(spacing: 8) { Text(Clock.time(d)).font(t.body(32, weight: .bold)); Text(Clock.ap(d)).font(t.body(24, weight: .bold)) }
+                    HStack(spacing: 8) { Text(t.heading(Clock.time(d, from: now))).font(t.body(32, weight: .bold)); Text(Clock.ap(d)).font(t.body(24, weight: .bold)) }
                         .foregroundStyle(t.accent).padding(.leading, 26)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .overlay(alignment: .leading) { t.bg.frame(width: 4) }
@@ -713,7 +713,7 @@ private struct TimeHeader: View {
                 // until the pill (85 wide at most) clears the label's right edge (117 past its time), ~10 minutes after.
                 let x = CGFloat(labels.firstIndex(of: d)!) / 3 * track
                 let nearNow = model.windowOffset == 0 && (-95..<170).contains(nowPct * track - x)
-                HStack(spacing: 6) { Text(Clock.time(d)); Text(Clock.ap(d)) }
+                HStack(spacing: 6) { Text(Clock.time(d, from: now)); Text(Clock.ap(d)) }
                     .font(t.body(26, weight: .semibold)).foregroundStyle(t.dim)
                     .opacity(nearNow ? 0 : 1).animation(.easeInOut(duration: 0.4), value: nearNow)
                     .offset(x: x + 6, y: 4)
