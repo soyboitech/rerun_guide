@@ -140,7 +140,7 @@ class JellyfinClient(
         suspend fun quickConnectIsApproved(baseURL: String, secret: String, deviceID: String): Boolean {
             val anon = anonymous(baseURL, deviceID)
             return try {
-                HTTP.json(anon.request("/QuickConnect/Connect", query = mapOf("secret" to secret))) { (it as JSONObject).getBoolean("Authenticated") }
+                pollAnswer { HTTP.json(anon.request("/QuickConnect/Connect", query = mapOf("secret" to secret))) { (it as JSONObject).getBoolean("Authenticated") } } ?: false
             } catch (e: MediaServerError.http) {
                 if (e.code == 404) throw MediaServerError.notFound("Quick Connect code (expired)") else throw e
             }

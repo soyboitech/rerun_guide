@@ -117,7 +117,7 @@ object PlexAuth {
     suspend fun pollPIN(pin: PlexPIN, clientID: String): String? {
         val req = plexRequest("https://plex.tv/api/v2/pins/${pin.id}", token = null, clientID = clientID)
         return try {
-            HTTP.json(req, ::pin).authToken
+            pollAnswer { HTTP.json(req, ::pin).authToken }
         } catch (e: MediaServerError.http) {
             if (e.code == 404) throw MediaServerError.notFound("PIN expired. Request a new code") else throw e
         }

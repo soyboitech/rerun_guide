@@ -109,6 +109,17 @@ class URLRequest(var url: String, var timeoutInterval: Double = 60.0) {
     }
 }
 
+/** One ask of a sign-in poll, which goes on for minutes: a request that got no answer (a Wi-Fi blip, the network gone while
+ *  the app was away) or that the server was too busy for is null, "not yet", so the code on screen stays good. Anything
+ *  else the server said, an expired code included, is thrown. */
+internal suspend fun <T> pollAnswer(ask: suspend () -> T?): T? = try {
+    ask()
+} catch (e: java.io.IOException) {
+    null
+} catch (e: MediaServerError.http) {
+    if (e.code == 429 || e.code >= 500) null else throw e
+}
+
 /** Minimal shared HTTP helper. Throws `MediaServerError` on non-2xx. */
 object HTTP {
     /** Blocking HttpURLConnection on Dispatchers.IO; cancelling the coroutine disconnects, like a URLSession task. */

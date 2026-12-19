@@ -224,7 +224,6 @@ fun AppModel.enteredBackground() {
         pauseArtAt = null   // held, not paused by the viewer: no art behind the Home screen
     } else if (pb != null && pb.mode == Playback.Mode.live && !pb.markDue) playback = pb.copy(fromStart = false)   // a caught-up start-over rejoins live on the way back: no longer from the beginning
     cancelTimer("seek"); closeEntry()   // a typed number doesn't tune behind the Home screen
-    if (screen == Screen.link) linkTask?.cancel()   // tvOS suspends the app; here the PIN poll would keep running
     // A program held for the Home screen says paused, once, and its reports go on when the app comes back: a trip to
     // the Home screen is not a new play. One that is live again by now isn't held: its report ends here. So does one
     // past the 90 % mark: on Plex only its stop counts it (left paused, it was not counted in 12 minutes, measured).
@@ -257,7 +256,6 @@ fun AppModel.returnedToForeground() {
     val pickFirst = !Platform.isTV && cfg?.addresses != null && cfg.baseURL.startsWith("http://")
     if (!pickFirst) reload()
     if (screen == Screen.watch && watchInfo()?.isBreak != true) { bannerVisible = true; bannerFocus = -1; trackMenu = null; bannerLater() }   // a break's card says it all
-    if (screen == Screen.link) startLink()   // a fresh code: the poll stopped in the background
     scope.launch {
         // The device may have left (or come home to) the server's network: an https link reloaded already and reloads
         // again if its address moves (a movie started on the old one); a dropped http link reloads below once checked.

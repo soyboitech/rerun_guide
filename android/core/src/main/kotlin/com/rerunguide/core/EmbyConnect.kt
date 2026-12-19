@@ -27,16 +27,20 @@ object EmbyConnect {
     /** null while the viewer hasn't typed the code yet; the account once they have. Throws `notFound` when it expired. */
     suspend fun pollPIN(pin: Pin): Account? {
         val (confirmed, expired) = try {
-            HTTP.json(request("pin", query = listOf("deviceId" to pin.deviceID, "pin" to pin.code))) {
-                (it as JSONObject).let { o -> o.getBoolean("IsConfirmed") to o.getBoolean("IsExpired") }
-            }
+            pollAnswer {
+                HTTP.json(request("pin", query = listOf("deviceId" to pin.deviceID, "pin" to pin.code))) {
+                    (it as JSONObject).let { o -> o.getBoolean("IsConfirmed") to o.getBoolean("IsExpired") }
+                }
+            } ?: return null
         } catch (e: MediaServerError.http) {
             if (e.code == 404) throw MediaServerError.notFound("Emby PIN (expired)") else throw e
         }
         if (expired) throw MediaServerError.notFound("Emby PIN (expired)")
         if (!confirmed) return null
-        return HTTP.json(request("pin/authenticate", form = listOf("deviceId" to pin.deviceID, "pin" to pin.code))) {
-            (it as JSONObject).let { o -> Account(o.getString("UserId"), o.getString("AccessToken")) }
+        return pollAnswer {
+            HTTP.json(request("pin/authenticate", form = listOf("deviceId" to pin.deviceID, "pin" to pin.code))) {
+                (it as JSONObject).let { o -> Account(o.getString("UserId"), o.getString("AccessToken")) }
+            }
         }
     }
 

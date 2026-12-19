@@ -222,17 +222,29 @@ fun AppModel.startLink() {
     linkTask = scope.launch { runLink() }
 }
 
+/** Shows a code and asks every 3 s until it is approved. The asking waits while the app is away and goes on with the same
+ *  code on the way back: on a phone the viewer leaves for the browser to type it. An expired code is replaced by a fresh
+ *  one (the viewer just reads the new code); null, with `authError` set, after ten. */
+private suspend fun <P, T : Any> AppModel.approvedCode(request: suspend () -> P, code: (P) -> String, poll: suspend (P) -> T?): T? {
+    repeat(10) {
+        val pin = request()
+        linkCode = code(pin)
+        try {
+            while (true) {
+                delay(3000)
+                if (!backgrounded) poll(pin)?.let { return it }
+            }
+        } catch (e: MediaServerError.notFound) { }   // expired
+    }
+    authError = "The code expired. Go back and try again."
+    return null
+}
+
 private suspend fun AppModel.runLink() {
     val id = AppModel.deviceID
     try {
         if (serviceKind == ServerKind.plex) {
-            val pin = PlexAuth.requestPIN(id)
-            linkCode = pin.code
-            var token: String? = null
-            while (token == null) {
-                delay(3000)
-                token = PlexAuth.pollPIN(pin, id)
-            }
+            val token = approvedCode({ PlexAuth.requestPIN(id) }, { it.code }) { PlexAuth.pollPIN(it, id) } ?: return
             linked = true
             val servers = PlexAuth.servers(token, id)
             currentCoroutineContext().ensureActive()
@@ -242,20 +254,7 @@ private suspend fun AppModel.runLink() {
                 else -> { foundServers = servers; pendingToken = token; address = servers[0].baseURL; go(Screen.address); focusIndex = 1 }   // land on the first server, not the address field
             }
         } else if (serviceKind == ServerKind.emby) {
-            var account: EmbyConnect.Account? = null
-            var pins = 0
-            while (account == null) {   // an expired PIN is replaced by a fresh one; the viewer just reads the new code
-                pins += 1
-                if (pins > 10) { authError = "The code expired. Go back and try again."; return }
-                val pin = EmbyConnect.requestPIN(id)
-                linkCode = pin.code
-                try {
-                    while (account == null) {
-                        delay(3000)
-                        account = EmbyConnect.pollPIN(pin)
-                    }
-                } catch (e: MediaServerError.notFound) { continue }
-            }
+            val account = approvedCode({ EmbyConnect.requestPIN(id) }, { it.code }) { EmbyConnect.pollPIN(it) } ?: return
             linked = true
             val servers = EmbyConnect.servers(account)
             currentCoroutineContext().ensureActive()
@@ -267,9 +266,9 @@ private suspend fun AppModel.runLink() {
         } else {
             val url = address
             if (hostOf(url) == null) throw MediaServerError.invalidResponse("bad server address")
-            val qc = JellyfinClient.quickConnectStart(url, id)
-            linkCode = qc.code
-            while (!JellyfinClient.quickConnectIsApproved(qc.baseURL, qc.secret, id)) delay(3000)
+            val qc = approvedCode({ JellyfinClient.quickConnectStart(url, id) }, { it.code }) { s ->
+                s.takeIf { JellyfinClient.quickConnectIsApproved(it.baseURL, it.secret, id) }
+            } ?: return
             linked = true
             val client = JellyfinClient.loginWithQuickConnect(qc.baseURL, qc.secret, id)
             currentCoroutineContext().ensureActive()

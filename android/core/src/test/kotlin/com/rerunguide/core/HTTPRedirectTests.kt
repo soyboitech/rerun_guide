@@ -72,4 +72,22 @@ class HTTPRedirectTests {
             catch (e: MediaServerError.http) { assertEquals("moved", e.body) }
         }
     }
+
+    /** A sign-in poll goes on through a request that failed on the way or a busy server: the code on screen stays good. An
+     *  expired code and a refusal end it. */
+    @Test fun testSignInPollOutlivesAFailedRequest() {
+        var status = 503
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { it.sendResponseHeaders(status, -1); it.close() }; start()
+        }
+        suspend fun poll() = JellyfinClient.quickConnectIsApproved("http://127.0.0.1:${server.address.port}", "s", "d")
+        runBlocking {
+            assertEquals(false, poll())
+            status = 429; assertEquals(false, poll())
+            status = 404; try { poll(); fail("expired") } catch (_: MediaServerError.notFound) {}
+            status = 401; try { poll(); fail("refused") } catch (_: MediaServerError.unauthorized) {}
+            server.stop(0)
+            assertEquals(false, poll())   // nothing answers at all
+        }
+    }
 }
