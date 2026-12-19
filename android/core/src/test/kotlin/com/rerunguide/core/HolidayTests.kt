@@ -123,20 +123,26 @@ class HolidayTests {
             Holiday.pick(three + film("Die Hard", 1988), on = date(2026, 12, 6), calendar = cal).films.map { it.id }.toSet())
     }
 
-    /** The channel goes last, so no other channel's number moves, and only when some holiday has enough films. */
+    /** The channel follows the new arrivals, and only when some holiday has enough films. The channels right behind it step
+     *  up to make room; every other keeps its number. */
     @Test fun testLineup() {
         val now = date(2026, 12, 1)
         val base = DemoMediaServer.items.filter { "Horror" !in it.genres }   // the demo's horror is Halloween's
         val plain = ChannelBuilder.automaticChannels(base, now = now)
         assertFalse(plain.any { it.id == "holiday" })
         val festive = ChannelBuilder.automaticChannels(base + films, now = now)
-        val h = festive.last()
+        val i = festive.indexOfFirst { it.id == "holiday" }; val h = festive[i]
         assertEquals(listOf("holiday", "Holiday Special", "Films for the nearest holiday"), listOf(h.id, h.name, h.tag))
         assertEquals(listOf(RuleChip.holiday), h.rule)
         assertEquals(listOf("Nearest holiday"), h.rule.map { it.label })
-        val before = plain.associate { it.id to it.number }
-        for (d in festive) before[d.id]?.let { assertEquals(d.id, it, d.number) }
-        assertTrue(h.number - festive[festive.size - 2].number in 1..3)
+        assertEquals(plain.map { it.id }, festive.filter { it.id != "holiday" }.map { it.id })
+        assertEquals(plain.last { it.id in setOf("lead:new-movies", "lead:new-tv", "lead:just-added", "lead:unwatched", "lead:just-added-tv") }.id, festive[i - 1].id)
+        assertEquals(festive[i - 1].number + 1, h.number)
+        assertTrue(festive.zipWithNext().all { (a, b) -> a.number < b.number })
+        assertEquals(plain.take(i).map { it.number }, festive.take(i).map { it.number })
+        val moved = festive.drop(i + 1).zip(plain.drop(i)).takeWhile { (a, b) -> a.number != b.number }.size
+        assertEquals(plain.drop(i + moved).map { it.number }, festive.drop(i + 1 + moved).map { it.number })
+        assertTrue(moved < 8)
         val ch = ChannelBuilder.channels(listOf(h), base + films, now = now)[0]
         assertEquals(films.size, ch.items.size)   // every holiday's films, Groundhog Day too; the day picks
         assertFalse(ch.items.any { it.kind == MediaItem.Kind.episode })

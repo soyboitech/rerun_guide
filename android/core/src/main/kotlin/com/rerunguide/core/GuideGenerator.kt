@@ -120,12 +120,7 @@ object ChannelBuilder {
         val rng = SeededGenerator(seed = "retro-binge-dial")
         val rest = (genres + themes + series + directors + actors + years).sortedWith { a, b -> swiftCompare(a.id, b.id) }.shuffled(using = rng)
         val all = (lead + rest).toMutableList()
-        // Last, so it renumbers nothing: films for the nearest holiday, picked day by day (`Holiday`). The tag stays put:
-        // a lineup built on February 1 can still be up on the 2nd.
-        if (Holiday.entries.any { h -> library.count(h::has) >= maxOf(minItems, Holiday.minFilms) }) {
-            all.add(def("holiday", "Holiday Special", "Films for the nearest holiday", listOf(RuleChip.holiday)))
-        }
-        // Last of all, so they renumber nothing either: the viewer's favorites (`MediaItem.favorite`), films and TV.
+        // Last, so they renumber nothing: the viewer's favorites (`MediaItem.favorite`), films and TV.
         for ((id, name, tag, rule) in listOf(
             Lead("favorites:movies", "Viewer’s Choice", "Your favorite films", listOf(RuleChip.favorite, RuleChip.movies), PlayOrder.shuffle),
             Lead("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", listOf(RuleChip.favorite, RuleChip.tv), PlayOrder.shuffle),
@@ -138,6 +133,15 @@ object ChannelBuilder {
             n = if (i == 0) 2 else n + 1 + (StableHash.fnv1a(all[i].id) % 3u).toInt()
             if (n == Channel.scrambledNumber) n += 1   // 99 belongs to the scrambled channel
             all[i] = all[i].copy(number = n)
+        }
+        // Films for the nearest holiday, picked day by day (`Holiday`), after the new arrivals. The tag stays put: a lineup
+        // built on February 1 can still be up on the 2nd. Added once the rest are numbered, so only the few channels right
+        // behind it step up.
+        if (Holiday.entries.any { h -> library.count(h::has) >= maxOf(minItems, Holiday.minFilms) }) {
+            val at = all.takeWhile { it.id.startsWith("lead:") && !it.id.startsWith("lead:classic") }.size
+            val holiday = def("holiday", "Holiday Special", "Films for the nearest holiday", listOf(RuleChip.holiday))
+            all.add(at, holiday.copy(number = if (at == 0) 2 else all[at - 1].number + 1))
+            return numberedOnce(all, taken = setOf(Channel.scrambledNumber), kept = emptySet())
         }
         return all
     }

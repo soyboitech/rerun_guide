@@ -690,7 +690,7 @@ class GuideGeneratorTests {
      * once there are `minItems` of them.
      */
     /** Viewer’s Choice: the viewer's favorites on two channels, films and TV, from 4 items as every automatic channel.
-     *  They come last, after the holiday channel, so no other channel's number moves; one show's episodes play In
+     *  They come last, so no other channel's number moves; one show's episodes play In
      *  order, and both give way to every other channel, as Unwatched does. */
     @Test fun testViewersChoice() {
         val now = instantOf(1_800_000_000.0)
@@ -699,11 +699,10 @@ class GuideGeneratorTests {
             MediaItem(id = "xmas$it", kind = MediaItem.Kind.movie, title = "Film $it", runtime = 5400.0, overview = "Santa Claus is stuck in the chimney.")
         }
         val plain = ChannelBuilder.automaticChannels(base, now = now)
-        assertEquals("holiday", plain.last().id)
         assertEquals(plain.map { it.id }, ChannelBuilder.automaticChannels(fav(base, setOf("m1", "m2", "m3")), now = now).map { it.id })   // 3 is too few
         val lib = fav(base, setOf("m1", "m2", "m3", "m4", "smh"))
         val defs = ChannelBuilder.automaticChannels(lib, now = now)
-        assertEquals(listOf("holiday", "favorites:movies", "favorites:tv"), defs.takeLast(3).map { it.id })
+        assertEquals(listOf("favorites:movies", "favorites:tv"), defs.takeLast(2).map { it.id })
         val before = plain.associate { it.id to it.number }
         for (d in defs) before[d.id]?.let { assertEquals(d.id, it, d.number) }   // the holiday channel's too
         val (films, tv) = defs.takeLast(2)
