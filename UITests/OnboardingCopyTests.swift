@@ -33,4 +33,13 @@ final class OnboardingCopyTests: XCTestCase {
         press(.down, 3); shot("59-servers-continue")   // Continue focused → rows 3–5
         XCTAssertEqual(app.state, .runningForeground)
     }
+
+    /// Eight libraries: the list shows three at a time; Continue and the error line stay on screen.
+    func testLibraryListWindow() {
+        app.launchArguments += ["-librariesOverride", "8"]
+        app.launch(); Thread.sleep(forTimeInterval: 3); shot("60-libraries-top")
+        press(.down, 4); shot("61-libraries-mid")         // library 5 focused → rows 4–6
+        press(.down, 4); shot("62-libraries-continue")    // Continue focused → rows 6–8
+        XCTAssertEqual(app.state, .runningForeground)
+    }
 }

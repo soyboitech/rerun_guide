@@ -69,11 +69,7 @@ struct AddressScreen: View {
 
     var body: some View {
         let n = model.foundServers.count
-        // At most three server rows fit above Continue; the window slides with focus so Continue never leaves the screen.
-        let cap = 3
-        let near = min(max(model.focusIndex - 1, 0), max(n - 1, 0))
-        let start = min(max(near - 1, 0), max(n - cap, 0))
-        let shown = start..<min(start + cap, n)
+        let shown = rowWindow(n, cap: 3, focus: model.focusIndex - 1)
         let account = model.foundServers.contains { !$0.accessToken.isEmpty }   // rows from the account, not ones found on the network
         let source = account ? "On your \(model.serviceKind.displayName) account" : "Spotted on your network"
         FormScreen(kicker: model.serviceKind.displayName, title: "Which server?",
@@ -84,7 +80,7 @@ struct AddressScreen: View {
             }
             .tapSelects(model) { model.focusIndex = 0 }
             if n > 0 || model.discovering {
-                SectionLabel(n > cap ? "\(source) · \(shown.lowerBound + 1)–\(shown.upperBound) of \(n)" : source)
+                SectionLabel(shown.count < n ? "\(source) · \(shown.lowerBound + 1)–\(shown.upperBound) of \(n)" : source)
                 ForEach(shown, id: \.self) { i in
                     let s = model.foundServers[i]
                     let f = model.focusIndex == i + 1
@@ -203,9 +199,12 @@ struct LibrariesScreen: View {
 
     var body: some View {
         let n = model.librarySections.count
+        let shown = rowWindow(n, cap: n > 4 ? 3 : 4, focus: model.focusIndex)
         FormScreen(kicker: "Connected to \(model.server?.serverName ?? "")", title: "What goes in the lineup?",
                    sub: "Pick the libraries Rerun Guide may schedule. You can change this in the Settings any time.") {
-            ForEach(Array(model.librarySections.enumerated()), id: \.element.id) { i, s in
+            if shown.count < n { SectionLabel("On this server · \(shown.lowerBound + 1)–\(shown.upperBound) of \(n)") }
+            ForEach(shown, id: \.self) { i in
+                let s = model.librarySections[i]
                 let f = model.focusIndex == i, on = model.librarySelection.contains(s.id)
                 FormRow(label: s.title, focused: f) {
                     Detail(detail(s), focused: f)
@@ -312,6 +311,13 @@ private struct Header: View {
         }
         .frame(width: width, alignment: .topLeading).offset(x: 140, y: 110)
     }
+}
+
+/// The rows of an `n`-row list a FormScreen shows: at most `cap`, as many as fit above Continue and its error line. The
+/// window slides with the focused row, so Continue never leaves the screen.
+private func rowWindow(_ n: Int, cap: Int, focus: Int) -> Range<Int> {
+    let start = min(max(min(focus, n - 1) - 1, 0), max(n - cap, 0))
+    return start..<min(start + cap, n)
 }
 
 /// The prototype's "Sign in" layout: header + a 1100-wide column of rows at (140, 450), gap 14.

@@ -456,6 +456,13 @@ final class AppModel {
             screen = .address; focusIndex = 1
             return
         }
+        // `-librariesOverride N`: the Libraries screen with N stand-ins and no server behind them (its error line shows).
+        let standInLibraries = UserDefaults.standard.integer(forKey: "librariesOverride")
+        if standInLibraries > 0 {
+            librarySections = (1...standInLibraries).map { LibrarySection(id: "sim-\($0)", title: "Library \($0)", kind: .movies, itemCount: $0 * 100) }
+            screen = .libraries
+            return
+        }
         #else
         // Keychain items outlive deleting the app: with no saved link, a reinstall drops the old tokens.
         if persisted.serverConfig == nil { Keychain.delete("token"); Keychain.delete("plexAccount") }
