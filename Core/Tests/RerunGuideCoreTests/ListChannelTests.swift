@@ -38,6 +38,29 @@ final class ListChannelTests: XCTestCase {
         XCTAssertFalse(ChannelBuilder.channels([actor], in: demo, fresh: [new]).first?.items.contains { $0.id == "new" } ?? true)
     }
 
+    /// The server's lists as channels of their own: the biggest of them, by name; from 4 titles, and the same titles once;
+    /// last in the lineup, so no other channel moves, in number or in what it airs; In order.
+    func testAutomaticLists() throws {
+        typealias C = ChannelBuilder.Candidate
+        let found = [C(name: "B", id: "b", count: 9), C(name: "Small", id: "s", count: 1), C(name: "A", id: "a", count: 5), C(name: "None", id: nil, count: 99)]
+        XCTAssertEqual(ChannelBuilder.biggest(found, max: 2).map(\.name), ["A", "B"])
+        let films = demo.filter { $0.kind == .movie }.map(\.id)
+        let rows = ["a": Array(films.prefix(4).reversed()), "b": Array(films.prefix(3)), "twin": Array(films.prefix(4).reversed())]
+        let some = [C(name: "A", id: "a", count: 4), C(name: "A", id: "twin", count: 4), C(name: "B", id: "b", count: 3), C(name: "Unread", id: "u", count: 8)]
+        XCTAssertEqual(ChannelBuilder.automaticLists(.playlist, some, rows: rows), [.playlist(id: "a", title: "A")])
+        let chips = ChannelBuilder.automaticLists(.playlist, some, rows: rows) + [.collection(id: "c", title: "C")]
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let plain = ChannelBuilder.automaticChannels(from: demo, now: now), defs = ChannelBuilder.automaticChannels(from: demo, now: now, lists: chips)
+        XCTAssertEqual(Array(defs.dropLast(2)), plain)
+        XCTAssertEqual(defs.suffix(2).map { [$0.id, $0.name, $0.tag] }, [["playlist:a", "A", "Playlist"], ["collection:c", "C", "Collection"]])
+        XCTAssertTrue(defs.suffix(2).allSatisfy { $0.order == .inOrder && !$0.isCustom })
+        let table = ["a": rows["a"]!, "c": films]
+        let before = GuideGenerator.schedule(lineup: ChannelBuilder.channels(plain, in: demo, now: now), day: now)
+        let channels = ChannelBuilder.channels(defs, in: demo, now: now, lists: table), after = GuideGenerator.schedule(lineup: channels, day: now)
+        XCTAssertEqual(channels[channels.count - 2].items.map(\.id), rows["a"])
+        for (id, slots) in before { XCTAssertEqual(after[id], slots, id) }
+    }
+
     /// The chips save as `series` does; saved definitions read one at a time skip one with a chip this build cannot read,
     /// where the plain array fails whole.
     func testChipsAndLenientDefinitions() throws {

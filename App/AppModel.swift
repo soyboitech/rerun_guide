@@ -255,6 +255,9 @@ final class AppModel {
     /// The library ids each playlist or collection channel airs, by list (`ChannelBuilder.listItems`): read when such a
     /// channel is made and again with every full library load, and cached beside the library (`ListCache`).
     @ObservationIgnored var lists: [String: [String]] = [:]
+    /// The server's playlists and collections that are channels by themselves (`ChannelBuilder.automaticLists`), from the last
+    /// full load. nil: this link's were never read.
+    @ObservationIgnored var autoLists: [RuleChip]? = nil
     /// The New channel picker's server requests (`askLists`, `askMembers`): a count that Back and the picker opening move
     /// on, so a late answer is dropped, and whether one is out (Select waits for it).
     @ObservationIgnored var listAsk = 0
@@ -882,9 +885,9 @@ final class AppModel {
     /// refresh evaluates every rule chip against thousands of items) and sorted by number.
     func rebuildChannelsAsync() async {
         rebuildGen += 1; let gen = rebuildGen   // a newer rebuild (a full load landing mid-way) must not be overwritten
-        var r = await Self.resolveChannels(library, fresh: freshItems, edits: persisted.channelEdits, custom: persisted.customChannels, lists: lists)
+        var r = await Self.resolveChannels(library, fresh: freshItems, edits: persisted.channelEdits, custom: persisted.customChannels, lists: lists, autoLists: autoLists ?? [])
         guard gen == rebuildGen else { return }
-        if migrateGenreIDs(r) { r = await Self.resolveChannels(library, fresh: freshItems, edits: persisted.channelEdits, custom: persisted.customChannels, lists: lists) }
+        if migrateGenreIDs(r) { r = await Self.resolveChannels(library, fresh: freshItems, edits: persisted.channelEdits, custom: persisted.customChannels, lists: lists, autoLists: autoLists ?? []) }
         guard gen == rebuildGen else { return }
         autoDefinitions = r.auto; channels = r.channels
         if screen == .guide { holdForLaunch() }   // the lineup came in under the guide's loader
@@ -914,20 +917,20 @@ final class AppModel {
 
     /// nonisolated async ⇒ generic executor in Swift 6.0 mode (SE-0338); mark @concurrent if NonisolatedNonsendingByDefault is ever enabled.
     nonisolated static func resolveChannels(_ library: [MediaItem], fresh: [MediaItem] = [], edits: [String: ChannelEdit], custom: [ChannelDefinition],
-                                            lists: [String: [String]] = [:]) async -> (auto: [ChannelDefinition], channels: [Channel]) {
-        resolve(library, fresh: fresh, edits: edits, custom: custom, lists: lists)
+                                            lists: [String: [String]] = [:], autoLists: [RuleChip] = []) async -> (auto: [ChannelDefinition], channels: [Channel]) {
+        resolve(library, fresh: fresh, edits: edits, custom: custom, lists: lists, autoLists: autoLists)
     }
 
-    /// `ChannelBuilder.listItems` off the main actor, as `merged`.
-    nonisolated static func listed(_ members: [ListMember], in library: [MediaItem]) async -> [String] {
-        ChannelBuilder.listItems(members, in: library)
+    /// `ChannelBuilder.listRows` off the main actor, as `merged`.
+    nonisolated static func listed(_ lists: [String: [ListMember]], in library: [MediaItem]) async -> [String: [String]] {
+        ChannelBuilder.listRows(lists, in: library)
     }
 
-    /// The lineup (which automatic channels exist, and their numbers) comes from `library` alone, so newly found items never
-    /// renumber it; `fresh` only adds to the "what's new" channels.
+    /// The lineup (which automatic channels exist, and their numbers) comes from `library` and the server's lists, both read
+    /// with a full load, so newly found items never renumber it; `fresh` only adds to the "what's new" channels.
     nonisolated static func resolve(_ library: [MediaItem], fresh: [MediaItem] = [], edits: [String: ChannelEdit], custom: [ChannelDefinition],
-                                    lists: [String: [String]] = [:]) -> (auto: [ChannelDefinition], channels: [Channel]) {
-        var auto = ChannelBuilder.automaticChannels(from: library)
+                                    lists: [String: [String]] = [:], autoLists: [RuleChip] = []) -> (auto: [ChannelDefinition], channels: [Channel]) {
+        var auto = ChannelBuilder.automaticChannels(from: library, lists: autoLists)
         var defs = auto
         for i in defs.indices {
             guard let e = edits[defs[i].id] else { continue }
@@ -1058,7 +1061,7 @@ final class AppModel {
         Self.clearShelf()   // before the new token: the old server's listings must never send it there
         Keychain.set(token, for: "token")
         persisted.serverConfig = config; save()
-        libraryGen += 1; freshItems = []; lists = [:]   // the new link reads its own (`loadLibrary`)
+        libraryGen += 1; freshItems = []; lists = [:]; autoLists = nil   // the new link reads its own (`loadLibrary`)
         self.server = server
     }
 
@@ -1183,7 +1186,7 @@ final class AppModel {
         persisted.serverConfig = nil; persisted.selectedLibraryIDs = nil; save()
         server = nil; library = []; channels = []; librarySections = []; freshItems = []
         username = ""; password = ""; pendingToken = nil; foundServers = []   // the plex.tv token and server tokens too
-        LibraryCache.clear(); ListCache.clear(); lists = [:]; Self.clearShelf()
+        LibraryCache.clear(); ListCache.clear(); lists = [:]; autoLists = nil; Self.clearShelf()
         URLCache.shared.removeAllCachedResponses()   // artwork fetched with the old token
         go(.welcome)
     }
@@ -1195,7 +1198,7 @@ final class AppModel {
         guard let server else { libraryLoading = false; return }   // dropped (pickPlexAddress): Building must not spin
         libraryGen += 1; let gen = libraryGen
         let link = persisted.serverConfig?.link ?? ""
-        if lists.isEmpty { lists = ListCache.load(link: link) ?? [:] }
+        if autoLists == nil, let saved = ListCache.load(link: link) { lists = saved.lists; autoLists = saved.auto }
         if library.isEmpty, let cached = await LibraryCache.load(link: link) {
             let merged = await Self.merged(cached)   // a cache written before copies were merged
             guard gen == libraryGen else { return }
@@ -1203,8 +1206,9 @@ final class AppModel {
             guard gen == libraryGen else { return }
         }
         guard refresh else { return }
-        // A list channel with nothing in the table (its file purged with the Caches) loads at once, to read its list again.
-        let listMissing = persisted.customChannels.contains { $0.listID.map { lists[$0] == nil } ?? false }
+        // Lists never read (the first launch of a build that airs them, or their file purged with the Caches), or a list
+        // channel with nothing in the table: load at once.
+        let listMissing = autoLists == nil || persisted.customChannels.contains { $0.listID.map { lists[$0] == nil } ?? false }
         if !force, !listMissing, !library.isEmpty, let age = LibraryCache.age, age < 6 * 3600 { libraryLoading = false; return }   // init set it
         libraryLoading = true; libraryError = nil
         do {
@@ -1239,32 +1243,43 @@ final class AppModel {
         libraryLoading = false
     }
 
-    /// With a full load: what each playlist and collection on the air holds now. Only a list this server lists is read: a
-    /// channel made on another server (signed out, then into this one) keeps that server's id, which here could name any
-    /// list, season or folder. A list that fails, or has nothing left that can air, keeps what it had; one with nothing yet
-    /// gets an empty row, so it is read again at the next full load and not at every launch (`listMissing`). One that no
-    /// channel airs any more is forgotten.
+    /// With a full load: which of the server's playlists and collections are channels by themselves (`autoLists`), and what
+    /// each one on the air holds now. Only a list this server lists is read: a channel made on another server (signed out,
+    /// then into this one) keeps that server's id, which here could name any list, season or folder. A list that fails keeps
+    /// what it had, and so does a channel the viewer made when nothing left of its list can air; one with nothing yet gets an
+    /// empty row, so it is read again at the next full load and not at every launch (`listMissing`). One that no channel airs
+    /// any more is forgotten. A list the viewer made a channel of gets no second one.
     private func refreshLists(_ server: any MediaServer, link: String, sections: [LibrarySection]?, gen: Int) async {
-        let chips = Dictionary(persisted.customChannels.flatMap(\.rule).compactMap { c in c.listID.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
-        guard !chips.isEmpty || !lists.isEmpty else { return }
-        var read: [String: [String]] = [:], onServer: [ChannelBuilder.CandidateKind: Set<String>] = [:]
-        for (id, chip) in chips {
-            let kind: ChannelBuilder.CandidateKind = if case .playlist = chip { .playlist } else { .collection }
+        var read: [String: [String]] = [:], auto: [RuleChip] = []
+        for kind in [ChannelBuilder.CandidateKind.playlist, .collection] {
+            func ofKind(_ chip: RuleChip) -> Bool { if case .playlist = chip { kind == .playlist } else { kind == .collection } }
+            let found = try? await server.lists(kind, in: sections)
+            guard gen == libraryGen else { return }
+            guard let found else { auto += (autoLists ?? []).filter(ofKind); continue }
             // ponytail: a list of the same kind with the same id on the new server passes for the old one; a link kept with
             // each list channel would tell them apart.
-            if onServer[kind] == nil { onServer[kind] = Set((try? await server.lists(kind, in: sections))?.compactMap(\.id) ?? []) }
+            let made = Set(persisted.customChannels.flatMap(\.rule).filter(ofKind).compactMap(\.listID))
+            let picks = ChannelBuilder.biggest(found)
+            let held = await withTaskGroup(of: (String, [ListMember]?).self) { group in
+                for id in Set(picks.compactMap(\.id)).union(made.intersection(found.compactMap(\.id))) {
+                    group.addTask { (id, try? await server.members(of: id, kind)) }   // URLSession's 6-per-host cap paces them
+                }
+                var held: [String: [ListMember]] = [:]
+                for await (id, members) in group { held[id] = members }
+                return held
+            }
+            let rows = await Self.listed(held, in: library)
             guard gen == libraryGen else { return }
-            guard onServer[kind]?.contains(id) == true, let members = try? await server.members(of: id, kind) else { continue }
-            let ids = await Self.listed(members, in: library)
-            guard gen == libraryGen else { return }
-            if !ids.isEmpty { read[id] = ids }
+            read.merge(rows.filter { !$0.value.isEmpty }) { $1 }
+            auto += ChannelBuilder.automaticLists(kind, picks, rows: lists.merging(rows) { $1 })
         }
-        guard gen == libraryGen else { return }   // a sign-out while the last reads failed
         // Merged, not replaced: a channel made while this read keeps its row.
-        let used = Set(persisted.customChannels.compactMap(\.listID))
+        let made = Set(persisted.customChannels.compactMap(\.listID))
+        autoLists = auto.filter { !made.contains($0.listID!) }
+        let used = made.union(auto.compactMap(\.listID))
         lists = lists.merging(read) { $1 }.filter { used.contains($0.key) }
         for id in used where lists[id] == nil { lists[id] = [] }
-        ListCache.save(lists, link: link)
+        ListCache.save(lists, auto: autoLists, link: link)
     }
 
     /// Opening the app (launch, or back from the Home screen): ask the server for what's been added since the last full
@@ -1370,19 +1385,19 @@ enum LibraryCache {
     static var age: TimeInterval? { (UserDefaults.standard.object(forKey: "libraryCachedAt") as? Date).map { Date.now.timeIntervalSince($0) } }
 }
 
-/// What each playlist or collection channel airs (`AppModel.lists`), in a small file of its own beside the library cache:
-/// in the library's, every save would re-encode the whole library and restart its six-hour clock.
+/// What each playlist or collection channel airs (`AppModel.lists`) and which are automatic (`autoLists`; a file from an
+/// earlier build has none), in a small file of its own beside the library cache: in the library's, every save would re-encode the whole library and restart its six-hour clock.
 enum ListCache {
     private static var url: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("lists.json")
     }
-    private struct File: Codable { let link: String; let lists: [String: [String]] }
-    static func load(link: String) -> [String: [String]]? {
+    private struct File: Codable { let link: String; let lists: [String: [String]]; let auto: [RuleChip]? }
+    static func load(link: String) -> (lists: [String: [String]], auto: [RuleChip]?)? {
         guard let f = try? JSONDecoder().decode(File.self, from: Data(contentsOf: url)), f.link == link else { return nil }
-        return f.lists
+        return (f.lists, f.auto)
     }
-    static func save(_ lists: [String: [String]], link: String) {
-        do { try JSONEncoder().encode(File(link: link, lists: lists)).write(to: url, options: .atomic) } catch { print("ListCache.save:", error) }
+    static func save(_ lists: [String: [String]], auto: [RuleChip]?, link: String) {
+        do { try JSONEncoder().encode(File(link: link, lists: lists, auto: auto)).write(to: url, options: .atomic) } catch { print("ListCache.save:", error) }
     }
     static func clear() { try? FileManager.default.removeItem(at: url) }
 }

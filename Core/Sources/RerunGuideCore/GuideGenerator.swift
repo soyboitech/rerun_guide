@@ -11,9 +11,9 @@ public enum ChannelBuilder {
     /// No channel mixes films and TV: a genre gets a films shelf with ≥ `minItems` films and a TV shelf with ≥ `minItems`
     /// episodes, and director, actor and year channels are films. Only the biggest groups make the lineup (`maxSeries`
     /// marathons, `maxPeople` directors and actors, 3 years). A channel whose episodes are all one show's plays In order,
-    /// like a marathon (`isOneShow`).
+    /// like a marathon (`isOneShow`). `lists` (`automaticLists`) end it, a channel each, In order as the list is.
     public static func automaticChannels(from library: [MediaItem], minItems: Int = 4, maxSeries: Int = 24, maxPeople: Int = 12,
-                                         now: Date = .now) -> [ChannelDefinition] {
+                                         now: Date = .now, lists: [RuleChip] = []) -> [ChannelDefinition] {
         func def(_ id: String, _ name: String, _ tag: String, _ rule: [RuleChip], order: PlayOrder = .shuffle) -> ChannelDefinition {
             ChannelDefinition(id: id, number: 0, name: name, tag: tag, rule: rule, order: order)
         }
@@ -105,6 +105,13 @@ public enum ChannelBuilder {
                                       ("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", [RuleChip.favorite, .tv])] {
             let items = library.filter { i in rule.allSatisfy { matches($0, i, now: now) } }
             if items.count >= minItems { all.append(def(id, name, tag, rule, order: isOneShow(items) ? .inOrder : .shuffle)) }
+        }
+        for chip in lists {
+            switch chip {
+            case .playlist(let id, let title): all.append(def("playlist:\(id)", title, "Playlist", [chip], order: .inOrder))
+            case .collection(let id, let title): all.append(def("collection:\(id)", title, "Collection", [chip], order: .inOrder))
+            default: break
+            }
         }
         var n = 0
         for i in all.indices {
@@ -221,8 +228,9 @@ public enum ChannelBuilder {
         let list = definition.listID
         let items: [MediaItem]
         if let list {
-            let byID = Dictionary(library.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            items = (lists[list] ?? []).compactMap { byID[$0] }.filter { item in rule.allSatisfy { $0.listID != nil || matches($0, item, now: now) } }
+            let ids = lists[list] ?? [], listed = Set(ids)
+            let byID = Dictionary(library.lazy.filter { listed.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            items = ids.compactMap { byID[$0] }.filter { item in rule.allSatisfy { $0.listID != nil || matches($0, item, now: now) } }
         } else {
             items = library.filter { item in rule.allSatisfy { matches($0, item, now: now) } }
         }
@@ -398,18 +406,40 @@ public enum ChannelBuilder {
     /// The library ids a playlist or collection airs, in its order: a member by its id, else by `Duplicates.key` (the copy
     /// the merge kept, maybe another library's); a show as its episodes in order (by its id, else its title). What is not
     /// in the libraries on the air is left out, and nothing airs twice.
-    public static func listItems(_ members: [ListMember], in library: [MediaItem]) -> [String] {
+    public static func listItems(_ members: [ListMember], in library: [MediaItem]) -> [String] { listRows(["": members], in: library)[""]! }
+
+    /// `listItems` of many lists, by list id: the library is indexed once for all of them.
+    public static func listRows(_ lists: [String: [ListMember]], in library: [MediaItem]) -> [String: [String]] {
         let byID = Dictionary(library.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let byKey = Dictionary(library.compactMap { i in Duplicates.key(i).map { ($0, i) } }, uniquingKeysWith: { a, _ in a })
-        var seen = Set<String>()
-        return members.flatMap { m -> [MediaItem] in
-            switch m {
-            case .item(let i): return [byID[i.id] ?? Duplicates.key(i).flatMap { byKey[$0] }].compactMap { $0 }
-            case .show(let id, let title):
-                let byShow = library.filter { $0.kind == .episode && $0.seriesID == id }
-                return (byShow.isEmpty ? library.filter { $0.kind == .episode && $0.seriesTitle == title } : byShow).sorted(by: episodeOrder)
-            }
-        }.map(\.id).filter { seen.insert($0).inserted }
+        let byShow = Dictionary(grouping: library.filter { $0.kind == .episode }, by: \.seriesID)
+        return lists.mapValues { members in
+            var seen = Set<String>()
+            return members.flatMap { m -> [MediaItem] in
+                switch m {
+                case .item(let i): return [byID[i.id] ?? Duplicates.key(i).flatMap { byKey[$0] }].compactMap { $0 }
+                case .show(let id, let title):
+                    return (byShow[id] ?? library.filter { $0.kind == .episode && $0.seriesTitle == title }).sorted(by: episodeOrder)
+                }
+            }.map(\.id).filter { seen.insert($0).inserted }
+        }
+    }
+
+    /// The server's playlists or collections to look into for channels of their own: the biggest, by name.
+    /// shortcut: 24 of a kind, as many as marathons; a server full of collections gets the rest by hand in New channel.
+    public static func biggest(_ found: [Candidate], max: Int = 24) -> [Candidate] {
+        found.filter { $0.id != nil }.sorted { ($1.count, $0.name, $0.id!) < ($0.count, $1.name, $1.id!) }.prefix(max)
+            .sorted { ($0.name, $0.id!) < ($1.name, $1.id!) }
+    }
+
+    /// Those of them that become channels: `rows` (`listRows`) has `minItems` titles or more, as for every automatic channel,
+    /// and no list before airs the same (a film library and its 4K twin each keep the collection).
+    public static func automaticLists(_ kind: CandidateKind, _ found: [Candidate], rows: [String: [String]], minItems: Int = 4) -> [RuleChip] {
+        var seen = Set<[String]>()
+        return found.compactMap { c in
+            guard let id = c.id, let ids = rows[id], ids.count >= minItems, seen.insert(ids).inserted else { return nil }
+            return kind == .playlist ? .playlist(id: id, title: c.name) : .collection(id: id, title: c.name)
+        }
     }
 
     static func decadeTag(_ genre: String, years: [Int]) -> String {
@@ -512,11 +542,13 @@ public enum GuideGenerator {
     }
 
     /// Who gives way to whom: In order channels never do, then turns channels (they swap), then shuffle and newest first
-    /// (they take the next free item), and last the "what's new" channels and any with an Unwatched or a favorite chip:
-    /// their items are this device's own finds and the signed-in user's watched state and favorites, so a new find, a
-    /// finished film or a new favorite moves nothing before them.
+    /// (they take the next free item), and last the "what's new" channels, any with an Unwatched or a favorite chip and the
+    /// automatic playlist and collection channels: their items are this device's own finds and the signed-in user's watched
+    /// state, favorites and lists, so a new find, a finished film, a new favorite or a new playlist moves nothing before them.
     static func tier(_ ch: Channel) -> Int {
-        ChannelBuilder.isFresh(ch.definition) || ch.definition.rule.contains(.unwatched) || ch.definition.rule.contains(.favorite) ? 3 : !isContinuous(ch) ? 2 : ch.order == .inOrder ? 0 : 1
+        let d = ch.definition
+        if ChannelBuilder.isFresh(d) || d.rule.contains(.unwatched) || d.rule.contains(.favorite) || (d.listID != nil && !d.isCustom) { return 3 }
+        return !isContinuous(ch) ? 2 : ch.order == .inOrder ? 0 : 1
     }
 
     /// The lineup by (tier, number, id), hidden channels and channel 99 included. What a channel airs can move only the

@@ -127,15 +127,16 @@ extension AppModel {
     /// can air: a toast and no channel (an empty channel is left out of Channels, so it could never be deleted).
     private func askMembers(_ kind: ChannelBuilder.CandidateKind, _ c: ChannelBuilder.Candidate) {
         guard let id = c.id else { return }
+        if let on = channels.first(where: { !$0.isCustom && $0.definition.listID == id }) { toast("\(c.name) is already on channel \(on.number)."); return }
         guard let server else { toast("Could not connect to the server."); return }
         let ask = beginListAsk("Getting \(c.name)…")
         Task {
             do {
                 let members = try await server.members(of: id, kind)
-                let ids = await Self.listed(members, in: library + freshItems)
+                let ids = await Self.listed([id: members], in: library + freshItems)[id] ?? []
                 guard endListAsk(ask) else { return }
                 guard !ids.isEmpty else { toast("Nothing in \(c.name) is in the libraries on the air."); return }
-                lists[id] = ids; ListCache.save(lists, link: persisted.serverConfig?.link ?? "")
+                lists[id] = ids; ListCache.save(lists, auto: autoLists, link: persisted.serverConfig?.link ?? "")
                 createChannel(kind, c)
             } catch {
                 guard endListAsk(ask) else { return }
