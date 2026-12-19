@@ -153,10 +153,12 @@ export function LinkScreen() {
             </Row>
           ))}
           <Row gap={16} style={{ alignItems: 'center', marginTop: 16 }}>
-            <div style={{
-              width: 14, height: 14, flex: 'none', borderRadius: '50%', background: model.linked ? hex('#7fd39a') : t.accent,
-              animation: model.linked || model.authError != null ? 'none' : 'rgPulse 700ms ease-in-out infinite alternate',
-            }} />
+            {model.linked && model.authError == null
+              ? <Spinner tint={hex('#7fd39a')} scale={0.5} style={{ width: 32, height: 32, flex: 'none' }} />
+              : <div style={{
+                width: 14, height: 14, flex: 'none', borderRadius: '50%', background: t.accent,
+                animation: model.authError != null ? 'none' : 'rgPulse 700ms ease-in-out infinite alternate',
+              }} />}
             <div style={{ ...natural(t.body(30)), color: model.authError == null ? t.mute : t.accent }}>{status}</div>
           </Row>
         </Column>
