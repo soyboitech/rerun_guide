@@ -741,7 +741,7 @@ extension GuideGeneratorTests {
     }
 
     /// Viewer’s Choice: the viewer's favorites on two channels, films and TV, from 4 items as every automatic channel. They
-    /// come last, after the holiday channel, so no other channel's number moves; one show's episodes play In order, and
+    /// come last, so no other channel's number moves; one show's episodes play In order, and
     /// both give way to every other channel, as Unwatched does.
     func testViewersChoice() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -752,11 +752,10 @@ extension GuideGeneratorTests {
             MediaItem(id: "xmas\($0)", kind: .movie, title: "Film \($0)", runtime: 5400, overview: "Santa Claus is stuck in the chimney.")
         }
         let plain = ChannelBuilder.automaticChannels(from: base, now: now)
-        XCTAssertEqual(plain.last?.id, "holiday")
         XCTAssertEqual(ChannelBuilder.automaticChannels(from: fav(base, ["m1", "m2", "m3"]), now: now).map(\.id), plain.map(\.id))   // 3 is too few
         let lib = fav(base, ["m1", "m2", "m3", "m4", "smh"])
         let defs = ChannelBuilder.automaticChannels(from: lib, now: now)
-        XCTAssertEqual(defs.suffix(3).map(\.id), ["holiday", "favorites:movies", "favorites:tv"])
+        XCTAssertEqual(defs.suffix(2).map(\.id), ["favorites:movies", "favorites:tv"])
         let before = Dictionary(uniqueKeysWithValues: plain.map { ($0.id, $0.number) })
         for d in defs where before[d.id] != nil { XCTAssertEqual(d.number, before[d.id], d.id) }   // the holiday channel's too
         let films = defs[defs.count - 2], tv = defs[defs.count - 1]

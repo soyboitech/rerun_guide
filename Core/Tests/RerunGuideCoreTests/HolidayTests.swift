@@ -123,20 +123,26 @@ final class HolidayTests: XCTestCase {
                        ["c0", "c1", "c2", "Die Hard"])
     }
 
-    /// The channel goes last, so no other channel's number moves, and only when some holiday has enough films.
-    func testLineup() {
+    /// The channel follows the new arrivals, and only when some holiday has enough films. The channels right behind it step
+    /// up to make room; every other keeps its number.
+    func testLineup() throws {
         let now = date(2026, 12, 1)
         let base = DemoMediaServer.items.filter { !$0.genres.contains("Horror") }   // the demo's horror is Halloween's
         let plain = ChannelBuilder.automaticChannels(from: base, now: now)
         XCTAssertFalse(plain.contains { $0.id == "holiday" })
         let festive = ChannelBuilder.automaticChannels(from: base + films, now: now)
-        let h = festive.last!
+        let i = try XCTUnwrap(festive.firstIndex { $0.id == "holiday" }), h = festive[i]
         XCTAssertEqual([h.id, h.name, h.tag], ["holiday", "Holiday Special", "Films for the nearest holiday"])
         XCTAssertEqual(h.rule, [.holiday])
         XCTAssertEqual(h.rule.map(\.label), ["Nearest holiday"])
-        let before = Dictionary(uniqueKeysWithValues: plain.map { ($0.id, $0.number) })
-        for d in festive where before[d.id] != nil { XCTAssertEqual(d.number, before[d.id], d.id) }
-        XCTAssertTrue((1...3).contains(h.number - festive[festive.count - 2].number))
+        XCTAssertEqual(festive.filter { $0.id != "holiday" }.map(\.id), plain.map(\.id))
+        XCTAssertEqual(festive[i - 1].id, plain.last { ["lead:new-movies", "lead:new-tv", "lead:just-added", "lead:unwatched", "lead:just-added-tv"].contains($0.id) }?.id)
+        XCTAssertEqual(h.number, festive[i - 1].number + 1)
+        XCTAssertTrue(zip(festive, festive.dropFirst()).allSatisfy { $0.number < $1.number })
+        XCTAssertEqual(festive[..<i].map(\.number), plain[..<i].map(\.number))
+        let moved = zip(festive[(i + 1)...], plain[i...]).prefix { $0.number != $1.number }.count
+        XCTAssertEqual(festive[(i + 1 + moved)...].map(\.number), plain[(i + moved)...].map(\.number))
+        XCTAssertLessThan(moved, 8)
         let ch = ChannelBuilder.channels([h], in: base + films, now: now)[0]
         XCTAssertEqual(ch.items.count, films.count)   // every holiday's films, Groundhog Day too; the day picks
         XCTAssertFalse(ch.items.contains { $0.kind == .episode })

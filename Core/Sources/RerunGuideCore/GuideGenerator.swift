@@ -100,12 +100,7 @@ public enum ChannelBuilder {
         var rng = SeededGenerator(seed: "retro-binge-dial")
         let rest = (genres + themes + series + directors + actors + years).sorted { $0.id < $1.id }.shuffled(using: &rng)
         var all = lead + rest
-        // Last, so it renumbers nothing: films for the nearest holiday, picked day by day (`Holiday`). The tag stays put:
-        // a lineup built on February 1 can still be up on the 2nd.
-        if Holiday.allCases.contains(where: { h in library.lazy.filter(h.has).count >= max(minItems, Holiday.minFilms) }) {
-            all.append(def("holiday", "Holiday Special", "Films for the nearest holiday", [.holiday]))
-        }
-        // Last of all, so they renumber nothing either: the viewer's favorites (`MediaItem.favorite`), films and TV.
+        // Last, so they renumber nothing: the viewer's favorites (`MediaItem.favorite`), films and TV.
         for (id, name, tag, rule) in [("favorites:movies", "Viewer’s Choice", "Your favorite films", [RuleChip.favorite, .movies]),
                                       ("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", [RuleChip.favorite, .tv])] {
             let items = library.filter { i in rule.allSatisfy { matches($0, i, now: now) } }
@@ -116,6 +111,16 @@ public enum ChannelBuilder {
             n = i == 0 ? 2 : n + 1 + Int(StableHash.fnv1a(all[i].id) % 3)
             if n == Channel.scrambledNumber { n += 1 }   // 99 belongs to the scrambled channel
             all[i].number = n
+        }
+        // Films for the nearest holiday, picked day by day (`Holiday`), after the new arrivals. The tag stays put: a lineup
+        // built on February 1 can still be up on the 2nd. Added once the rest are numbered, so only the few channels right
+        // behind it step up.
+        if Holiday.allCases.contains(where: { h in library.lazy.filter(h.has).count >= max(minItems, Holiday.minFilms) }) {
+            let at = all.prefix { $0.id.hasPrefix("lead:") && !$0.id.hasPrefix("lead:classic") }.count
+            var holiday = def("holiday", "Holiday Special", "Films for the nearest holiday", [.holiday])
+            holiday.number = at == 0 ? 2 : all[at - 1].number + 1
+            all.insert(holiday, at: at)
+            all = numberedOnce(all, taken: [Channel.scrambledNumber], kept: [])
         }
         return all
     }
