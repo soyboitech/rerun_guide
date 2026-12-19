@@ -130,9 +130,14 @@ struct LinkScreen: View {
                         }
                     }
                     HStack(spacing: 16) {
-                        Circle().fill(model.linked ? Color(hex: "#7fd39a") : t.accent).frame(width: 14, height: 14)
-                            .opacity(model.linked || model.authError != nil ? 1 : (pulse ? 0.25 : 1))
-                            .animation(model.linked ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
+                        if model.linked && model.authError == nil {
+                            // The TV's own spinner fills only 40 of its 64 points.
+                            Spinner(scale: Platform.isTV ? 0.8 : 0.5, tint: Color(hex: "#7fd39a")).frame(width: 32, height: 32)
+                        } else {
+                            Circle().fill(t.accent).frame(width: 14, height: 14)
+                                .opacity(model.authError != nil ? 1 : (pulse ? 0.25 : 1))
+                                .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
+                        }
                         Text(status).font(t.body(30)).foregroundStyle(model.authError == nil ? t.mute : t.accent)
                     }
                     .padding(.top, 16)
