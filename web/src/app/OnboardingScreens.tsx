@@ -85,11 +85,7 @@ export function AddressScreen() {
   const model = useModel()
   const t = useTheme()
   const n = model.foundServers.length
-  // At most three server rows fit above Continue; the window slides with focus so Continue never leaves the screen.
-  const cap = 3
-  const near = Math.min(Math.max(model.focusIndex - 1, 0), Math.max(n - 1, 0))
-  const start = useSticky(Math.min(Math.max(near - 1, 0), Math.max(n - cap, 0)))
-  const end = Math.min(start + cap, n)
+  const [start, end] = useRowWindow(n, 3, model.focusIndex - 1)
   const name = ServerKind.displayName(model.serviceKind)
   const account = model.foundServers.some(s => s.accessToken !== '')   // rows from the account
   // A web app can't search the network (no UDP), so the only rows are the servers on the linked Plex or Emby account:
@@ -112,7 +108,7 @@ export function AddressScreen() {
       <FormRow label="Server address" focused={model.focusIndex === 0} attrs={tapSelects(model, () => { model.focusIndex = 0 })}>
         <ValueText value={model.typedAddress} placeholder="http://" focused={model.focusIndex === 0} />
       </FormRow>
-      {n > 0 && <SectionLabel text={n > cap ? `${source} · ${start + 1}–${end} of ${n}` : source} />}
+      {n > 0 && <SectionLabel text={end - start < n ? `${source} · ${start + 1}–${end} of ${n}` : source} />}
       {rows}
       <PillButton label="Continue" focused={model.focusIndex === n + 1} style={{ marginTop: 24 }}
         attrs={tapSelects(model, () => { model.focusIndex = n + 1 })} busy={model.authBusy} />
@@ -218,6 +214,7 @@ export function LibrariesScreen() {
   const model = useModel()
   const t = useTheme()
   const n = model.librarySections.length
+  const [start, end] = useRowWindow(n, n > 4 ? 3 : 4, model.focusIndex)
   useEffect(() => {   // LaunchedEffect(Unit): leaving the screen cancels the fetch
     const job = new AbortController()
     void model.fetchLibraries(job.signal)
@@ -226,7 +223,9 @@ export function LibrariesScreen() {
   return (
     <FormScreen kicker={`Connected to ${model.server?.serverName ?? ''}`} title="What goes in the lineup?"
       sub="Pick the libraries Rerun Guide may schedule. You can change this in the Settings any time.">
-      {model.librarySections.map((s, i) => {
+      {end - start < n && <SectionLabel text={`On this server · ${start + 1}–${end} of ${n}`} />}
+      {model.librarySections.slice(start, end).map((s, k) => {
+        const i = start + k
         const f = model.focusIndex === i
         const on = model.librarySelection.has(s.id)
         const ink = on ? (f ? t.focusBg : t.accentInk) : (f ? t.focusInk : t.ink)
@@ -342,6 +341,13 @@ function Header({ kicker, title, sub, width = 1300, subColor }: { kicker: string
       {sub != null && <Para text={sub} style={{ ...natural(t.body(32)), color: subColor ?? t.mute, maxWidth: width }} />}
     </Column>
   )
+}
+
+/** The rows of an `n`-row list a FormScreen shows, [first, past the last]: at most `cap`, as many as fit above Continue and
+ *  its error line. The window slides with the focused row, so Continue never leaves the screen. */
+function useRowWindow(n: number, cap: number, focus: number): [number, number] {
+  const start = useSticky(Math.min(Math.max(Math.min(focus, n - 1) - 1, 0), Math.max(n - cap, 0)))
+  return [start, Math.min(start + cap, n)]
 }
 
 /** The "Sign in" template: header + a 1100-wide column of rows at (140, 450), gap 14. */
