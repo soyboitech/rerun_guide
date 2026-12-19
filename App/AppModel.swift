@@ -94,6 +94,16 @@ struct ChannelEdit: Codable, Hashable {
     var order: PlayOrder?
     var tuneMode: TuneMode?
     var trailerBreaks: Bool?
+
+    /// Takes over what `d` changes of the channel as it `was`, and only that: what the viewer left alone follows the
+    /// automatic channel, whose name, number and order move with the library.
+    mutating func record(_ d: ChannelDefinition, was: ChannelDefinition) {
+        if d.name != was.name { name = d.name }
+        if d.number != was.number { number = d.number }
+        if d.order != was.order { order = d.order }
+        if d.tuneMode != was.tuneMode { tuneMode = d.tuneMode }
+        if d.trailerBreaks != was.trailerBreaks { trailerBreaks = d.trailerBreaks }
+    }
 }
 
 struct ServerConfig: Codable {
@@ -917,7 +927,7 @@ final class AppModel {
     /// renumber it; `fresh` only adds to the "what's new" channels.
     nonisolated static func resolve(_ library: [MediaItem], fresh: [MediaItem] = [], edits: [String: ChannelEdit], custom: [ChannelDefinition],
                                     lists: [String: [String]] = [:]) -> (auto: [ChannelDefinition], channels: [Channel]) {
-        let auto = ChannelBuilder.automaticChannels(from: library)
+        var auto = ChannelBuilder.automaticChannels(from: library)
         var defs = auto
         for i in defs.indices {
             guard let e = edits[defs[i].id] else { continue }
@@ -927,16 +937,10 @@ final class AppModel {
             if let v = e.trailerBreaks { defs[i].trailerBreaks = v }
             if let v = e.tuneMode { defs[i].tuneMode = v }
         }
-        // The channels at the end of the automatic lineup (the holiday channel, then Viewer’s Choice) step past a
-        // custom channel's number, and past each other, as the lineup steps past 99.
-        var taken = Set(custom.map(\.number))
-        for id in ["holiday", "favorites:movies", "favorites:tv"] {
-            guard let i = defs.firstIndex(where: { $0.id == id }) else { continue }
-            if edits[id]?.number == nil {
-                while taken.contains(defs[i].number) || defs[i].number == Channel.scrambledNumber { defs[i].number += 1 }
-            }
-            taken.insert(defs[i].number)
-        }
+        // A new title can renumber most of the automatic lineup, onto a number the viewer gave to another channel.
+        defs = ChannelBuilder.numberedOnce(defs, taken: Set(custom.map(\.number) + [scrambled(edits[Channel.scrambledID]).number]),
+                                           kept: Set(edits.filter { $0.value.number != nil }.keys))
+        for i in auto.indices where edits[auto[i].id]?.number == nil { auto[i].number = defs[i].number }   // what a reset goes back to
         defs += custom
         var resolved = ChannelBuilder.channels(defs, in: library, fresh: fresh, lists: lists)
         if !library.isEmpty { resolved.append(scrambled(edits[Channel.scrambledID])) }   // channel 99 rides along with any real lineup
@@ -965,11 +969,7 @@ final class AppModel {
             change(&persisted.customChannels[i])
         } else if let ch = channel(id) {
             var d = ch.definition; change(&d)
-            var e = persisted.channelEdits[id] ?? ChannelEdit()
-            e.name = d.name; e.number = d.number; e.trailerBreaks = d.trailerBreaks; e.tuneMode = d.tuneMode
-            // The order only once the viewer sets it: left alone, it follows the automatic channel's (`automaticChannels`).
-            if d.order != ch.order { e.order = d.order }
-            persisted.channelEdits[id] = e
+            persisted.channelEdits[id, default: ChannelEdit()].record(d, was: ch.definition)
             save(); splice(d); return
         }
         save()
@@ -1048,7 +1048,7 @@ final class AppModel {
     }
 
     /// Lowest unused channel number from 50 up (the prototype's rule for custom channels).
-    var nextFreeNumber: Int { let used = Set(channels.map(\.number)); var n = 50; while used.contains(n) { n += 1 }; return n }
+    var nextFreeNumber: Int { let used = Set(channels.map(\.number) + persisted.customChannels.map(\.number)); var n = 50; while used.contains(n) { n += 1 }; return n }
 
     // MARK: Server / library
 
