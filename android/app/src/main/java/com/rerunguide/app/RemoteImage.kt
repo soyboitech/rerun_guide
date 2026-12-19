@@ -52,8 +52,8 @@ internal class Decoded(bitmap: Bitmap, val full: Boolean) {
 }
 
 internal object RemoteImages {
-    /** About an eighth of the heap, by decoded bytes. */
-    val cache = object : LruCache<String, Decoded>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+    /** An eighth of the normal heap, by decoded bytes. */
+    val cache = object : LruCache<String, Decoded>((AppModel.heapBytes / 8).toInt()) {
         override fun sizeOf(key: String, value: Decoded) = value.bytes
     }
 

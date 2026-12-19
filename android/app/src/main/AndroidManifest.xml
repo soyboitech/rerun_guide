@@ -7,8 +7,10 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- largeHeap: a refresh holds two copies of the library, and 100,000 items run a 192 MB heap out of memory. -->
     <application
         android:allowBackup="true"
+        android:largeHeap="true"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
         android:label="Rerun Guide"

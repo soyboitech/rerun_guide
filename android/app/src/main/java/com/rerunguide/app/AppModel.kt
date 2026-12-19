@@ -1,5 +1,6 @@
 package com.rerunguide.app
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -578,6 +579,9 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         lateinit var defaults: SharedPreferences
         /** The Caches directory (LibraryCache). */
         lateinit var cacheDir: File
+        /** The device's normal heap limit. `largeHeap` is there for the library: the picture cache and the player's buffer,
+         *  which fill whatever they are given, stay a share of this. */
+        var heapBytes = 0L
         /** Left out of backups and device transfers (`noBackupFilesDir`). */
         lateinit var noBackupDir: File
 
@@ -671,6 +675,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     init {
         defaults = context.getSharedPreferences("defaults", Context.MODE_PRIVATE)
         cacheDir = context.cacheDir
+        heapBytes = context.getSystemService(ActivityManager::class.java).memoryClass * 1_048_576L
         noBackupDir = context.noBackupFilesDir
         captioning = context.getSystemService(CaptioningManager::class.java)
         accessibility = context.getSystemService(AccessibilityManager::class.java)
@@ -1529,11 +1534,19 @@ object LibraryCache {
     /** The first line is the link and how many items follow, so a file cut short between two lines is not taken for a
      *  smaller library. Null with no cache yet, an older schema, another link's or a damaged file: the refresh replaces it. */
     internal fun read(file: File, link: String): List<MediaItem>? = try {
+        // One copy of what a show's episodes repeat, as in a load from the server: a third of the memory on a TV library.
+        val seen = HashMap<Any, Any>()
+        @Suppress("UNCHECKED_CAST") fun <T : Any> one(v: T): T = seen.getOrPut(v) { v } as T
         file.useLines { lines ->
             val line = lines.iterator()
             val head = JSONObject(line.next())
             if (head.getString("link") != link) null
-            else line.asSequence().map { MediaItem.fromJson(JSONObject(it)) }.toList().takeIf { it.size == head.getInt("count") }
+            else line.asSequence().map { MediaItem.fromJson(JSONObject(it)) }.map { m ->
+                m.copy(seriesTitle = m.seriesTitle?.let(::one), seriesID = m.seriesID?.let(::one), genres = one(m.genres),
+                       artworkPath = m.artworkPath?.let(::one), backdropPath = m.backdropPath?.let(::one),
+                       contentRating = m.contentRating?.let(::one), directors = one(m.directors), actors = one(m.actors),
+                       libraryID = m.libraryID?.let(::one))
+            }.toList().takeIf { it.size == head.getInt("count") }
         }
     } catch (e: Exception) { null }
 

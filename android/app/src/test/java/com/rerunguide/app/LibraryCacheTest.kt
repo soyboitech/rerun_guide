@@ -4,6 +4,7 @@ import com.rerunguide.core.MediaItem
 import com.rerunguide.core.instantOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import java.io.File
 
@@ -35,5 +36,14 @@ class LibraryCacheTest {
 
         LibraryCache.write(file, emptyList(), "m|u")   // a server with nothing on it is a cache too
         assertEquals(emptyList<MediaItem>(), LibraryCache.read(file, "m|u"))
+    }
+
+    /** What a show's episodes repeat is held once: read back, a library must not take more memory than it did loaded. */
+    @Test fun repeatedTextIsShared() {
+        val file = File.createTempFile("library", ".jsonl").apply { deleteOnExit() }
+        LibraryCache.write(file, (1..2).map { MediaItem(id = "$it", kind = MediaItem.Kind.episode, title = "E$it", seriesTitle = "Show",
+            genres = listOf("Comedy"), runtime = 1320.0, actors = listOf("A", "B")) }, "m|u")
+        val (a, b) = LibraryCache.read(file, "m|u")!!
+        assertSame(a.seriesTitle, b.seriesTitle); assertSame(a.genres, b.genres); assertSame(a.actors, b.actors)
     }
 }

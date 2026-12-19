@@ -588,7 +588,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory().setConnectTimeoutMs(60_000).setReadTimeoutMs(60_000))))
         // Plays once half a second is buffered, not 2.5 s (as the guide's preview): AVPlayer starts as soon as it can keep
         // up. Against an Emby server in testing it reached READY ~0.6 s sooner on average, with no rebuffering in 35 s.
-        // The buffer has a size too, a sixth of the app's heap (32 MB where the heap is 192 MB, as on the Google TV
+        // The buffer has a size too, a sixth of the normal heap (32 MB where that is 192 MB, as on the Google TV
         // emulator). ExoPlayer's own limit is 144 MB, and its 50 s of a film the server copies at 12 to 25 Mbps are 80 to
         // 160 MB, there within seconds of the tune (a copy is sent far faster than it plays). With the library in memory
         // that was the whole heap: an OutOfMemoryError in the loader, or at the next key press. The segment on its way
@@ -602,7 +602,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         // has been ahead for 3 s.
         .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
             DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 500, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
-            .setTargetBufferBytes((Runtime.getRuntime().maxMemory() / 6).toInt()).build())
+            .setTargetBufferBytes((AppModel.heapBytes / 6).toInt()).build())
         // Holds audio focus while it plays, so Alexa or a music app started over it pauses or ducks the program instead
         // of playing on top (Amazon's test 2a.18; Android TV expects it too). The guide's muted preview needs none.
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
