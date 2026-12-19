@@ -165,6 +165,14 @@ data class ChannelEdit(
     val tuneMode: TuneMode? = null,
     val trailerBreaks: Boolean? = null,
 ) {
+    /** With what `d` changes of the channel as it `was`, and only that: what the viewer left alone follows the automatic
+     *  channel, whose name, number and order move with the library. */
+    fun recording(d: ChannelDefinition, was: ChannelDefinition) = ChannelEdit(
+        name = if (d.name != was.name) d.name else name, number = if (d.number != was.number) d.number else number,
+        order = if (d.order != was.order) d.order else order, tuneMode = if (d.tuneMode != was.tuneMode) d.tuneMode else tuneMode,
+        trailerBreaks = if (d.trailerBreaks != was.trailerBreaks) d.trailerBreaks else trailerBreaks,
+    )
+
     fun toJson(): JSONObject = JSONObject().putOpt("name", name).putOpt("number", number).putOpt("order", order?.rawValue)
         .putOpt("tuneMode", tuneMode?.name).putOpt("trailerBreaks", trailerBreaks)
 
@@ -635,29 +643,20 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         fun resolve(library: List<MediaItem>, fresh: List<MediaItem>, edits: Map<String, ChannelEdit>, custom: List<ChannelDefinition>,
                     lists: Map<String, List<String>> = emptyMap()): Resolved {
             val auto = ChannelBuilder.automaticChannels(library)
-            val defs = auto.map { d ->
+            val edited = auto.map { d ->
                 val e = edits[d.id] ?: return@map d
                 d.copy(
                     name = e.name ?: d.name, number = e.number ?: d.number, order = e.order ?: d.order,
                     trailerBreaks = e.trailerBreaks ?: d.trailerBreaks, tuneMode = e.tuneMode ?: d.tuneMode,
                 )
-            }.toMutableList()
-            // The channels at the end of the automatic lineup (the holiday channel, then Viewer’s Choice) step past a
-            // custom channel's number, and past each other, as the lineup steps past 99.
-            val taken = custom.map { it.number }.toMutableSet()
-            for (id in listOf("holiday", "favorites:movies", "favorites:tv")) {
-                val i = defs.indexOfFirst { it.id == id }
-                if (i < 0) continue
-                if (edits[id]?.number == null) {
-                    var n = defs[i].number
-                    while (n in taken || n == Channel.scrambledNumber) n += 1
-                    defs[i] = defs[i].copy(number = n)
-                }
-                taken.add(defs[i].number)
             }
+            // A new title can renumber most of the automatic lineup, onto a number the viewer gave to another channel.
+            val defs = ChannelBuilder.numberedOnce(edited, taken = custom.map { it.number }.toSet() + scrambled(edits[Channel.scrambledID]).number,
+                kept = edits.filterValues { it.number != null }.keys)
             val resolved = ChannelBuilder.channels(defs + custom, library, fresh, lists = lists).toMutableList()
             if (library.isNotEmpty()) resolved.add(scrambled(edits[Channel.scrambledID]))   // channel 99 rides along with any real lineup
-            return Resolved(auto, resolved.sortedWith(byNumber))
+            // What a reset goes back to: the number it airs under, unless the viewer set one.
+            return Resolved(auto.zip(defs) { a, d -> if (edits[a.id]?.number == null) a.copy(number = d.number) else a }, resolved.sortedWith(byNumber))
         }
 
         /** `($0.number, $0.id) < ($1.number, $1.id)`, ids in Swift's string order (core `swiftCompare`). */
@@ -1122,10 +1121,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             val ch = channel(id)
             if (ch != null) {
                 val d = change(ch.definition)
-                val old = persisted.channelEdits[id] ?: ChannelEdit()
-                // The order only once the viewer sets it: left alone, it follows the automatic channel's (`automaticChannels`).
-                val e = old.copy(name = d.name, number = d.number, order = if (d.order != ch.order) d.order else old.order,
-                                 trailerBreaks = d.trailerBreaks, tuneMode = d.tuneMode)
+                val e = (persisted.channelEdits[id] ?: ChannelEdit()).recording(d, was = ch.definition)
                 persisted = persisted.copy(channelEdits = persisted.channelEdits + (id to e))
                 save(); splice(d); return
             }
@@ -1209,7 +1205,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
 
     /** Lowest unused channel number from 50 up (the prototype's rule for custom channels). */
     val nextFreeNumber: Int
-        get() { val used = channels.map { it.number }.toSet(); var n = 50; while (n in used) n += 1; return n }
+        get() { val used = (channels.map { it.number } + persisted.customChannels.map { it.number }).toSet(); var n = 50; while (n in used) n += 1; return n }
 
     // MARK: Server / library
 

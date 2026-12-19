@@ -48,4 +48,15 @@ class PersistedTest {
         assertEquals("custom:3", back.lastChannelID)   // the rest of the state is kept
         assertEquals(listOf(show), Persisted.fromJson(o.put("listChannels", "nonsense")).customChannels)
     }
+
+    /** An edit keeps only what the viewer changed: switching trailers off must not pin the channel's name and number, which
+     *  move with the library. */
+    @Test fun editKeepsOnlyTheChange() {
+        val was = ChannelDefinition("genre:Horror:movies", 12, "Fright Night", "Horror films", emptyList())
+        val e = ChannelEdit().recording(was.copy(trailerBreaks = false), was)
+        assertEquals(ChannelEdit(trailerBreaks = false), e)
+        assertEquals(ChannelEdit(number = 7, trailerBreaks = false), e.recording(was.copy(number = 7, trailerBreaks = false), was.copy(trailerBreaks = false)))
+        val start = ChannelEdit(tuneMode = TuneMode.start)   // back to the Settings' way of tuning in: the edit goes
+        assertEquals(ChannelEdit(), start.recording(was, was.copy(tuneMode = TuneMode.start)))
+    }
 }

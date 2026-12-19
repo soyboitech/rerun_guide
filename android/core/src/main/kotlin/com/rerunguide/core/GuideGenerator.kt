@@ -144,6 +144,17 @@ object ChannelBuilder {
 
     private data class Lead(val id: String, val name: String, val tag: String, val rule: List<RuleChip>, val order: PlayOrder)
 
+    /** `defs` (the automatic channels, with the viewer's edits on them) with no number twice: a typed number reaches one
+     *  channel only. Those in `kept`, whose number the viewer set, choose first; then each steps past `taken` (the custom
+     *  channels' numbers, and 99) and past the ones before it. */
+    fun numberedOnce(defs: List<ChannelDefinition>, taken: Set<Int>, kept: Set<String>): List<ChannelDefinition> {
+        val out = defs.toMutableList(); val used = taken.toMutableSet()
+        for (first in listOf(true, false)) for (i in out.indices) if ((out[i].id in kept) == first) {
+            while (!used.add(out[i].number)) out[i] = out[i].copy(number = out[i].number + 1)
+        }
+        return out
+    }
+
     /** Episodes, all of one show (`GuideGenerator.showKey`). An automatic channel of them plays In order, like the show's
      *  marathon: on Shuffle they would air at random, since shows take turns only from two. */
     internal fun isOneShow(items: List<MediaItem>): Boolean {
