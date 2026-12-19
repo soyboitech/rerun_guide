@@ -605,8 +605,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         }
 
         const val windowSpan: Double = 90 * 60.0
-        /** How many 30-min pages Right can move the window ahead: the last one ends 24 hours past the current half hour. */
-        const val maxWindowOffset = 45
+        /** How many 30-min pages Right can move the window ahead: the last one ends 3 days past the current half hour. */
+        const val maxWindowOffset = 3 * 48 - 3
 
         /** The system's caption settings and accessibility requests (`captionsAlwaysOn`, `audioDescriptions`). */
         private var captioning: CaptioningManager? = null

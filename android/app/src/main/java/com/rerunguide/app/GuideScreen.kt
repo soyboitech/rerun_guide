@@ -911,12 +911,12 @@ internal fun EverySecond(content: @Composable (Instant) -> Unit) = Periodic(1, c
 @Composable
 private fun TimeHeader(now: Instant, ws: Instant) {
     val labels = (0..2).map { ws.plusSeconds(it * GuideGenerator.blockLength) }
-    if (LocalTheme.current.mm) TimeBar(labels) else LateHeader(now, ws, labels)
+    if (LocalTheme.current.mm) TimeBar(now, labels) else LateHeader(now, ws, labels)
 }
 
 /** Midnight Movie: a solid bar, date + clock in the channel column, one labelled cell per half hour; no now marker. */
 @Composable
-private fun TimeBar(labels: List<Instant>) {
+private fun TimeBar(now: Instant, labels: List<Instant>) {
     val t = LocalTheme.current
     val extra = LocalStageWidth.current - 1920
     Row(Modifier.at(80, 528, 1760 + extra, 60), Arrangement.spacedBy(4.dp)) {
@@ -933,7 +933,7 @@ private fun TimeBar(labels: List<Instant>) {
             for (d in labels) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     Row(Modifier.fillMaxHeight().padding(start = 26.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        Txt(Clock.time(d), t.body(32, FontWeight.Bold), t.accent)
+                        Txt(t.heading(Clock.time(d, now)), t.body(32, FontWeight.Bold), t.accent)
                         Txt(Clock.ap(d), t.body(24, FontWeight.Bold), t.accent)
                     }
                     Box(Modifier.width(4.dp).fillMaxHeight().background(t.bg))
@@ -960,7 +960,7 @@ private fun LateHeader(now: Instant, ws: Instant, labels: List<Instant>) {
             val nearNow = live && nowPct * track - x in -95f..<170f
             val op = animateFloatAsState(if (nearNow) 0f else 1f, tween(400, easing = EaseInOut), label = "label")
             Row(Modifier.offset((x + 6).dp, 4.dp).graphicsLayer { alpha = op.value }, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Txt(Clock.time(d), t.body(26, FontWeight.SemiBold), t.dim)
+                Txt(Clock.time(d, now), t.body(26, FontWeight.SemiBold), t.dim)
                 Txt(Clock.ap(d), t.body(26, FontWeight.SemiBold), t.dim)
             }
         } }

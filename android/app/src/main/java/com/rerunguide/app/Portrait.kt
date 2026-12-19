@@ -524,7 +524,7 @@ private fun ProgramInfo(key: ProgramKey) {
     val now = Instant.now()
     val st = model.status(slot, now)
     val acts = model.infoActions(key)
-    val chip = when (st) { ProgramStatus.later -> "Later · ${Clock.time(slot.start)}"; ProgramStatus.past -> "Earlier"; else -> "On now" }
+    val chip = when (st) { ProgramStatus.later -> "Later · ${Clock.time(slot.start, now)}"; ProgramStatus.past -> "Earlier"; else -> "On now" }
     val whenText = when (st) {
         ProgramStatus.live -> "${(now.secondsSince(slot.start) / 60).toInt()} min in"
         ProgramStatus.`break` -> "${if (model.breakTrails(ch, slot)) "Trailers" else "Station break"} until ${Clock.time(slot.end)}"

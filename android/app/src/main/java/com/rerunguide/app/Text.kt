@@ -61,7 +61,13 @@ internal object Clock {
     private val timeF = DateTimeFormatter.ofPattern("h:mm", Locale.getDefault())
     private val apF = DateTimeFormatter.ofPattern("a", Locale.getDefault())
     private val dateF = DateTimeFormatter.ofPattern("EEE MMM d", Locale.getDefault())
+    private val weekdayF = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
     fun time(d: Instant): String = timeF.format(d.atZone(ZoneId.systemDefault()))
+    /** The guide's time labels: "8:00", or "Sun 8:00" on another day than `now`'s. */
+    fun time(d: Instant, now: Instant): String {
+        val day = d.atZone(ZoneId.systemDefault())
+        return (if (day.toLocalDate() == now.atZone(ZoneId.systemDefault()).toLocalDate()) "" else weekdayF.format(day) + " ") + time(d)
+    }
     fun ap(d: Instant): String = apF.format(d.atZone(ZoneId.systemDefault()))
     /** "WED OCT 22" (the Midnight Movie time bar). */
     fun date(d: Instant): String = dateF.format(d.atZone(ZoneId.systemDefault())).uppercase()
@@ -72,10 +78,12 @@ internal object Clock {
         val x = ap(a); val y = ap(b)
         return time(a) + (if (x != y) " $x" else "") + " – " + time(b) + " " + y
     }
-    /** "Starts in 45 min", "Starts in 2 hr 5 min" (spoken: "2 hours 5 minutes"): the guide reaches a day ahead. */
+    /** "Starts in 45 min", "Starts in 2 hr 5 min" (spoken: "2 hours 5 minutes"), "Starts in 1 day 21 hr": the guide
+     *  reaches 3 days ahead. */
     fun startsIn(seconds: Double, spoken: Boolean = false): String {
-        val m = kotlin.math.ceil(seconds / 60).toInt(); val h = m / 60; val r = m % 60
+        val m = kotlin.math.ceil(seconds / 60).toInt(); val d = m / 1440; val h = m / 60 % 24; val r = m % 60
         val hs = if (spoken) "$h hour${if (h == 1) "" else "s"}" else "$h hr"; val ms = if (spoken) "$r minute${if (r == 1) "" else "s"}" else "$r min"
+        if (d > 0) return "Starts in $d day${if (d == 1) "" else "s"}" + if (h == 0) "" else " $hs"
         return "Starts in " + if (h == 0) ms else if (r == 0) hs else "$hs $ms"
     }
 }

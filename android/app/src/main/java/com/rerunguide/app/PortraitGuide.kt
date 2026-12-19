@@ -94,7 +94,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Tonight's Lineup held upright (the iOS handoff §1; PortraitGuide.swift): header, the selected channel's preview, then
- *  the listings: channels down (looping, like the TV's) and 24 hours across (the TV guide's reach), with the channel column and time header
+ *  the listings: channels down (looping, like the TV's) and 3 days across (the TV guide's reach), with the channel column and time header
  *  pinned. Left alone they drift; a touch stops them until the idle setting runs out. At large font sizes the grid
  *  becomes a list of what's on now and next. */
 @Composable
@@ -184,7 +184,7 @@ fun AppModel.portraitLabel(ch: Channel, s: Slot, now: Instant): String {
     val whenText = when (status(s, now)) {
         ProgramStatus.live -> "On now, ${(now.secondsSince(s.start) / 60).toInt()} minutes in"
         ProgramStatus.`break` -> "On now, ${if (breakTrails(ch, s)) "trailers" else "station break"} until ${Clock.time(s.end)}"
-        ProgramStatus.later -> "Later"
+        ProgramStatus.later -> Clock.startsIn(s.start.secondsSince(now), spoken = true)
         else -> "Earlier"
     }
     val what = listOfNotNull(s.item.displayTitle, if (s.item.kind == MediaItem.Kind.episode) s.item.title else null).joinToString(", ")
@@ -198,7 +198,7 @@ private val Theme.focusFill get() = if (mm) focusBg else hex("#e2d2bc")
 
 // MARK: - Grid
 
-/** Half hours across the track: 24 hours, as far as the TV guide pages ahead (`AppModel.maxWindowOffset`). */
+/** Half hours across the track: 3 days, as far as the TV guide pages ahead (`AppModel.maxWindowOffset`). */
 private const val BLOCKS = AppModel.maxWindowOffset + 3
 private const val DRIFT = 18f        // dp a second
 private const val COAST = 0.5        // s: a flick's coast time constant (about UIScrollView's normal deceleration)
@@ -335,7 +335,7 @@ private fun PortraitGrid(gi: GuideInfo, modifier: Modifier) {
                     true
                 }
             }) {
-            TimeHeader(gi, p, colW, slotW, nowX, Modifier.height(headH.dp))
+            TimeHeader(gi, p, lo, hi, colW, slotW, nowX, Modifier.height(headH.dp))
             Row(Modifier.fillMaxWidth().weight(1f)
                 // The bottom fades out under the tab bar.
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -363,12 +363,11 @@ private fun PortraitGrid(gi: GuideInfo, modifier: Modifier) {
     }
 }
 
-/** Half-hour labels across the track. Late Show: a now pill on the current time. Midnight Movie: the clock in a red
+/** Half-hour labels across the track, `lo until hi`. Late Show: a now pill on the current time. Midnight Movie: the clock in a red
  *  block over the channel column and red labels on a dark bar. */
 @Composable
-private fun TimeHeader(gi: GuideInfo, p: androidx.compose.runtime.State<Offset>, colW: Float, slotW: Float, nowX: Float, modifier: Modifier) {
+private fun TimeHeader(gi: GuideInfo, p: androidx.compose.runtime.State<Offset>, lo: Int, hi: Int, colW: Float, slotW: Float, nowX: Float, modifier: Modifier) {
     val t = LocalTheme.current
-    val labels = (0 until BLOCKS).map { gi.ws.plusSeconds((it * GuideGenerator.blockLength).toLong()) }
     Box(modifier.fillMaxWidth().clearAndSetSemantics { }) {   // the header says the time once
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.width(colW.dp).fillMaxHeight()) {
@@ -380,18 +379,18 @@ private fun TimeHeader(gi: GuideInfo, p: androidx.compose.runtime.State<Offset>,
         }
         Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
             if (t.mm) Box(Modifier.fillMaxSize().padding(bottom = 4.dp).background(hex("#070505")))
-            labels.forEachIndexed { i, d ->
-                val lx = i * slotW
+            for (i in lo until hi) key(i) {
+                val lx = i * slotW; val d = gi.ws.plusSeconds((i * GuideGenerator.blockLength).toLong())
                 if (t.mm) Row(Modifier.offset { IntOffset((lx - p.value.x).dp.roundToPx(), 0) }.width(slotW.dp).fillMaxHeight().padding(bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).padding(start = 10.dp), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
-                        PText(Clock.time(d), t.pBody(16, FontWeight.Bold), t.accent)
+                        PText(t.heading(Clock.time(d, gi.now)), t.pBody(16, FontWeight.Bold), t.accent)
                         PText(Clock.ap(d), t.pBody(11, FontWeight.Bold), t.accent)
                     }
                     Box(Modifier.width(4.dp).fillMaxHeight().background(t.bg))
                 }
                 // A label the now pill would sit on gives way to it.
-                else if ((nowX - lx) !in -20f..66f) PText(Clock.time(d), t.pBody(13, FontWeight.SemiBold), t.dim,
+                else if ((nowX - lx) !in -20f..66f) PText(Clock.time(d, gi.now), t.pBody(13, FontWeight.SemiBold), t.dim,
                     Modifier.offset { IntOffset((lx - p.value.x).dp.roundToPx(), 0) }.padding(start = 6.dp, top = 8.dp))
             }
         }
@@ -425,14 +424,14 @@ private fun ChannelCell(ch: Channel, modifier: Modifier) {
     }
 }
 
-/** One channel's programs in half hours `lo until hi` of the 24 hours, at their places on the track. A row reads its
+/** One channel's programs in half hours `lo until hi` of the 3 days, at their places on the track. A row reads its
  *  programs in time order. */
 @Composable
 private fun TrackRow(ch: Channel, gi: GuideInfo, lo: Int, hi: Int, slotW: Float, rowH: Float, scrollX: () -> Float, modifier: Modifier, tap: (ProgramKey) -> Unit) {
     val model = LocalModel.current
     val block = GuideGenerator.blockLength
     val ws = gi.ws; val we = ws.plusSeconds((block * BLOCKS).toLong())
-    // The whole 24 hours wide: under the track's width a cell longer than the view would be cut to it.
+    // The whole 3 days wide: under the track's width a cell longer than the view would be cut to it.
     Box(modifier.wrapContentWidth(Alignment.Start, unbounded = true).width((slotW * BLOCKS).dp).height(rowH.dp)
         .semantics { contentDescription = "Channel ${ch.number}, ${ch.name}" + if (model.isFavorite(ch.id)) ", favorite" else "" }) {
         for (s in model.slots(ch, ws.plusSeconds((block * lo).toLong()), ws.plusSeconds((block * hi).toLong()))) key(s.start) {
