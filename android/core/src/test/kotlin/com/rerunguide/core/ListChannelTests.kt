@@ -64,6 +64,30 @@ class ListChannelTests {
         assertFalse(ChannelBuilder.channels(listOf(actor), demo, fresh = listOf(new)).first().items.any { it.id == "new" })
     }
 
+    /** The server's lists as channels of their own: the biggest of them, by name; from 4 titles, and the same titles once;
+     *  last in the lineup, so no other channel moves, in number or in what it airs; In order. */
+    @Test fun testAutomaticLists() {
+        fun c(name: String, id: String?, count: Int) = ChannelBuilder.Candidate(name, id, count)
+        val found = listOf(c("B", "b", 9), c("Small", "s", 1), c("A", "a", 5), c("None", null, 99))
+        assertEquals(listOf("A", "B"), ChannelBuilder.biggest(found, max = 2).map { it.name })
+        val films = demo.filter { it.kind == MediaItem.Kind.movie }.map { it.id }
+        val rows = mapOf("a" to films.take(4).reversed(), "b" to films.take(3), "twin" to films.take(4).reversed())
+        val some = listOf(c("A", "a", 4), c("A", "twin", 4), c("B", "b", 3), c("Unread", "u", 8))
+        val lists = ChannelBuilder.automaticLists(ChannelBuilder.CandidateKind.playlist, some, rows)
+        assertEquals(listOf(RuleChip.playlist("a", "A")), lists)
+        val now = instantOf(1_800_000_000.0)
+        val plain = ChannelBuilder.automaticChannels(demo, now = now)
+        val defs = ChannelBuilder.automaticChannels(demo, now = now, lists = lists + RuleChip.collection("c", "C"))
+        assertEquals(plain, defs.dropLast(2))
+        assertEquals(listOf(listOf("playlist:a", "A", "Playlist"), listOf("collection:c", "C", "Collection")), defs.takeLast(2).map { listOf(it.id, it.name, it.tag) })
+        assertTrue(defs.takeLast(2).all { it.order == PlayOrder.inOrder && !it.isCustom })
+        val before = GuideGenerator.schedule(ChannelBuilder.channels(plain, demo, now = now), now)
+        val channels = ChannelBuilder.channels(defs, demo, now = now, lists = mapOf("a" to rows.getValue("a"), "c" to films))
+        val after = GuideGenerator.schedule(channels, now)
+        assertEquals(rows["a"], channels[channels.size - 2].items.map { it.id })
+        for ((id, slots) in before) assertEquals(id, slots, after[id])
+    }
+
     /** The chips save as `series` does; saved definitions read one at a time skip one with a chip this build cannot read,
      *  where reading them all at once fails whole. */
     @Test fun testChipsAndLenientDefinitions() {

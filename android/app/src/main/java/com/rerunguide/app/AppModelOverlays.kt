@@ -135,15 +135,16 @@ private fun AppModel.askLists(kind: ChannelBuilder.CandidateKind) {
  *  can air: a toast and no channel (an empty channel is left out of Channels, so it could never be deleted). */
 private fun AppModel.askMembers(kind: ChannelBuilder.CandidateKind, c: ChannelBuilder.Candidate) {
     val id = c.id ?: return
+    channels.firstOrNull { !it.isCustom && it.definition.listID == id }?.let { toast("${c.name} is already on channel ${it.number}."); return }
     val server = server ?: run { toast("Could not connect to the server."); return }
     val ask = beginListAsk("Getting ${c.name}…")
     scope.launch {
         try {
             val members = server.members(id, kind)
-            val ids = AppModel.listed(members, library + freshItems)
+            val ids = AppModel.listed(mapOf(id to members), library + freshItems).getValue(id)
             if (!endListAsk(ask)) return@launch
             if (ids.isEmpty()) { toast("Nothing in ${c.name} is in the libraries on the air."); return@launch }
-            lists = lists + (id to ids); ListCache.save(lists, persisted.serverConfig?.link ?: "")
+            lists = lists + (id to ids); ListCache.save(lists, autoLists, persisted.serverConfig?.link ?: "")
             createChannel(kind, c)
         } catch (e: CancellationException) {
             throw e

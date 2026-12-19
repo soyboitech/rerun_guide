@@ -21,10 +21,11 @@ object ChannelBuilder {
      * No channel mixes films and TV: a genre gets a films channel with ≥ `minItems` films and a TV channel with
      * ≥ `minItems` episodes, and director, actor and year channels are films. Only the biggest groups make the lineup
      * (`maxSeries` marathons, `maxPeople` directors and actors, 3 years). A channel whose episodes are all one show's
-     * plays In order, like a marathon (`isOneShow`).
+     * plays In order, like a marathon (`isOneShow`). `lists` (`automaticLists`) end it, a channel each, In order as the
+     * list is.
      */
     fun automaticChannels(from: List<MediaItem>, minItems: Int = 4, maxSeries: Int = 24, maxPeople: Int = 12,
-                          now: Instant = Instant.now()): List<ChannelDefinition> {
+                          now: Instant = Instant.now(), lists: List<RuleChip> = emptyList()): List<ChannelDefinition> {
         val library = from
         fun def(id: String, name: String, tag: String, rule: List<RuleChip>, order: PlayOrder = PlayOrder.shuffle) =
             ChannelDefinition(id = id, number = 0, name = name, tag = tag, rule = rule, order = order)
@@ -127,6 +128,11 @@ object ChannelBuilder {
         )) {
             val items = library.filter { i -> rule.all { matches(it, i, now) } }
             if (items.size >= minItems) all.add(def(id, name, tag, rule, order = if (isOneShow(items)) PlayOrder.inOrder else PlayOrder.shuffle))
+        }
+        for (chip in lists) when (chip) {
+            is RuleChip.playlist -> all.add(def("playlist:${chip.id}", chip.title, "Playlist", listOf(chip), order = PlayOrder.inOrder))
+            is RuleChip.collection -> all.add(def("collection:${chip.id}", chip.title, "Collection", listOf(chip), order = PlayOrder.inOrder))
+            else -> {}
         }
         var n = 0
         for (i in all.indices) {
@@ -246,8 +252,9 @@ object ChannelBuilder {
         }
         val list = definition.listID
         val items = if (list != null) {
-            val byID = HashMap<String, MediaItem>(); for (i in library) byID.putIfAbsent(i.id, i)
-            (lists[list] ?: emptyList()).mapNotNull { byID[it] }.filter { item -> rule.all { it.listID != null || matches(it, item, now) } }
+            val ids = lists[list] ?: emptyList(); val listed = ids.toHashSet()
+            val byID = HashMap<String, MediaItem>(); for (i in library) if (i.id in listed) byID.putIfAbsent(i.id, i)
+            ids.mapNotNull { byID[it] }.filter { item -> rule.all { it.listID != null || matches(it, item, now) } }
         } else library.filter { item -> rule.all { matches(it, item, now) } }
         return when (definition.order) {
             PlayOrder.shuffle -> items
@@ -411,19 +418,42 @@ object ChannelBuilder {
      * the merge kept, maybe another library's); a show as its episodes in order (by its id, else its title). What is not
      * in the libraries on the air is left out, and nothing airs twice.
      */
-    fun listItems(members: List<ListMember>, library: List<MediaItem>): List<String> {
+    fun listItems(members: List<ListMember>, library: List<MediaItem>): List<String> = listRows(mapOf("" to members), library).getValue("")
+
+    /** `listItems` of many lists, by list id: the library is indexed once for all of them. */
+    fun listRows(lists: Map<String, List<ListMember>>, library: List<MediaItem>): Map<String, List<String>> {
         val byID = HashMap<String, MediaItem>(); for (i in library) byID.putIfAbsent(i.id, i)
         val byKey = HashMap<String, MediaItem>(); for (i in library) Duplicates.key(i)?.let { byKey.putIfAbsent(it, i) }
-        val seen = HashSet<String>()
-        return members.flatMap { m ->
-            when (m) {
-                is ListMember.item -> listOfNotNull(byID[m.item.id] ?: Duplicates.key(m.item)?.let { byKey[it] })
-                is ListMember.show -> {
-                    val byShow = library.filter { it.kind == MediaItem.Kind.episode && it.seriesID == m.id }
-                    byShow.ifEmpty { library.filter { it.kind == MediaItem.Kind.episode && it.seriesTitle == m.title } }.sortedWith(::episodeOrder)
+        val byShow = library.filter { it.kind == MediaItem.Kind.episode }.groupBy { it.seriesID }
+        return lists.mapValues { (_, members) ->
+            val seen = HashSet<String>()
+            members.flatMap { m ->
+                when (m) {
+                    is ListMember.item -> listOfNotNull(byID[m.item.id] ?: Duplicates.key(m.item)?.let { byKey[it] })
+                    is ListMember.show ->
+                        (byShow[m.id] ?: library.filter { it.kind == MediaItem.Kind.episode && it.seriesTitle == m.title }).sortedWith(::episodeOrder)
                 }
-            }
-        }.map { it.id }.filter { seen.add(it) }
+            }.map { it.id }.filter { seen.add(it) }
+        }
+    }
+
+    /** The server's playlists or collections to look into for channels of their own: the biggest, by name.
+     *  shortcut: 24 of a kind, as many as marathons; a server full of collections gets the rest by hand in New channel. */
+    fun biggest(found: List<Candidate>, max: Int = 24): List<Candidate> {
+        val byName = Comparator<Candidate> { a, b -> swiftCompare(a.name, b.name).takeIf { it != 0 } ?: swiftCompare(a.id!!, b.id!!) }
+        return found.filter { it.id != null }.sortedWith(compareByDescending<Candidate> { it.count }.then(byName)).take(max).sortedWith(byName)
+    }
+
+    /** Those of them that become channels: `rows` (`listRows`) has `minItems` titles or more, as for every automatic
+     *  channel, and no list before airs the same (a film library and its 4K twin each keep the collection). */
+    fun automaticLists(kind: CandidateKind, found: List<Candidate>, rows: Map<String, List<String>>, minItems: Int = 4): List<RuleChip> {
+        val seen = HashSet<List<String>>()
+        return found.mapNotNull { c ->
+            val id = c.id ?: return@mapNotNull null
+            val ids = rows[id] ?: return@mapNotNull null
+            if (ids.size < minItems || !seen.add(ids)) null
+            else if (kind == CandidateKind.playlist) RuleChip.playlist(id = id, title = c.name) else RuleChip.collection(id = id, title = c.name)
+        }
     }
 
     internal fun decadeTag(genre: String, years: List<Int>): String {
@@ -571,12 +601,14 @@ object GuideGenerator {
         RuleChip.holiday !in ch.definition.rule && (ch.order == PlayOrder.inOrder || (ch.order == PlayOrder.shuffle && takesTurns(ch)))
 
     /** Who gives way to whom: In order channels never do, then turns channels, then shuffle and newest first, and last
-     *  the "what's new" channels and any with an Unwatched or a favorite chip: their items are this device's own finds
-     *  and the signed-in user's watched state and favorites, so a new find, a finished film or a new favorite moves
-     *  nothing before them. */
-    internal fun tier(ch: Channel): Int =
-        if (ChannelBuilder.isFresh(ch.definition) || RuleChip.unwatched in ch.definition.rule || RuleChip.favorite in ch.definition.rule) 3 else if (!isContinuous(ch)) 2
-        else if (ch.order == PlayOrder.inOrder) 0 else 1
+     *  the "what's new" channels, any with an Unwatched or a favorite chip and the automatic playlist and collection
+     *  channels: their items are this device's own finds and the signed-in user's watched state, favorites and lists, so a
+     *  new find, a finished film, a new favorite or a new playlist moves nothing before them. */
+    internal fun tier(ch: Channel): Int {
+        val d = ch.definition
+        if (ChannelBuilder.isFresh(d) || RuleChip.unwatched in d.rule || RuleChip.favorite in d.rule || (d.listID != null && !d.isCustom)) return 3
+        return if (!isContinuous(ch)) 2 else if (ch.order == PlayOrder.inOrder) 0 else 1
+    }
 
     /** The lineup by (tier, number, id), hidden channels and channel 99 included. What a channel airs can move only the
      *  channels after it, so the ones whose items differ by device or by user go last (`tier`). */
