@@ -88,7 +88,7 @@ public final class JellyfinClient: MediaServer, Sendable {
     public static func quickConnectIsApproved(baseURL: URL, secret: String, deviceID: String) async throws -> Bool {
         struct State: Decodable { let Authenticated: Bool }
         let anon = anonymous(baseURL: baseURL, deviceID: deviceID)
-        do { return try await HTTP.json(anon.request("/QuickConnect/Connect", query: ["secret": secret]), as: State.self).Authenticated }
+        do { return try await pollAnswer { try await HTTP.json(anon.request("/QuickConnect/Connect", query: ["secret": secret]), as: State.self).Authenticated } ?? false }
         catch MediaServerError.http(404, _) { throw MediaServerError.notFound("Quick Connect code (expired)") }
     }
 

@@ -70,6 +70,23 @@ final class HTTPRedirectTests: XCTestCase {
             "https://tls.test/System/Info/Public", "https://tls.test/QuickConnect/Enabled", "https://tls.test/QuickConnect/Initiate"])
     }
 
+    /// A sign-in poll goes on through a request that failed on the way or a busy server: the code on screen stays good. An
+    /// expired code, a refusal and a cancel end it.
+    func testSignInPollOutlivesAFailedRequest() async throws {
+        for status in [503, 429] {   // Hops answers with the status the path ends in: here the PIN's id
+            let token = try await PlexAuth.pollPIN(PlexPIN(id: status, code: "AB12"), clientID: "c")
+            XCTAssertNil(token)
+        }
+        let blip = try await pollAnswer { () -> Bool? in throw URLError(.networkConnectionLost) }
+        XCTAssertNil(blip)
+        do { _ = try await PlexAuth.pollPIN(PlexPIN(id: 404, code: "AB12"), clientID: "c"); XCTFail("expired") }
+        catch MediaServerError.notFound {}
+        do { _ = try await PlexAuth.pollPIN(PlexPIN(id: 401, code: "AB12"), clientID: "c"); XCTFail("refused") }
+        catch MediaServerError.unauthorized {}
+        do { _ = try await pollAnswer { () -> Bool? in throw URLError(.cancelled) }; XCTFail("cancelled") }
+        catch let e as URLError { XCTAssertEqual(e.code, .cancelled) }
+    }
+
     func testOtherRedirectsAreFollowed() async throws {
         let body = try await get("https://a.test/up")
         XCTAssertEqual(body, "ok")

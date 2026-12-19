@@ -115,7 +115,7 @@ public enum PlexAuth {
     /// nil until the user has claimed the PIN.
     public static func pollPIN(_ pin: PlexPIN, clientID: String) async throws -> String? {
         let req = plexRequest(URL(string: "https://plex.tv/api/v2/pins/\(pin.id)")!, token: nil, clientID: clientID)
-        do { return try await HTTP.json(req, as: PINResponse.self).authToken }
+        do { return try await pollAnswer { try await HTTP.json(req, as: PINResponse.self).authToken } }
         catch MediaServerError.http(404, _) { throw MediaServerError.notFound("PIN expired. Request a new code") }
     }
 

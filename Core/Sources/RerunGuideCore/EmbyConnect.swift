@@ -29,14 +29,15 @@ public enum EmbyConnect {
     /// nil while the viewer hasn't typed the code yet; the account once they have. Throws `notFound` when it expired.
     public static func pollPIN(_ pin: Pin) async throws -> Account? {
         struct Status: Decodable { let IsConfirmed: Bool; let IsExpired: Bool }
-        let s: Status
-        do { s = try await HTTP.json(request("pin", query: ["deviceId": pin.deviceID, "pin": pin.code])) }
+        let s: Status?
+        do { s = try await pollAnswer { try await HTTP.json(request("pin", query: ["deviceId": pin.deviceID, "pin": pin.code])) } }
         catch MediaServerError.http(404, _) { throw MediaServerError.notFound("Emby PIN (expired)") }
+        guard let s else { return nil }
         if s.IsExpired { throw MediaServerError.notFound("Emby PIN (expired)") }
         guard s.IsConfirmed else { return nil }
         struct Exchanged: Decodable { let UserId: String; let AccessToken: String }
-        let e: Exchanged = try await HTTP.json(request("pin/authenticate", form: ["deviceId": pin.deviceID, "pin": pin.code]))
-        return Account(userID: e.UserId, token: e.AccessToken)
+        let e: Exchanged? = try await pollAnswer { try await HTTP.json(request("pin/authenticate", form: ["deviceId": pin.deviceID, "pin": pin.code])) }
+        return e.map { Account(userID: $0.UserId, token: $0.AccessToken) }
     }
 
     /// The servers linked to `account`, as rows for the server list: `accessToken` holds the server's Connect access key

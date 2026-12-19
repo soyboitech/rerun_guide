@@ -125,6 +125,15 @@ public enum HTTP {
     }
 }
 
+/// One ask of a sign-in poll, which goes on for minutes: a request that got no answer (a Wi-Fi blip, the app suspended
+/// mid-request) or that the server was too busy for is nil, "not yet", so the code on screen stays good. Anything else
+/// the server said, an expired code included, is thrown.
+func pollAnswer<T>(_ ask: () async throws -> T?) async throws -> T? {
+    do { return try await ask() }
+    catch let e as URLError where e.code != .cancelled { return nil }
+    catch MediaServerError.http(let code, _) where code == 429 || code >= 500 { return nil }
+}
+
 /// Stops an https → http redirect: the token header would follow it in the clear. Stopped, the 3xx itself comes back.
 /// `none` stops every redirect.
 private final class NoDowngrade: NSObject, URLSessionTaskDelegate, Sendable {
