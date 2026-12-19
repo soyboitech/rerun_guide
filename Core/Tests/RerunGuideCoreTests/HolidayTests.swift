@@ -117,10 +117,42 @@ final class HolidayTests: XCTestCase {
         XCTAssertFalse(Holiday.christmas.has(MediaItem(id: "e", kind: .episode, title: "Die Hard", year: 1988, runtime: 1500)))
         XCTAssertTrue(Holiday.isGroundhogDay(film("Groundhog Day (Remastered)", 1993)))
         XCTAssertFalse(Holiday.isGroundhogDay(film("Groundhog Daydream", 1993)))
+        // Hardware (1990) only has "a bizarre Christmas present" in it: Halloween's as a horror film, never Christmas's.
+        func hardware(_ year: Int) -> MediaItem {
+            MediaItem(id: "hw", kind: .movie, title: "Hardware (Remastered)", year: year, genres: ["Horror"], runtime: 5641, overview: "A bizarre Christmas present.")
+        }
+        XCTAssertFalse(Holiday.christmas.has(hardware(1990)))
+        XCTAssertTrue(Holiday.halloween.has(hardware(1990)))
+        XCTAssertTrue(Holiday.christmas.has(hardware(2031)))
+        XCTAssertFalse(Holiday.christmas.has(MediaItem(id: "fr", kind: .movie, title: "Frozen", year: 2013, runtime: 6120, overview: "His reindeer Sven.")))
         // Three Christmas films by their words and Die Hard make four: enough for Christmas to have its days.
         let three = (0..<3).map { self.film("c\($0)", "C\($0)", overview: "Santa Claus is stuck in the chimney.") }
         XCTAssertEqual(Set(Holiday.pick(three + [film("Die Hard", 1988)], on: date(2026, 12, 6), calendar: cal).films.map(\.id)),
                        ["c0", "c1", "c2", "Die Hard"])
+    }
+
+    /// Films kept off a holiday by name, a year either way; a Christmas film is not Valentine's or Halloween's by its genre
+    /// alone, but is by its words; and When Harry Met Sally is New Year's.
+    func testNotNamedFilms() {
+        func film(_ title: String, _ year: Int, _ genre: String, _ overview: String = "") -> MediaItem {
+            MediaItem(id: title, kind: .movie, title: title, year: year, genres: [genre], runtime: 7200, overview: overview)
+        }
+        XCTAssertFalse(Holiday.newYear.has(film("Fruitvale Station", 2013, "Drama", "The early hours of New Year's Day 2009.")))
+        XCTAssertFalse(Holiday.valentines.has(film("Leprechaun 3", 1995, "Romance")))
+        XCTAssertTrue(Holiday.stPatricks.has(film("Leprechaun 3", 1995, "Romance")))
+        XCTAssertFalse(Holiday.easter.has(film("The Coffee Table", 2022, "Horror", "Jesus and María are a couple.")))
+        XCTAssertFalse(Holiday.easter.has(film("The Coffee Table", 2023, "Horror", "Jesus and María are a couple.")))
+        XCTAssertTrue(Holiday.easter.has(film("The Coffee Table", 2031, "Horror", "Jesus and María are a couple.")))
+        XCTAssertFalse(Holiday.easter.has(film("The Jesus Rolls", 2019, "Comedy")))
+        XCTAssertFalse(Holiday.easter.has(film("Ready Player One", 2018, "Adventure", "The first to find his Easter Egg.")))
+        XCTAssertFalse(Holiday.july4.has(film("Vengeance: A Love Story", 2017, "Crime", "After midnight on the Fourth of July.")))
+        XCTAssertFalse(Holiday.halloween.has(film("Come and See", 1985, "Horror")))
+        XCTAssertFalse(Holiday.halloween.has(film("Salò, or the 120 Days of Sodom", 1976, "Horror")))
+        XCTAssertTrue(Holiday.newYear.has(film("When Harry Met Sally...", 1989, "Romance")))
+        XCTAssertFalse(Holiday.valentines.has(film("Four Christmases", 2008, "Romance")))
+        XCTAssertTrue(Holiday.christmas.has(film("Four Christmases", 2008, "Romance")))
+        XCTAssertFalse(Holiday.halloween.has(film("Krampus", 2015, "Horror", "He turns his back on Christmas.")))
+        XCTAssertTrue(Holiday.halloween.has(film("Terrifier 3", 2024, "Horror", "Five years after the Halloween massacre, it is Christmas.")))
     }
 
     /// The channel follows the new arrivals, and only when some holiday has enough films. The channels right behind it step

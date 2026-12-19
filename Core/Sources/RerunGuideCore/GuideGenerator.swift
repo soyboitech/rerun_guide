@@ -953,7 +953,8 @@ public enum Holiday: String, CaseIterable, Sendable {
         }
     }
 
-    /// Genres that make a film this holiday's: a date for Valentine's, a scare for Halloween (not a kids' one: `.genre`).
+    /// Genres that make a film this holiday's: a date for Valentine's, a scare for Halloween (not a kids' one: `.genre`,
+    /// nor a Christmas film: `has`).
     var genres: [String] {
         switch self {
         case .valentines: ["Romance"]
@@ -965,14 +966,31 @@ public enum Holiday: String, CaseIterable, Sendable {
     /// Films that are this holiday's by name, title and year, though their title and overview may never say so.
     var named: [(title: String, year: Int)] {
         switch self {
+        case .newYear: [("When Harry Met Sally...", 1989)]
         case .christmas: [("Die Hard", 1988), ("Gremlins", 1984)]
         default: []
         }
     }
 
-    /// A film for this holiday.
+    /// Films that aren't this holiday's, title and year, though their overview says one of its words ("a bizarre Christmas
+    /// present", a man called Jesus) or they have its genre (a war film tagged Horror).
+    var notNamed: [(title: String, year: Int)] {
+        switch self {
+        case .newYear: [("Fruitvale Station", 2013)]
+        case .valentines: [("Leprechaun 3", 1995)]
+        case .easter: [("The Coffee Table", 2022), ("The Jesus Rolls", 2019), ("Ready Player One", 2018)]
+        case .july4: [("Vengeance: A Love Story", 2017)]
+        case .halloween: [("Come and See", 1985), ("Salò, or the 120 Days of Sodom", 1976)]
+        case .christmas: [("Hardware", 1990), ("Frozen", 2013)]
+        default: []
+        }
+    }
+
+    /// A film for this holiday. `notNamed`'s years are a year either way: servers disagree on a film's year.
     func has(_ item: MediaItem) -> Bool {
-        item.kind == .movie && (ChannelBuilder.mentions(item, any: words) || genres.contains { ChannelBuilder.matches(.genre($0), item) }
+        item.kind == .movie && !notNamed.contains { abs((item.year ?? 0) - $0.year) <= 1 && Self.titled(item, $0.title) }
+            && (ChannelBuilder.mentions(item, any: words)
+            || genres.contains { ChannelBuilder.matches(.genre($0), item) } && !Holiday.christmas.has(item)
             || named.contains { item.year == $0.year && Self.titled(item, $0.title) })
     }
 
