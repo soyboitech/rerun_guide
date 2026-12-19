@@ -1,7 +1,7 @@
 // Port of android/core EmbyConnect.kt. connect.emby.media answers CORS with ACAO * and a fixed allow-list of request headers
 // (X-Application, X-Connect-UserToken, Content-Type, Range): send nothing else, or the preflight fails.
 import { JSONArray, asArray, asObject, getBoolean, getString, objects, stableSort, stringOrNull } from './Lang'
-import { HTTP, MediaServerError, URLRequest, queryString } from './MediaServer'
+import { HTTP, MediaServerError, URLRequest, pollAnswer, queryString } from './MediaServer'
 import { swiftCompare } from './Models'
 import { PlexAddress, PlexServer } from './PlexClient'
 
@@ -34,20 +34,22 @@ export namespace EmbyConnect {
   export async function pollPIN(pin: Pin): Promise<Account | null> {
     let confirmed: boolean, expired: boolean
     try {
-      [confirmed, expired] = await HTTP.json(request('pin', [['deviceId', pin.deviceID], ['pin', pin.code]]), o => {
+      const s = await pollAnswer(() => HTTP.json(request('pin', [['deviceId', pin.deviceID], ['pin', pin.code]]), o => {
         const p = asObject(o)
         return [getBoolean(p, 'IsConfirmed'), getBoolean(p, 'IsExpired')]
-      })
+      }))
+      if (s == null) return null;
+      [confirmed, expired] = s
     } catch (e) {
       if (e instanceof MediaServerError && e.kind === 'http' && e.code === 404) throw MediaServerError.notFound('Emby PIN (expired)')
       throw e
     }
     if (expired) throw MediaServerError.notFound('Emby PIN (expired)')
     if (!confirmed) return null
-    return HTTP.json(request('pin/authenticate', [], [['deviceId', pin.deviceID], ['pin', pin.code]]), o => {
+    return pollAnswer(() => HTTP.json(request('pin/authenticate', [], [['deviceId', pin.deviceID], ['pin', pin.code]]), o => {
       const a = asObject(o)
       return { userID: getString(a, 'UserId'), token: getString(a, 'AccessToken') }
-    })
+    }))
   }
 
   /**

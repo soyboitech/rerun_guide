@@ -134,6 +134,19 @@ function timeoutError(): Error {
   return e
 }
 
+/** One ask of a sign-in poll, which goes on for minutes: a request that got no answer (a Wi-Fi blip) or that the server was
+ *  too busy for is null, "not yet", so the code on screen stays good. Anything else the server said, an expired code
+ *  included, is thrown. */
+export async function pollAnswer<T>(ask: () => Promise<T | null>): Promise<T | null> {
+  try {
+    return await ask()
+  } catch (e) {
+    if (e instanceof TypeError || (e instanceof Error && e.name === 'TimeoutError')) return null   // how `fetch` and `HTTP.data` say "no answer"
+    if (e instanceof MediaServerError && e.kind === 'http' && (e.code === 429 || e.code >= 500)) return null
+    throw e
+  }
+}
+
 /** Minimal shared HTTP helper. Throws `MediaServerError` on non-2xx. */
 export const HTTP = {
   /**

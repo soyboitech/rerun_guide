@@ -6,7 +6,8 @@ import {
 } from './Lang'
 import { ChannelBuilder } from './GuideGenerator'
 import {
-  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, PlaybackReport, URLRequest, isCancellation, queryString, runCatchingNonCancel,
+  ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, PlaybackReport, URLRequest, isCancellation, pollAnswer, queryString,
+  runCatchingNonCancel,
 } from './MediaServer'
 import { LibrarySection, MediaItem, MediaTrack, PlaybackSource, ServerKind, TrackSelection, swiftCompare } from './Models'
 import { Instant } from './Time'
@@ -259,7 +260,7 @@ export class JellyfinClient extends MediaServer {
   static async quickConnectIsApproved(baseURL: string, secret: string, deviceID: string): Promise<boolean> {
     const anon = JellyfinClient.anonymous(baseURL, deviceID)
     try {
-      return await HTTP.json(anon.request('/QuickConnect/Connect', { secret }), o => getBoolean(asObject(o), 'Authenticated'))
+      return await pollAnswer(() => HTTP.json(anon.request('/QuickConnect/Connect', { secret }), o => getBoolean(asObject(o), 'Authenticated'))) ?? false
     } catch (e) {
       if (e instanceof MediaServerError && e.kind === 'http' && e.code === 404) throw MediaServerError.notFound('Quick Connect code (expired)')
       throw e

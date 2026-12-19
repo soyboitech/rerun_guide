@@ -7,7 +7,7 @@ import {
 import type { ChannelBuilder } from './GuideGenerator'
 import {
   ClientDevice, HTTP, ListMember, MediaServer, MediaServerError, PlaybackReport, URLRequest, isCancellation, percentEncode, queryString,
-  runCatchingNonCancel,
+  pollAnswer, runCatchingNonCancel,
 } from './MediaServer'
 import { LibrarySection, MediaItem, MediaTrack, PlaybackSource, ServerKind, TrackSelection, swiftCompare } from './Models'
 
@@ -279,7 +279,7 @@ export const PlexAuth = {
   /** null until the user has claimed the PIN. */
   async pollPIN(p: PlexPIN, clientID: string): Promise<string | null> {
     try {
-      return (await HTTP.json(plexRequest(`https://plex.tv/api/v2/pins/${p.id}`, null, clientID), pin)).authToken
+      return await pollAnswer(async () => (await HTTP.json(plexRequest(`https://plex.tv/api/v2/pins/${p.id}`, null, clientID), pin)).authToken)
     } catch (e) {
       if (e instanceof MediaServerError && e.kind === 'http' && e.code === 404) throw MediaServerError.notFound('PIN expired. Request a new code')
       throw e

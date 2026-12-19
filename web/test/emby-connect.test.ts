@@ -50,3 +50,19 @@ test('exchange skips a stranger on the LAN', async () => {
     for (const s of [stranger, home]) { s.close(); s.closeAllConnections() }
   }
 })
+
+/** A sign-in poll goes on through a request that failed on the way or a busy server: the code on screen stays good. An
+ *  expired code and a refusal end it. */
+test('a sign-in poll outlives a failed request', async () => {
+  let status = 503
+  const s = http.createServer((_, res) => { res.statusCode = status; res.end() })
+  await new Promise<void>(resolve => { s.listen(0, '127.0.0.1', resolve) })
+  const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}`
+  const poll = () => JellyfinClient.quickConnectIsApproved(url, 's', 'd')
+  assert.equal(await poll(), false)
+  status = 429; assert.equal(await poll(), false)
+  status = 404; await assert.rejects(poll, { kind: 'notFound' })
+  status = 401; await assert.rejects(poll, { kind: 'unauthorized' })
+  await new Promise(resolve => { s.close(resolve); s.closeAllConnections() })
+  assert.equal(await poll(), false)   // nothing answers at all
+})
