@@ -187,8 +187,11 @@ extension Date {
 
 /// 12-hour clock text in the user's locale: "8:46" / "PM" / "8:30 – 9:00 PM" (prototype fmt/range).
 @MainActor enum Clock {
-    private static let timeF: DateFormatter = { let f = DateFormatter(); f.locale = .current; f.dateFormat = "h:mm"; return f }()
-    private static let apF: DateFormatter = { let f = DateFormatter(); f.locale = .current; f.dateFormat = "a"; return f }()
+    /// The language and region without the device's 24-Hour Time switch, which rewrites "h:mm" to "HH:mm" for `.current`
+    /// but leaves "a" alone: "18:46 PM".
+    private static let locale = Locale(identifier: Locale.current.identifier)
+    private static let timeF: DateFormatter = { let f = DateFormatter(); f.locale = locale; f.dateFormat = "h:mm"; return f }()
+    private static let apF: DateFormatter = { let f = DateFormatter(); f.locale = locale; f.dateFormat = "a"; return f }()
     private static let dateF: DateFormatter = { let f = DateFormatter(); f.locale = .current; f.dateFormat = "EEE MMM d"; return f }()
     static func time(_ d: Date) -> String { timeF.string(from: d) }
     static func ap(_ d: Date) -> String { apF.string(from: d) }
