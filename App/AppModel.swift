@@ -1091,10 +1091,11 @@ final class AppModel {
         return true
     }
 
-    /// A request that never reached the server (as opposed to one the server refused).
+    /// A request that never reached the server (as opposed to one the server refused), or found something else at its
+    /// address (a certificate or an answer that isn't its own).
     nonisolated static func isUnreachable(_ error: Error) -> Bool {
         guard let e = error as? URLError else { return false }
-        return [.cannotConnectToHost, .cannotFindHost, .timedOut, .networkConnectionLost, .dnsLookupFailed].contains(e.code)
+        return e.code != .cancelled && e.code != .notConnectedToInternet
     }
 
     /// The server is not there for now: unreachable, this device offline, or a 5xx (it is starting up, or a proxy before it
