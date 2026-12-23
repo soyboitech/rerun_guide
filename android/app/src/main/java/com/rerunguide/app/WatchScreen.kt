@@ -161,7 +161,7 @@ fun WatchScreen() {
     /** The station card on screen (tune-in / break), cleared 1.5 s after it was set. */
     var ident by remember { mutableStateOf<Ident?>(null) }
     val scope = rememberCoroutineScope()
-    /** A load under the key on screen: the break's hand-off (the spot over or failed, a trailer failed) or a skip's
+    /** A load under the key on screen: the break's hand-off (the spot or a trailer over or failed) or a skip's
      *  reload in place. A new key, the next such load, or leaving cancels it and its requests. */
     var handOff by remember { mutableStateOf<Job?>(null) }
     // TimelineView(.periodic(from: .timelineOrigin, by: 1)): ticks on whole seconds; `onChange(of: now)` → watchTick.
@@ -176,7 +176,8 @@ fun WatchScreen() {
     val key = model.loadKey(info)
     val current = loaded.value?.takeIf { it.key == key }
     // For TalkBack (Accessibility.kt): this key's load only, never the last one's. An equal value writes nothing.
-    SideEffect { model.trailerOnAir = current?.trailer }
+    // While the next trailer is fetched the last name stays: gone and back, the whole line would be read twice.
+    SideEffect { if (current?.url != null || current?.trailer == null) model.trailerOnAir = current?.trailer }
     // A station card and channel 99 play nothing for the player to hold the screen with (its keepScreenOn follows
     // isPlaying): off TV the display timed out mid-break and onStop stopped the stream. Paused (the sleep timer's stop),
     // the device's own sleep takes over. On TV a break dims and sleeps like any screen without video, as it did.
@@ -245,7 +246,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     val item = info.slot.item
     val trailerOn = current?.trailer != null || (current == null && model.settings.trailerBreaks && ch.trailerBreaks)
     val tv = item.kind == MediaItem.Kind.episode && !info.isBreak
-    val station = info.isBreak && current != null && current.url == null
+    val station = info.isBreak && current != null && current.url == null && current.trailer == null   // not while the next trailer is fetched
     val next = info.next
     val tr = current?.trailer ?: (if (info.isBreak && trailerOn) model.breakTrailerCandidate(ch, info.slot) else null)
     val fx = if (tv) 240f else 0f
@@ -256,6 +257,12 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
      *  one that load is playing, so its failure from then on is no news. Always fewer than the model's (the timer's
      *  guard), so no later load has them and nothing needs to clear this. */
     val replacing = remember { arrayOfNulls<AppModel.Seek>(1) }
+    /** The trailer `l` ended or failed: the break's next one, or the station card when no film is left to try. */
+    fun nextTrailer(l: Loaded, tries: TrailerTries) {
+        status = PlayerStatus(l.key)   // the same trailer can come round again, under the same url: not started yet
+        loaded.value = Loaded(l.key, null, false, 0.0, l.trailer, false)
+        handOff(l.key, tries)
+    }
 
     if (ch.isScrambled) {
         ScrambleView((info.slot.start.epochSecond / 60).toInt(), Modifier.at(0, 0, 1920, 1080), audio = true)
@@ -272,8 +279,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
                 model.spotChanged(null); handOff(l.key, TrailerTries())
             } else if (l != null && l.url != null && l.trailer != null) {
                 // A trailer that failed or never started: quietly the next one, or the station card. Never a toast for a trailer.
-                loaded.value = Loaded(l.key, null, false, 0.0, null, false)
-                handOff(l.key, if (started) l.tries.restarted() else l.tries)
+                nextTrailer(l, if (started) l.tries.restarted() else l.tries)
             } else if (l != null && l.url != null && !started && l.subtitleRisk && l.trailer == null) {
                 loaded.value = Loaded(l.key, null, false, 0.0, null, false)
                 model.dropSubtitles(l.key.slot.item.id)
@@ -285,8 +291,10 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
                 // and reload there if it moved, as `serverFailed` does for the app's own requests.
                 model.scope.launch { if (model.recoverPlexAddress()) { model.tunes += 1; model.foregroundSerial += 1 } }
             }
-        }, onEnd = {
-            model.skipSpot()   // the spot is over (skippable by then): as a skip, the trailers (or the program) take the rest
+        }, onEnd = { u ->
+            val l = loaded.value
+            if (l?.trailer == null) model.skipSpot()   // the spot is over (skippable by then): as a skip, the trailers (or the program) take the rest
+            else if (l.url != null && l.url == u) nextTrailer(l, l.tries.finished())
         }, onStatus = { status = it }, onSeek = { reached ->
             // The stream on screen made the skips it owed itself: nothing to ask for. When it cannot, it is asked for
             // again from the new spot, in place (the same key): the old picture stays until the new one is here, with
@@ -372,7 +380,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
             }
         }
         // Over the loader: a tall card covers its antenna instead of the antenna drawing over the card's lines.
-        if (info.isBreak && current?.trailer != null && next != null && !model.pip) {   // trailers only: the spot draws its own UI in that corner
+        if (info.isBreak && current?.url != null && current.trailer != null && next != null && !model.pip) {   // trailers only: the spot draws its own UI in that corner
             Box(Modifier.fillMaxSize().padding(end = 72.dp, top = 64.dp), contentAlignment = Alignment.TopEnd) {
                 // Portrait draws the stage a fifth of its size: twice as big there, and narrow enough to fit the picture so doubled.
                 Column((if (model.portrait) Modifier.widthIn(max = 924.dp) else Modifier)
@@ -435,9 +443,9 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
 /** A break trailer's film: "Title (1984)", or the title alone when the year is unknown. */
 private val MediaItem.titleYear get() = title + (year?.let { " ($it)" } ?: "")
 
-/** Fetch the stream for `key`: the program at the clock's offset, or for a break the first trailer the server has
- *  (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url null). A trailer
- *  that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them. */
+/** Fetch the stream for `key`: the program at the clock's offset, or for a break the next trailer the server has
+ *  (`breakTrailerCandidates`: the guide's film first); none → station card (url null). A trailer that ends or fails
+ *  carries on here with its `tries` (`TrailerTries`). */
 private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: LoadKey?, skipSpot: Boolean = false, tries: TrailerTries = TrailerTries()) {
     // The last program's progress report ends first if this is no longer it (`endReport`), and the reports land, then the
     // last stream's stop (`stopWatch`), whichever load put them there; then a load cancelled meanwhile goes no further,
@@ -468,9 +476,10 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
             while (true) {
                 val m = t.next(candidates) ?: break
                 t = t.adding(m)
+                loaded.value = Loaded(key, null, false, 0.0, m, false)   // the title card names it
                 try {
                     val src = server.trailer(m, "watch")
-                    if (src != null) { result = Loaded(key, src.url, false, 0.0, m, true, tries = t); break }
+                    if (src != null) { result = Loaded(key, src.url, false, 0.0, m, false, tries = t); break }
                 } catch (e: CancellationException) { throw e
                 } catch (e: Exception) { model.serverFailed(e) }   // a sign-out or a server to look for, then the others: no toast for a trailer
                 if (!currentCoroutineContext().isActive || model.server == null) return
@@ -535,7 +544,7 @@ private data class Loaded(
     val error: String? = null,
     /** The bundled Soyboi spot: plays once, then `onEnd` loads what the key really calls for. */
     val spot: Boolean = false,
-    /** In a break, the trailers tried up to this one: its failure carries on from them. */
+    /** In a break, the trailers tried up to this one: its end or failure carries on from them. */
     val tries: TrailerTries = TrailerTries(),
     /** The model's skips (`AppModel.seek`) that `offset` has in it: a later one is the player's to make
      *  (`WatchPlayerUIView.sync`). Null for what no skip moves: a trailer, the spot, the looped sample. A program's
@@ -547,10 +556,10 @@ private data class Loaded(
 
 // MARK: - Player
 
-/** One ExoPlayer behind a SurfaceView. Trailers and the demo sample loop (REPEAT_MODE_ONE, the AVPlayerLooper);
- *  programs seek to the offset unless the server already started the stream there. */
+/** One ExoPlayer behind a SurfaceView. The demo sample loops (REPEAT_MODE_ONE, the AVPlayerLooper); programs seek to the
+ *  offset unless the server already started the stream there. */
 @Composable
-private fun PlayerView(loaded: Loaded?, modifier: Modifier, onFail: (String, Boolean, LoadKey?, String?, AppModel.Seek?) -> Unit, onEnd: () -> Unit,
+private fun PlayerView(loaded: Loaded?, modifier: Modifier, onFail: (String, Boolean, LoadKey?, String?, AppModel.Seek?) -> Unit, onEnd: (String?) -> Unit,
                        onStatus: (PlayerStatus) -> Unit, onSeek: (Boolean) -> Unit, onLanded: (Double) -> Unit) {
     val model = LocalModel.current
     // Another app took the audio for good (Alexa, a music app): ExoPlayer has stopped, so the model pauses too, as
@@ -632,8 +641,8 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     private var attached = false
     private var key: LoadKey? = null
     private var url: String? = null
-    /** The spot's item while it plays; its end (and only its end) calls `onEnd`. */
-    private var spotItem: ExoItem? = null
+    /** The spot's or a trailer's item while it plays; its end (and only its end) calls `onEnd`, with its url. */
+    private var endItem: ExoItem? = null
     /** The load whose in-playlist subtitle is still to be picked, once the first frame shows and the player knows the text tracks. */
     private var legible: Loaded? = null
     /** The current item has rendered its first frame. */
@@ -651,7 +660,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     private var owner: LifecycleOwner? = null
     /** A failure's text, whether the first frame had shown, and the key, url and skips (`Loaded.seek`) it was loaded for. */
     var onFail: ((String, Boolean, LoadKey?, String?, AppModel.Seek?) -> Unit)? = null
-    var onEnd: (() -> Unit)? = null
+    var onEnd: ((String?) -> Unit)? = null
     /** The first frame showed, or the stream stalled or got going again. */
     var onStatus: ((PlayerStatus) -> Unit)? = null
     /** Whether the stream on screen made the skips it owed itself (see `sync`). */
@@ -736,8 +745,11 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (started) report()   // a stall, or playing again
-            val s = spotItem ?: return
-            if (playbackState == Player.STATE_ENDED && player?.currentMediaItem == s) { spotItem = null; onEnd?.invoke() }
+            val s = endItem ?: return
+            if (playbackState == Player.STATE_ENDED && player?.currentMediaItem == s) {
+                endItem = null
+                if (started) onEnd?.invoke(url) else onFail?.invoke("The stream didn’t start.", false, key, url, loadSeek)   // no picture in it
+            }
         }
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             // UNKNOWN (between items) keeps the last aspect: the shutter covers the picture then, and the surface isn't resized twice per flip.
@@ -766,7 +778,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         when (e) {
             Lifecycle.Event.ON_STOP -> {
                 if (key != null) onStatus?.invoke(PlayerStatus(key))   // the picture is gone: "Buffering…" over the black until the reload
-                stopped = true; stoppedTune = tunes(); key = null; url = null; spotItem = null; legible = null; started = false; played = false; removeCallbacks(watchdog); removeCallbacks(again)
+                stopped = true; stoppedTune = tunes(); key = null; url = null; endItem = null; legible = null; started = false; played = false; removeCallbacks(watchdog); removeCallbacks(again)
                 seekSeen = null; loadSeek = null; sought = -1L; seekBegan = 0L   // nothing on screen follows a skip until the way back has loaded
                 player?.stop(); player?.clearMediaItems(); shutter.visibility = View.VISIBLE; captions.text = null
             }
@@ -835,7 +847,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         val anew = l?.url != null && l.seek != loadSeek
         if (l?.key != key || l?.url != url || (anew && (l?.startsAtOffset == true || player.playerError != null))) {
             loadSeek = l?.seek; seekSeen = l?.seek; sought = -1L; seekBegan = 0L
-            key = l?.key; url = l?.url; spotItem = null; legible = null; started = false; played = false; removeCallbacks(watchdog); removeCallbacks(again)
+            key = l?.key; url = l?.url; endItem = null; legible = null; started = false; played = false; removeCallbacks(watchdog); removeCallbacks(again)
             reloadedAt = android.os.SystemClock.elapsedRealtime(); loadedItem = null
             // stop(), not just clearMediaItems(): it releases the decoder. A kept one is reused for the next item, and on a
             // smaller picture (taller → wider) the Google TV emulator's decoder showed the new frames at the top of the old-size
@@ -850,14 +862,12 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
                 val item = ExoItem.Builder().setUri(u).setMediaId("load-${++loadSerial}").build()
                 loadedItem = item
                 selectLegible(l)
-                if (l.loop) {
-                    player.repeatMode = Player.REPEAT_MODE_ONE; player.setMediaItem(item)
-                    if (l.trailer != null) postDelayed(watchdog, (TrailerTries.startTimeout * 1000).toLong())
-                }
+                if (l.loop) { player.repeatMode = Player.REPEAT_MODE_ONE; player.setMediaItem(item) }
                 else {
                     player.setMediaItem(item, if (!l.startsAtOffset && l.offset > 0) (l.offset * 1000).toLong() else 0L)
-                    if (l.spot) spotItem = item
-                    else if (l.subtitleRisk) postDelayed(watchdog, 20_000)
+                    if (l.spot || l.trailer != null) endItem = item
+                    if (l.trailer != null) postDelayed(watchdog, (TrailerTries.startTimeout * 1000).toLong())
+                    else if (!l.spot && l.subtitleRisk) postDelayed(watchdog, 20_000)
                 }
                 player.prepare()
             }
