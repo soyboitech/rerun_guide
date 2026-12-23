@@ -1097,6 +1097,12 @@ final class AppModel {
         return [.cannotConnectToHost, .cannotFindHost, .timedOut, .networkConnectionLost, .dnsLookupFailed].contains(e.code)
     }
 
+    /// The server is not there for now: unreachable, this device offline, or a 5xx (it is starting up, or a proxy before it
+    /// finds nobody).
+    nonisolated static func isOffline(_ error: Error) -> Bool {
+        if case MediaServerError.http(500..., _) = error { true } else { error is URLError }
+    }
+
     /// iPhone, iPad and Mac move between networks: use whichever of the Plex server's addresses answers best right now
     /// (the LAN one at home, the public one away). Launch, return to the app, the Libraries screen and a network change
     /// while open (`networkChanged`) call this; tvOS keeps the linked address. A plain-http link with nothing verified to
