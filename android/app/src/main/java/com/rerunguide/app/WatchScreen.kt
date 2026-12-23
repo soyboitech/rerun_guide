@@ -257,6 +257,43 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
      *  one that load is playing, so its failure from then on is no news. Always fewer than the model's (the timer's
      *  guard), so no later load has them and nothing needs to clear this. */
     val replacing = remember { arrayOfNulls<AppModel.Seek>(1) }
+    /** What the key on screen has left of loading a lost program again by itself. */
+    val retries = remember(model.loadKey(info)) { StreamRetries() }
+    /** Whether a lost stream is loaded again by itself: a program's, not the demo's loop. Paused too, or a program held for
+     *  a call would have nothing left to play when it ends. Not away (the way back does it). */
+    fun recovers(l: Loaded) = l.trailer == null && !l.spot && !l.loop && !model.backgrounded && model.server != null
+    /** The program once more, from where the clock is, under the same key. */
+    fun reload(l: Loaded) {
+        model.cancelTimer("seek")   // a skip the lost stream did not make: the new one starts from there
+        status = PlayerStatus(l.key)   // a file played as it is comes back under the same url: not started yet, nor ended (nor by a late word of the lost stream: `onStatus`)
+        loaded.value = Loaded(l.key, null, false, 0.0, null, false)
+        handOff(l.key, TrailerTries())
+    }
+    // Each second a program is meant to play: its stream is over long before it is, or has stood still for too long, and is
+    // loaded again (`StreamRetries`). A failure comes to `onFail`. Not while a skip's reload is on its way.
+    LaunchedEffect(now) {
+        val l = loaded.value
+        if (l?.url == null || !recovers(l) || model.playback?.paused != false || l.key != model.loadKey(info) || status.key != l.key || status.url != l.url ||
+            !(status.started || status.ended) || (l.seek != null && l.seek == replacing[0])) return@LaunchedEffect
+        val left = min(item.runtime, info.slot.duration) - info.position
+        if (retries.tick(waiting = status.waiting, ended = if (status.ended) left else null)) reload(l)
+    }
+    // An error card because the server gave no answer: asked again now and then, quietly, and the program loads once it
+    // answers. Paused, Play loads it; away, the way back.
+    val card = current?.takeIf { it.offline && it.error != null && (model.playback?.paused != true || model.playback?.held == true) }
+    LaunchedEffect(card) {
+        if (card == null) return@LaunchedEffect
+        while (true) {
+            delay((StreamRetries.lookAgain * 1000).toLong())
+            if (model.backgrounded) continue
+            val server = model.server
+            if (server == null) { model.networkChanged(); continue }   // a dropped plain-http link: its address is picked again
+            try { server.tracks(card.key.slot.item)
+            } catch (e: CancellationException) { throw e
+            } catch (e: Exception) { if (AppModel.isOffline(e)) { model.serverFailed(e); continue } }   // it may have moved
+            reload(card); break
+        }
+    }
     /** The trailer `l` ended or failed: the break's next one, or the station card when no film is left to try. */
     fun nextTrailer(l: Loaded, tries: TrailerTries) {
         status = PlayerStatus(l.key)   // the same trailer can come round again, under the same url: not started yet
@@ -280,13 +317,18 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
             } else if (l != null && l.url != null && l.trailer != null) {
                 // A trailer that failed or never started: quietly the next one, or the station card. Never a toast for a trailer.
                 nextTrailer(l, if (started) l.tries.restarted() else l.tries)
-            } else if (l != null && l.url != null && !started && l.subtitleRisk && l.trailer == null) {
+            } else if (l != null && l.url != null && (started || (retries.used > 0 && !l.offline)) && recovers(l) && retries.take()) {
+                // A program that had started: quietly once more, from the clock. So is such a retry that never started,
+                // unless the server is not there at all.
+                reload(l)
+            } else if (l != null && l.url != null && !started && l.subtitleRisk && !l.offline && l.trailer == null) {
                 loaded.value = Loaded(l.key, null, false, 0.0, null, false)
                 model.dropSubtitles(l.key.slot.item.id)
             } else if (l != null && l.url != null) {
                 val msg = "Couldn’t play this stream: $err"
-                loaded.value = Loaded(l.key, null, false, 0.0, null, false, error = msg, seek = model.seek)
+                loaded.value = Loaded(l.key, null, false, 0.0, null, false, error = msg, seek = model.seek, offline = l.offline)
                 model.toast(msg)
+                model.playback?.let { if (it.paused) model.playback = it.copy(startedAt = Instant.EPOCH) }   // as in `load`: Play tries again
                 // The player never says whether the server was unreachable: look for it anyway (at most once a minute),
                 // and reload there if it moved, as `serverFailed` does for the app's own requests.
                 model.scope.launch { if (model.recoverPlexAddress()) { model.tunes += 1; model.foregroundSerial += 1 } }
@@ -295,7 +337,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
             val l = loaded.value
             if (l?.trailer == null) model.skipSpot()   // the spot is over (skippable by then): as a skip, the trailers (or the program) take the rest
             else if (l.url != null && l.url == u) nextTrailer(l, l.tries.finished())
-        }, onStatus = { status = it }, onSeek = { reached ->
+        }, onStatus = { if (it.url == null || it.url == loaded.value?.url) status = it }, onSeek = { reached ->
             // The stream on screen made the skips it owed itself: nothing to ask for. When it cannot, it is asked for
             // again from the new spot, in place (the same key): the old picture stays until the new one is here, with
             // none of the artwork a new tune shows. That reload is pooled, 0.6 s after the last press that missed, and
@@ -458,7 +500,7 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
     var result = Loaded(key, null, false, 0.0, null, false)
     if (ch.isScrambled) { model.playbackTracks = emptyList(); loaded.value = result; return }   // channel 99 draws itself
     val server = model.server ?: run {   // dropped: no address of a plain-http link checked out on this network
-        loaded.value = result.copy(error = "Could not connect to the server.")
+        loaded.value = result.copy(error = "Could not connect to the server.", offline = true)
         return
     }
     // Not for a paused player (the sleep timer's pause in a break): the rotation is not spent on an ad nobody sees.
@@ -490,7 +532,9 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
         val seek = if (server.kind == ServerKind.demo) null else model.seek   // the skips `offset` has in it
         // Another item: the banner's Audio/Subtitles must not build its pick from the last one's stream indices meanwhile.
         if (loaded.value?.key?.slot?.item?.id != key.slot.item.id) model.playbackTracks = emptyList()
-        val tracks = runCatchingNonCancel { server.tracks(key.slot.item) } ?: emptyList()
+        var offline = false
+        val tracks = try { server.tracks(key.slot.item) } catch (e: CancellationException) { throw e
+            } catch (e: Exception) { offline = AppModel.isOffline(e); emptyList() }
         if (!currentCoroutineContext().isActive) return
         model.playbackTracks = tracks
         val sel = model.trackSelection(tracks, key.slot.item.id)
@@ -501,10 +545,10 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
                 subtitleInPlaylist = src.subtitleInPlaylist, tracks = sel,
                 subtitleRisk = src.subtitleInPlaylist || sel.subtitle is TrackSelection.Subtitle.track,
                 subtitle = (sel.subtitle as? TrackSelection.Subtitle.track)?.let { s -> tracks.firstOrNull { it.id == s.id } },
-                seek = seek)
+                seek = seek, offline = offline)
         } catch (e: CancellationException) { throw e
         } catch (e: Exception) {
-            result = result.copy(error = model.serverFailed(e), seek = seek)
+            result = result.copy(error = model.serverFailed(e), seek = seek, offline = offline)
             // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link
             // left on the public or relay address counts as away from home, and the server can refuse it for that.
             if (e is MediaServerError.refused) model.scope.launch { if (model.recoverPlexAddress()) { model.tunes += 1; model.foregroundSerial += 1 } }
@@ -530,7 +574,10 @@ private const val slowTune = 15.0
 
 private data class LoadKey(val channelID: String, val slot: Slot, val tune: Int, val isBreak: Boolean)
 private fun AppModel.loadKey(info: WatchInfo?) = info?.let { LoadKey(it.channel.id, it.slot, tunes, it.isBreak) }
-private data class PlayerStatus(val key: LoadKey? = null, val url: String? = null, val started: Boolean = false, val stalled: Boolean = false)
+/** `waiting`: for its stream, its first frame up; `stalled`: that, once it had played. `ended`: the stream is over, wherever
+ *  the program is. */
+private data class PlayerStatus(val key: LoadKey? = null, val url: String? = null, val started: Boolean = false, val stalled: Boolean = false,
+                                val waiting: Boolean = false, val ended: Boolean = false)
 private data class Ident(val kicker: String, val sub: String, val title: String?, val n: Int)
 private data class Loaded(
     val key: LoadKey, val url: String?, val startsAtOffset: Boolean, val offset: Double, val trailer: MediaItem?, val loop: Boolean,
@@ -550,6 +597,8 @@ private data class Loaded(
      *  (`WatchPlayerUIView.sync`). Null for what no skip moves: a trailer, the spot, the looped sample. A program's
      *  error card has them too, so a later skip asks for the stream again. */
     val seek: AppModel.Seek? = null,
+    /** The server gave this load's first request no answer (`AppModel.isOffline`): its error card looks for it again. */
+    val offline: Boolean = false,
     /** When the load got here, its stream with it: the loader's slow-tune caption counts from then. */
     val attached: Instant = Instant.now(),
 )
@@ -661,7 +710,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     /** A failure's text, whether the first frame had shown, and the key, url and skips (`Loaded.seek`) it was loaded for. */
     var onFail: ((String, Boolean, LoadKey?, String?, AppModel.Seek?) -> Unit)? = null
     var onEnd: ((String?) -> Unit)? = null
-    /** The first frame showed, or the stream stalled or got going again. */
+    /** The first frame showed, or the stream stalled, got going again or ended. */
     var onStatus: ((PlayerStatus) -> Unit)? = null
     /** Whether the stream on screen made the skips it owed itself (see `sync`). */
     var onSeek: ((Boolean) -> Unit)? = null
@@ -678,7 +727,10 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     private var seekSeen: AppModel.Seek? = null
     private var loadSeek: AppModel.Seek? = null
     private var seekAsked = 0
-    private fun report() = onStatus?.invoke(PlayerStatus(key, url, started, played && player?.playbackState == Player.STATE_BUFFERING))
+    private fun report() {
+        val waiting = player?.playbackState == Player.STATE_BUFFERING
+        onStatus?.invoke(PlayerStatus(key, url, started, played && waiting, waiting, ended = player?.playbackState == Player.STATE_ENDED))
+    }
     /** The audio focus is lost for good, or the output went away (headphones pulled): ExoPlayer has stopped playing, and
      *  the model must pause with it or the next `sync` resumes. */
     var onFocusLoss: (() -> Unit)? = null
@@ -744,7 +796,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
             if (reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) onInterruption?.invoke(true)
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (started) report()   // a stall, or playing again
+            if (started || playbackState == Player.STATE_ENDED) report()   // a stall, playing again, or over
             val s = endItem ?: return
             if (playbackState == Player.STATE_ENDED && player?.currentMediaItem == s) {
                 endItem = null

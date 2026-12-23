@@ -33,6 +33,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
@@ -678,6 +679,10 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         fun isUnreachable(error: Throwable): Boolean =
             error is ConnectException || error is NoRouteToHostException || error is UnknownHostException ||
                 error is SocketTimeoutException || error is SocketException
+
+        /** The server is not there for now: unreachable, this device offline, or a 5xx (it is starting up, or a proxy
+         *  before it finds nobody). */
+        fun isOffline(error: Throwable): Boolean = error is IOException || (error is MediaServerError.http && error.code >= 500)
     }
 
     init {
