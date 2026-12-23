@@ -27,4 +27,55 @@ final class TrailerTriesTests: XCTestCase {
         XCTAssertEqual(TrailerTries.startTimeout, 10)
         XCTAssertEqual(TrailerTries.budget, 20)
     }
+
+    /// A trailer that ends gives way to the next film's; once each has played, the one that played longest ago is next.
+    func testPlaysOnThenRoundAgain() {
+        var t = TrailerTries(), order: [String] = []
+        for i in 0..<7 {
+            let now = t0 + Double(i) * 120, m = t.next(films, at: now)!
+            order.append(m.id); t = t.adding(m, at: now).finished()
+        }
+        XCTAssertEqual(order, ["a", "b", "c", "a", "b", "c", "a"])
+    }
+
+    /// However many films in a row have no trailer, the search goes on for 20 s; then a trailer that has played comes
+    /// round, the longest ago first, until 40 s. One that played and dropped starts a new clock.
+    func testMisses() {
+        let films = (0..<9).map { MediaItem(id: "\($0)", kind: .movie, title: "", runtime: 5400) }
+        var t = TrailerTries().adding(films[0], at: t0)
+        for i in 1...3 { t = t.adding(films[i], at: t0).finished() }
+        for i in 4...7 { XCTAssertEqual(t.next(films, at: t0 + 19)?.id, "\(i)"); t = t.adding(films[i], at: t0) }
+        XCTAssertEqual(t.next(films, at: t0 + 19)?.id, "8")
+        XCTAssertEqual(t.next(films, at: t0 + 20)?.id, "1")
+        t = t.adding(films[1], at: t0 + 20)
+        XCTAssertEqual(t.next(films, at: t0 + 39)?.id, "2")
+        XCTAssertNil(t.next(films, at: t0 + 40))
+        XCTAssertEqual(t.restarted().next(films, at: t0 + 90)?.id, "8")
+        XCTAssertEqual(t.finished().next(films, at: t0 + 90)?.id, "8")
+    }
+
+    /// The channel's own films first, then the library's, each once, both spread over their list; the library is not read
+    /// for a first film the channel has.
+    func testCandidates() {
+        let library = (0..<160).map { MediaItem(id: "\($0)", kind: .movie, title: "", runtime: 5400) }
+        XCTAssertEqual(TrailerTries.candidates(own: [], library: { library }, safe: false, seed: 0).prefix(5).map(\.id), ["0", "40", "80", "120", "10"])
+        XCTAssertEqual(TrailerTries.candidates(own: library, library: { [] }, safe: false, seed: 0).prefix(5).map(\.id), ["0", "40", "80", "120", "10"])
+        XCTAssertEqual(Set(TrailerTries.candidates(own: [], library: { library }, safe: false, seed: 159).map(\.id)).count, 16)
+        XCTAssertEqual(TrailerTries.candidates(own: films, library: { [films[0]] + library }, safe: false, seed: 1).prefix(3).map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(TrailerTries.candidates(own: films + films, library: { library }, safe: false, seed: 1).count, 16)
+        XCTAssertEqual(TrailerTries.candidates(own: films, library: { XCTFail(); return [] }, safe: false, seed: 1, limit: 1).map(\.id), ["b"])
+        XCTAssertEqual(TrailerTries.candidates(own: [], library: { Array(library.prefix(7)) }, safe: false, seed: 3).count, 7)
+        XCTAssertTrue(TrailerTries.candidates(own: [], library: { [] }, safe: false, seed: 3).isEmpty)
+    }
+
+    /// A channel with films of its own borrows only films with a rating it airs; one without takes any.
+    func testBorrowedRatings() {
+        func film(_ id: String, _ rating: String?) -> MediaItem { MediaItem(id: id, kind: .movie, title: "", runtime: 5400, contentRating: rating) }
+        let library = [film("r", "R"), film("pg", "PG"), film("none", nil), film("g", "G"), film("18", "de/18")]
+        func ids(_ own: [MediaItem], safe: Bool = false) -> Set<String> { Set(TrailerTries.candidates(own: own, library: { library }, safe: safe, seed: 1).map(\.id)) }
+        XCTAssertEqual(ids([film("a", "PG"), film("b", "G")]), ["a", "b", "pg", "g"])
+        XCTAssertEqual(ids([film("a", "PG-13")]), ["a"])
+        XCTAssertEqual(ids([film("a", "PG-13")], safe: true).count, 6)   // the library's films for kids: whatever their rating
+        XCTAssertEqual(ids([]), ["r", "pg", "none", "g", "18"])
+    }
 }

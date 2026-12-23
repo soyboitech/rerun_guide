@@ -15,7 +15,7 @@ struct WatchScreen: View {
     @State private var ident: Ident?
     /// What the player last said about its load: first frame shown, stalled (the loader's cue).
     @State private var status = PlayerStatus()
-    /// A load under the key on screen: the break's hand-off (the spot over or failed, a trailer failed) or a skip's
+    /// A load under the key on screen: the break's hand-off (the spot or a trailer over or failed) or a skip's
     /// reload in place. A new key, the next such load, or leaving cancels it and its requests.
     @State private var handOff: Task<Void, Never>?
     /// The skips of the load a skip's reload is replacing (`Loaded.seek`): asking the server for the next stream ends the
@@ -64,7 +64,8 @@ struct WatchScreen: View {
                 UIApplication.shared.isIdleTimerDisabled = on
             }
             // VoiceOver names the trailer's film: this key's load only, never one the last channel or break left behind.
-            .onChange(of: current?.trailer, initial: true) { _, film in model.trailerOnAir = film }
+            // While the next one is fetched the last name stays: gone and back, the whole line would be read twice.
+            .onChange(of: current?.url == nil && current?.trailer != nil ? model.trailerOnAir : current?.trailer, initial: true) { _, film in model.trailerOnAir = film }
             .onChange(of: loaded) { _, l in   // the spot on screen or gone: the remote can skip it, VoiceOver says it's an ad
                 guard let l, l.spot else { model.spotChanged(end: nil); return }
                 // Ended or skipped: off the air now (station / title card), not frozen on its last frame while the next one loads.
@@ -93,7 +94,7 @@ struct WatchScreen: View {
         let ch = info.channel, item = info.slot.item
         let trailerOn = current?.trailer != nil || (current == nil && model.settings.trailerBreaks && ch.trailerBreaks)
         let tv = item.kind == .episode && !info.isBreak
-        let station = info.isBreak && current != nil && current?.url == nil
+        let station = info.isBreak && current != nil && current?.url == nil && current?.trailer == nil   // not while the next trailer is fetched
         let next = info.next
         let tr = current?.trailer ?? (info.isBreak && trailerOn ? model.breakTrailerCandidate(ch, slot: info.slot) : nil)
         let fx: CGFloat = tv ? 240 : 0, fw: CGFloat = tv ? 1440 : 1920
@@ -138,20 +139,18 @@ struct WatchScreen: View {
             }
             if l.spot { model.spotChanged(end: nil); handOff = Task { await load(l.key, skipSpot: true) }; return }   // the trailers take the break
             // A trailer that failed or never started: quietly the next one, or the station card. Never a toast for a trailer.
-            if l.trailer != nil {
-                loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
-                handOff = Task { await load(l.key, skipSpot: true, tries: started ? l.tries.restarted() : l.tries) }
-                return
-            }
+            if l.trailer != nil { nextTrailer(after: l, tries: started ? l.tries.restarted() : l.tries); return }
             let msg = "Couldn’t play this stream: \(err)"
             loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false, error: msg, seek: model.seek)
             model.toast(msg)
             // The player never says whether the server was unreachable: look for it anyway (at most once a minute), and
             // reload there if it moved, as `serverFailed` does for the app's own requests.
             Task { if await model.recoverPlexAddress() { model.tunes += 1; model.foregroundSerial += 1 } }
-        } onEnd: {
-            model.skipSpot()   // the spot is over (skippable by then): as a skip, the trailers (or the program) take the rest
-        } onStatus: { status = $0 } onPiP: { model.pipChanged($0, paused: $1) } onFocusLoss: {
+        } onEnd: { url in
+            guard let l = loaded, l.trailer != nil else { model.skipSpot(); return }   // the spot is over (skippable by then): as a skip, the trailers (or the program) take the rest
+            guard !model.backgrounded, model.server != nil, l.url != nil, l.url == url else { return }   // as a failure above
+            nextTrailer(after: l, tries: l.tries.finished())
+        } onStatus: { if $0.url == loaded?.url { status = $0 } } onPiP: { model.pipChanged($0, paused: $1) } onFocusLoss: {
             model.audioInterrupted(false, resume: false)   // held for a call: what it would play on from afterwards is gone
             guard !model.backgrounded, model.playback?.paused == false else { return }   // one handed over on the way back is too late to matter
             model.togglePause()
@@ -253,7 +252,7 @@ struct WatchScreen: View {
                 .position(x: 960, y: 400)   // clear of the banner
         }
         // Over the loader: a tall card covers its antenna instead of the antenna drawing over the card's lines.
-        if info.isBreak, let film = current?.trailer, let next {   // trailers only: the spot draws its own UI in that corner
+        if info.isBreak, current?.url != nil, let film = current?.trailer, let next {   // trailers only: the spot draws its own UI in that corner
             VStack(alignment: .trailing, spacing: 6) {
                 Text("Coming attractions".uppercased()).font(t.body(24, weight: .bold)).tracking(em: 0.16, size: 24).foregroundStyle(t.accent)
                 // What's playing. A long title wraps rather than widening the card over the picture.
@@ -331,9 +330,16 @@ struct WatchScreen: View {
         StationSting.shared.play(sting)
     }
 
-    /// Fetch the stream for `key`: the program at the clock's offset, or for a break the first trailer the server has
-    /// (`breakTrailerCandidates`: the guide's film, then up to 3 more); none → station card (url nil). A trailer
-    /// that fails carries on here with its `tries`: the ones already tried are skipped, and the budget ends them.
+    /// The trailer `l` ended or failed: the break's next one, or the station card when no film is left to try.
+    private func nextTrailer(after l: Loaded, tries: TrailerTries) {
+        status = PlayerStatus(key: l.key)   // the same trailer can come round again, under the same url: not started yet (nor by a late word of its last round: `onStatus`)
+        loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: l.trailer, loop: false)
+        handOff = Task { await load(l.key, skipSpot: true, tries: tries) }
+    }
+
+    /// Fetch the stream for `key`: the program at the clock's offset, or for a break the next trailer the server has
+    /// (`breakTrailerCandidates`: the guide's film first); none → station card (url nil). A trailer that ends or fails
+    /// carries on here with its `tries` (`TrailerTries`).
     private func load(_ key: LoadKey?, skipSpot: Bool = false, tries: TrailerTries = TrailerTries()) async {
         // The last program's progress report ends first if this is no longer it (`endReport`), and the reports land, then
         // the last stream's stop (`stopWatch`), whichever load put them there; then a load cancelled meanwhile goes no
@@ -362,6 +368,7 @@ struct WatchScreen: View {
                 var tries = tries
                 while let m = tries.next(candidates) {
                     tries = tries.adding(m)
+                    loaded = Loaded(key: key, url: nil, startsAtOffset: false, offset: 0, trailer: m, loop: false)   // the title card names it
                     do {
                         if let src = try await server.trailer(for: m, session: "watch") { result = Loaded(key: key, url: src.url, startsAtOffset: false, offset: 0, trailer: m, loop: true, tries: tries); break }
                     } catch { _ = model.serverFailed(error) }   // a sign-out or a server to look for, then the others: no toast for a trailer
@@ -424,7 +431,7 @@ private struct Loaded: Equatable {
     var error: String? = nil
     /// The bundled Soyboi spot: plays once, then `onEnd` loads what the key really calls for.
     var spot = false
-    /// In a break, the trailers tried up to this one: its failure carries on from them.
+    /// In a break, the trailers tried up to this one: its end or failure carries on from them.
     var tries = TrailerTries()
     /// The model's skips (`AppModel.seek`) that `offset` has in it: a later one is the player's to make (`PlayerUIView.sync`).
     /// Nil for what no skip moves: a trailer, the spot, the looped sample. A program's error card has them too, so a
@@ -436,8 +443,9 @@ private struct Loaded: Equatable {
 
 // MARK: - Player
 
-/// One AVQueuePlayer behind an AVPlayerLayer. Trailers and the demo sample loop (AVPlayerLooper); programs seek to the
-/// offset unless the server already started the stream there.
+/// One AVQueuePlayer behind an AVPlayerLayer. Trailers and the demo sample loop (AVPlayerLooper), but a trailer's end
+/// brings the next one except in picture in picture; programs seek to the offset unless the server already started the
+/// stream there.
 private struct PlayerView: UIViewRepresentable {
     let loaded: Loaded?
     let paused: Bool
@@ -458,8 +466,8 @@ private struct PlayerView: UIViewRepresentable {
     /// `watchdog`), with the error's text, whether its first frame had shown, and the key, url and skips (`Loaded.seek`)
     /// it was loaded for.
     let onFail: (String, Bool, LoadKey?, URL?, AppModel.Seek?) -> Void
-    /// The spot reached its end.
-    var onEnd: () -> Void = {}
+    /// The spot, or the trailer at this url, reached its end.
+    var onEnd: (URL?) -> Void = { _ in }
     /// The first frame showed, or the stream stalled or got going again.
     var onStatus: (PlayerStatus) -> Void = { _ in }
     /// Picture in picture started (true) or stopped (iPhone, iPad), and whether it left the player paused or a call
@@ -489,7 +497,7 @@ private final class PlayerUIView: UIView {
     private let nowPlaying: NowPlaying
     private var looper: AVPlayerLooper?
     private var key: LoadKey?, url: URL?
-    /// The spot's item while it plays; its end (and only its end) calls `onEnd`.
+    /// The spot's item while it plays; its end calls `onEnd`.
     private var spotItem: AVPlayerItem?
     /// No first frame by then counts as a failure: 20 s after a program with a subtitle risk loads (a burn-in that never
     /// starts), `TrailerTries.startTimeout` after a trailer does (the next one takes over).
@@ -507,11 +515,13 @@ private final class PlayerUIView: UIView {
     private var reported = false
     /// The looper's own status: a template that never loads fails the looper without queueing any item to observe.
     private var looperStatus: AnyCancellable?
+    /// A trailer's looper coming round: its end (`onEnd`).
+    private var looperEnd: AnyCancellable?
     private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     /// The items to match a failure against: the looper's copies exist only once it is ready (new objects), so read them live.
     private var loadItems: [AVPlayerItem] { looper?.loopingPlayerItems ?? items }
     var onFail: ((String, Bool, LoadKey?, URL?, AppModel.Seek?) -> Void)?
-    var onEnd: (() -> Void)?
+    var onEnd: ((URL?) -> Void)?
     var onStatus: ((PlayerStatus) -> Void)?
     var onPiP: ((Bool, Bool) -> Void)?
     var onFocusLoss: (() -> Void)?
@@ -637,7 +647,7 @@ private final class PlayerUIView: UIView {
         NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification).receive(on: DispatchQueue.main)
             .sink { [weak self] n in
                 guard let self, let s = spotItem, (n.object as AnyObject?) === s else { return }
-                spotItem = nil; onEnd?()
+                spotItem = nil; onEnd?(url)
             }
             .store(in: &observers)
         // The output went away (headphones pulled, a Bluetooth speaker gone): the system has paused the player. The model
@@ -706,7 +716,7 @@ private final class PlayerUIView: UIView {
         if l?.key != key || l?.url != url || (anew && (l?.startsAtOffset == true || reported || (started && player.currentItem == nil))) {
             loadSeek = l?.seek; seekSeen = l?.seek; seeking = nil; sought = nil; seekBegan = nil; offset = l?.offset ?? 0
             key = l?.key; url = l?.url; spotItem = nil; watchdog?.cancel(); watchdog = nil; started = false; played = false; pendingLegible = nil; heldAt = nil
-            items = []; reported = false; looperStatus = nil
+            items = []; reported = false; looperStatus = nil; looperEnd = nil
             looper?.disableLooping(); looper = nil; player.pause(); player.removeAllItems()
             playerLayer.player = nil; playerLayer.player = player   // isReadyForDisplay back to false for the next item
             if let l, let url = l.url {
@@ -719,6 +729,14 @@ private final class PlayerUIView: UIView {
                         guard s == .failed, let self, !reported, let lp, lp === looper else { return }
                         reported = true
                         onFail?(Self.failure(lp.error), started, key, self.url, loadSeek)
+                    }
+                    // In picture in picture it plays round again: the window closes when the player empties for the next.
+                    // An end without a first frame (empty segments: no error at all) is the watchdog's.
+                    if l.trailer != nil {
+                        looperEnd = lp.publisher(for: \.loopCount).receive(on: DispatchQueue.main).sink { [weak self, weak lp] n in
+                            guard n > 0, let self, started, !inPiP, !reported, let lp, lp === looper else { return }
+                            onEnd?(self.url)
+                        }
                     }
                 }
                 else {
@@ -915,7 +933,7 @@ private final class PlayerUIView: UIView {
         #if os(tvOS)
         matched?.preferredDisplayCriteria = nil   // the TV's own mode on every way out
         #endif
-        observers = []; looperStatus = nil; watchdog?.cancel(); watchdog = nil; pendingLegible = nil; items = []; reported = true; looper?.disableLooping(); looper = nil; player?.pause(); player?.removeAllItems(); player = nil; playerLayer.player = nil; onPiP?(false, false) }
+        observers = []; looperStatus = nil; looperEnd = nil; watchdog?.cancel(); watchdog = nil; pendingLegible = nil; items = []; reported = true; looper?.disableLooping(); looper = nil; player?.pause(); player?.removeAllItems(); player = nil; playerLayer.player = nil; onPiP?(false, false) }
 }
 
 #if os(iOS) && !targetEnvironment(macCatalyst)

@@ -237,9 +237,9 @@ final class AppModel {
     var server: (any MediaServer)? = nil
     var persisted = Persisted()
     var library: [MediaItem] = [] { didSet { movies = library.filter { $0.kind == .movie }; kidsMovies = movies.filter(Self.isKidsFilm); searchIndex = nil } }
-    /// The library's films, for trailer breaks on a channel without its own (`breakTrailerCandidate` runs per tick).
+    /// The library's films, for trailer breaks after the channel's own (`breakTrailerCandidate` runs per tick).
     @ObservationIgnored private var movies: [MediaItem] = []
-    /// Those made for children (`isKidsFilm`): after a kids' program such a break trails only these.
+    /// Those made for children (`isKidsFilm`): after a kids' program or film a break takes only these from the library.
     @ObservationIgnored private var kidsMovies: [MediaItem] = []
     var librarySections: [LibrarySection] = []
     /// Every channel, sorted by number, hidden ones included.
@@ -992,9 +992,9 @@ final class AppModel {
     func setFavorite(_ id: String, _ on: Bool) {
         updateProfile { var s = $0.favoriteChannelIDs ?? []; if on { s.insert(id) } else { s.remove(id) }; $0.favoriteChannelIDs = s }
     }
-    /// The movie whose trailer fills a break on `channel` after `slot`. Deterministic (channel + slot start) so the guide's
+    /// The movie whose trailer opens a break on `channel` after `slot`. Deterministic (channel + slot start) so the guide's
     /// preview window and the player agree. Whether the server actually has a trailer for it is only known at playback.
-    func breakTrailerCandidate(_ channel: Channel, slot: Slot) -> MediaItem? { breakTrailerCandidates(channel, slot: slot).first }
+    func breakTrailerCandidate(_ channel: Channel, slot: Slot) -> MediaItem? { breakTrailerCandidates(channel, slot: slot, limit: 1).first }
 
     /// Whether a break after `slot` on `channel` tries trailers: trailer breaks on, and a film to try. If not it is the
     /// station card, and the guide says Station break (or Break, short of room) where it would say Trailers.
@@ -1002,34 +1002,26 @@ final class AppModel {
         settings.trailerBreaks && channel.trailerBreaks && breakTrailerCandidate(channel, slot: slot) != nil
     }
 
-    /// The films a break tries in turn when a trailer is missing or won't start: that one, then up to three more. On a
-    /// film channel they follow it among the channel's films. A channel without films draws on the library, spread over
-    /// it (neighbours often share a library section, and its lack of trailers), and after a kids' program on its films
-    /// for kids: none if it has none, so the station card. None on the demo, which has no trailers: its guide must not
-    /// name one its player never shows.
-    func breakTrailerCandidates(_ channel: Channel, slot: Slot) -> [MediaItem] {
+    /// The films whose trailers fill a break, in turn: that one, then the others (`TrailerTries.candidates`). First the
+    /// channel's own films, then the library's: with a rating those have, or any for a channel without films (every TV
+    /// channel). After a kids' program or a film for kids only the library's films for kids. The holiday channel stays
+    /// with its holiday's films while it has any. None on the demo, which has no trailers: its guide must not name one its
+    /// player never shows.
+    func breakTrailerCandidates(_ channel: Channel, slot: Slot, limit: Int = 16) -> [MediaItem] {
         if server?.kind == .demo { return [] }
-        var pool = breakFilms(channel, slot: slot), step = 1
-        if pool.isEmpty {
-            pool = (Self.isKidsProgram(slot.item) ? kidsMovies : movies).filter { $0.id != slot.item.id }
-            step = max(1, pool.count / 4)   // the four a quarter apart (the library holds each film once)
-        }
-        guard !pool.isEmpty else { return [] }
-        let start = Int(StableHash.fnv1a("\(channel.id)|\(Int(slot.start.timeIntervalSince1970))") % UInt64(pool.count))
-        var out: [MediaItem] = []
-        for k in 0..<pool.count {
-            let m = pool[(start + k * step) % pool.count]
-            if !out.contains(where: { $0.id == m.id }) { out.append(m) }   // the holiday channel can air a film twice a day
-            if out.count == 4 { break }
-        }
-        return out
+        let own = breakFilms(channel, slot: slot), item = slot.item
+        let kids = Self.isKidsProgram(item) || (item.kind == .movie && Self.isKidsFilm(item))
+        return TrailerTries.candidates(own: own, library: {
+            if !own.isEmpty, channel.definition.rule.contains(.holiday) { return [] }
+            return (kids ? kidsMovies : movies).filter { $0.id != item.id }
+        }, safe: kids, seed: StableHash.fnv1a("\(channel.id)|\(Int(slot.start.timeIntervalSince1970))"), limit: limit)
     }
 
-    /// Made for children, as a break after it counts a program: tagged Children or Kids, or rated TV-Y or TV-Y7.
-    /// (`ChannelBuilder.isForKids` also takes Family, TV-G and PG cartoons, so grown-up sitcoms.)
+    /// Made for children, as a break after it counts a program: tagged Children or Kids, rated TV-Y or TV-Y7, or
+    /// tagged Family and rated TV-G. (`ChannelBuilder.isForKids` takes either of those two alone, so grown-up sitcoms.)
     private static func isKidsProgram(_ item: MediaItem) -> Bool {
-        item.genres.contains { ["children", "kids"].contains($0.lowercased()) }
-            || ["TV-Y", "TV-Y7", "TV-Y7-FV"].contains(item.contentRating?.uppercased() ?? "")
+        let r = item.contentRating?.uppercased() ?? "", g = Set(item.genres.map { $0.lowercased() })
+        return !g.isDisjoint(with: ["children", "kids"]) || ["TV-Y", "TV-Y7", "TV-Y7-FV"].contains(r) || (r == "TV-G" && g.contains("family"))
     }
 
     /// A film whose trailer may follow a kids' program: tagged Children, Kids or Family, rated G, TV-G, TV-Y or TV-Y7, or a
