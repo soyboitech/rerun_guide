@@ -581,6 +581,8 @@ private final class PlayerUIView: UIView {
     /// The model's skips (`AppModel.seek`) the picture has in it: the load's own (`loadSeek`), then every one the stream
     /// followed. Nil while nothing on screen follows them. `seekAsked`: the last press a miss was reported for (once each).
     private var seekSeen: AppModel.Seek?, loadSeek: AppModel.Seek?, seekAsked = 0
+    /// The load on screen, by when it got here (`Loaded.attached`).
+    private var loadedAt: Date?
     /// Where the last skip sent the player, until it is there: the next one counts on from it, not from where the
     /// picture still is. Only the newest seek (`seeks` counts them) may say it has landed: two can share a spot, at
     /// either end of the film, and the older one reports after the newer has begun.
@@ -763,8 +765,11 @@ private final class PlayerUIView: UIView {
         // session (its segments are 404 from the next /decision on, seen on PMS 1.43). So is a file that has played out
         // or has failed (the screen was not told while its reload was on the way).
         let anew = l?.url != nil && l?.seek != loadSeek
-        if l?.key != key || l?.url != url || (anew && (l?.startsAtOffset == true || reported || (started && player.currentItem == nil))) {
-            loadSeek = l?.seek; seekSeen = l?.seek; seeking = nil; sought = nil; seekBegan = nil; offset = l?.offset ?? 0
+        // The same url and skips from another load: a trailer's next round, a lost program once more. The screen without a
+        // stream in between never gets here when the server answers within a frame.
+        let replay = l?.url != nil && !anew && l?.attached != loadedAt
+        if l?.key != key || l?.url != url || replay || (anew && (l?.startsAtOffset == true || reported || (started && player.currentItem == nil))) {
+            loadedAt = l?.attached; loadSeek = l?.seek; seekSeen = l?.seek; seeking = nil; sought = nil; seekBegan = nil; offset = l?.offset ?? 0
             key = l?.key; url = l?.url; spotItem = nil; watchdog?.cancel(); watchdog = nil; started = false; played = false; ended = false; pendingLegible = nil; heldAt = nil
             items = []; reported = false; looperStatus = nil; looperEnd = nil
             looper?.disableLooping(); looper = nil; player.pause(); player.removeAllItems()
@@ -822,7 +827,7 @@ private final class PlayerUIView: UIView {
         }
         // Otherwise a plain file: nothing to load, only to seek.
         else if anew, let l {
-            loadSeek = l.seek; seekSeen = l.seek; sought = nil; seekBegan = nil
+            loadedAt = l.attached; loadSeek = l.seek; seekSeen = l.seek; sought = nil; seekBegan = nil
             offset = l.offset; go(to: CMTime(seconds: offset, preferredTimescale: 600))
         }
         // Skips (`AppModel.skip`) the picture does not have yet: it moves as far as the program did, inside the stream on
