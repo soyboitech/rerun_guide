@@ -726,6 +726,8 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
      *  followed. Null while nothing on screen follows them. `seekAsked`: the last press a miss was reported for (once each). */
     private var seekSeen: AppModel.Seek? = null
     private var loadSeek: AppModel.Seek? = null
+    /** The load on screen, by when it got here (`Loaded.attached`). */
+    private var loadedAt: Instant? = null
     private var seekAsked = 0
     private fun report() {
         val waiting = player?.playbackState == Player.STATE_BUFFERING
@@ -897,8 +899,11 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         // session (its segments are 404 from the next /decision on, seen on PMS 1.43). So is a file that has failed
         // (the screen was not told while its reload was on the way): a seek alone leaves ExoPlayer idle.
         val anew = l?.url != null && l.seek != loadSeek
-        if (l?.key != key || l?.url != url || (anew && (l?.startsAtOffset == true || player.playerError != null))) {
-            loadSeek = l?.seek; seekSeen = l?.seek; sought = -1L; seekBegan = 0L
+        // The same url and skips from another load: a trailer's next round, a lost program once more. The screen without a
+        // stream in between never gets here when the server answers within a frame.
+        val replay = l?.url != null && !anew && l.attached != loadedAt
+        if (l?.key != key || l?.url != url || replay || (anew && (l?.startsAtOffset == true || player.playerError != null))) {
+            loadedAt = l?.attached; loadSeek = l?.seek; seekSeen = l?.seek; sought = -1L; seekBegan = 0L
             key = l?.key; url = l?.url; endItem = null; legible = null; started = false; played = false; removeCallbacks(watchdog); removeCallbacks(again)
             reloadedAt = android.os.SystemClock.elapsedRealtime(); loadedItem = null
             // stop(), not just clearMediaItems(): it releases the decoder. A kept one is reused for the next item, and on a
@@ -926,7 +931,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         }
         // Otherwise a plain file: nothing to load, only to seek (one that has played out plays again from there).
         else if (anew) {
-            loadSeek = l.seek; seekSeen = l.seek; sought = -1L; seekBegan = 0L
+            loadedAt = l.attached; loadSeek = l.seek; seekSeen = l.seek; sought = -1L; seekBegan = 0L
             player.seekTo((l.offset * 1000).toLong())
         }
         // Skips (`AppModel.skip`) the picture does not have yet: it moves as far as the program did, inside the stream on
