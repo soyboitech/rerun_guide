@@ -45,7 +45,8 @@ internal fun errorText(e: Throwable): String = when (e) {
     is java.net.SocketException -> "The network connection was lost."
     is javax.net.ssl.SSLException -> "An SSL error has occurred and a secure connection to the server cannot be made."
     is org.json.JSONException -> "The data couldn’t be read because it isn’t in the correct format."
-    else -> e.localizedMessage ?: "The operation couldn’t be completed."
+    // An answer cut off partway has a message that can name Java classes.
+    else -> e.localizedMessage?.let { if (it.startsWith("unexpected end of stream")) "The network connection was lost." else it } ?: "The operation couldn’t be completed."
 }
 
 // MARK: Welcome

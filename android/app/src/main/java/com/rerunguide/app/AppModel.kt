@@ -34,11 +34,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -675,10 +670,9 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         /** `($0.number, $0.id) < ($1.number, $1.id)`, ids in Swift's string order (core `swiftCompare`). */
         private val byNumber = Comparator<Channel> { a, b -> if (a.number != b.number) a.number.compareTo(b.number) else swiftCompare(a.id, b.id) }
 
-        /** A request that never reached the server (as opposed to one the server refused). */
-        fun isUnreachable(error: Throwable): Boolean =
-            error is ConnectException || error is NoRouteToHostException || error is UnknownHostException ||
-                error is SocketTimeoutException || error is SocketException
+        /** A request that never reached the server (as opposed to one the server refused), or found something else at its
+         *  address (a certificate or an answer that isn't its own). */
+        fun isUnreachable(error: Throwable): Boolean = error is IOException
 
         /** The server is not there for now: unreachable, this device offline, or a 5xx (it is starting up, or a proxy
          *  before it finds nobody). */
