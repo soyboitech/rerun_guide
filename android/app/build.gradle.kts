@@ -13,8 +13,8 @@ android {
         applicationId = "com.rerunguide.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.2.1"
+        versionCode = 15
+        versionName = "1.2.2"
     }
 
     // Upload key comes from ~/.gradle/gradle.properties, -P, or ORG_GRADLE_PROJECT_<name> env vars; never from the repo.
