@@ -99,11 +99,18 @@ extension AppModel {
         }
     }
 
+    /// What holding the center button does, for `RemoteCaptureView`: on a program in the guide it opens Program info, what's
+    /// on now too, which a press tunes to. nil: a press is all there is, and acts as the button goes down.
+    var selectHold: (() -> Void)? {
+        guard screen == .guide, overlay == nil, channelEntry == nil, !attracting, let k = guideKey() else { return nil }
+        return { [self] in noteInput(); openInfo(k) }
+    }
+
     // MARK: Touch / mouse
 
     /// A tap on a guide cell on raw row `row`: the first takes the remote there (the grid stays put, no grab jump), a tap on
-    /// the focused cell is Select.
-    func tapGuide(row: Int, key k: ProgramKey) {
+    /// the focused cell is Select. `info`: a hold instead, which takes the remote there and opens Program info.
+    func tapGuide(row: Int, key k: ProgramKey, info: Bool = false) {
         closeEntry()   // a tap moves the focus as the remote's arrows would
         if attracting { attractReset(); return }
         guard let pr = program(k) else { return }
@@ -113,7 +120,7 @@ extension AppModel {
         guideScroll.focusTime = max(pr.slot.start, windowStart(at: now))
         focused = k
         guideBump()
-        if again { guideSelect() }
+        if info { openInfo(k) } else if again { guideSelect() }
     }
 
     /// The info panel's hint pills and preview window: act on the program the panel shows, without the grab a remote

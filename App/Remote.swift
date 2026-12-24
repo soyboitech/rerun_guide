@@ -16,6 +16,9 @@ struct RemoteCaptureView: UIViewRepresentable {
     var passBack: Bool
     var focusDescription: String
     var onCommand: (RemoteCommand) -> Void
+    /// What holding the center button (or Return) does at the moment. Asked as it goes down: with an answer the button waits,
+    /// for its coming up (a press) or the hold; nil, and everywhere but the guide, it is a press at once.
+    var selectHold: () -> (() -> Void)? = { nil }
     /// A keyboard's number keys, 0–9: channel numbers on the guide and the player. The Siri Remote has none.
     var onDigit: (Int) -> Void = { _ in }
     /// A page up (.up) or down (.down): Up / Down held, or (true) a Page key, which on a TV's remote is CH+ / CH-. Not a
@@ -31,6 +34,7 @@ struct RemoteCaptureView: UIViewRepresentable {
     func makeUIView(context: Context) -> RemoteCaptureUIView { RemoteCaptureUIView() }
     func updateUIView(_ v: RemoteCaptureUIView, context: Context) {
         v.onCommand = onCommand
+        v.selectHold = selectHold
         v.onDigit = onDigit
         v.onPage = onPage
         v.onScroll = onScroll
@@ -46,6 +50,7 @@ struct RemoteCaptureView: UIViewRepresentable {
 
 final class RemoteCaptureUIView: UIView {
     var onCommand: ((RemoteCommand) -> Void)?
+    var selectHold: () -> (() -> Void)? = { nil }
     var onDigit: ((Int) -> Void)?
     var onPage: ((RemoteCommand, Bool) -> Void)?
     var onScroll: ((RemoteCommand) -> Void)?
@@ -104,7 +109,7 @@ final class RemoteCaptureUIView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func swiped(_ g: UISwipeGestureRecognizer) {
-        guard isActive else { return }
+        guard isActive, hold?.waits != true else { return }   // a thumb that slips while it holds the center button
         switch g.direction {
         case .up: onCommand?(.up)
         case .down: onCommand?(.down)
@@ -119,6 +124,14 @@ final class RemoteCaptureUIView: UIView {
     override func accessibilityIncrement() { onCommand?(.down) }
     override func accessibilityDecrement() { onCommand?(.up) }
     override func accessibilityActivate() -> Bool { onCommand?(.select); return true }
+    /// VoiceOver's activate is always a press: what a hold does is an action, while there is one.
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            let actions = super.accessibilityCustomActions ?? []
+            return selectHold() == nil ? actions : actions + [UIAccessibilityCustomAction(name: "Program info") { [weak self] _ in self?.selectHold()?(); return true }]
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
     override func accessibilityPerformEscape() -> Bool {
         guard !passBack else { return false }   // top level: the system takes it, like a Menu press
         onCommand?(.back); return true
@@ -135,6 +148,7 @@ final class RemoteCaptureUIView: UIView {
             if let d = digit(p) { onDigit?(d) }
             else if let cmd = pageKey(p) { page(cmd, key: true) }
             else if let cmd = command(p), !(cmd == .back && passBack) {
+                if cmd == .select, let held = selectHold() { startHold(p, held); continue }
                 onCommand?(cmd)   // at once, held or not: a hold only adds pages after it
                 if cmd == .up || cmd == .down { startHold(p, cmd) }
             } else { unhandled.insert(p) }
@@ -203,15 +217,26 @@ final class RemoteCaptureUIView: UIView {
     /// Up / Down held down: a page `holdDelay` after the press (which moved one row on its own), then one every
     /// `holdRepeat` until it comes up. The knobs to tune on a real remote.
     static let holdDelay = 0.5, holdRepeat = 0.4
-    private var hold: (press: UIPress, task: Task<Void, Never>)?
+    /// `waits`: the center button with a `selectHold`, which is a press only if it comes up before the hold.
+    private var hold: (press: UIPress, waits: Bool, task: Task<Void, Never>)?
     private var lastPage: TimeInterval = 0
 
     private func startHold(_ p: UIPress, _ cmd: RemoteCommand) {
         stopHold()   // two arrows in one press set: only the last one holds
-        hold = (p, Task { [weak self] in
+        hold = (p, false, Task { [weak self] in
             var wait = Self.holdDelay
             // isCancelled too: a sleep already over when the key came up still returns normally.
             while (try? await Task.sleep(for: .seconds(wait))) != nil, !Task.isCancelled, let self { self.page(cmd, key: false); wait = Self.holdRepeat }
+        })
+    }
+
+    /// The center button, where it can be held: `held` runs once, `holdDelay` after the press, and its coming up is nothing more.
+    private func startHold(_ p: UIPress, _ held: @escaping () -> Void) {
+        stopHold()
+        hold = (p, true, Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, !Task.isCancelled else { return }
+            self?.hold = nil
+            held()
         })
     }
 
@@ -227,7 +252,7 @@ final class RemoteCaptureUIView: UIView {
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if let h = hold, presses.contains(h.press) { stopHold() }
+        if let h = hold, presses.contains(h.press) { stopHold(); if h.waits { onCommand?(.select) } }
         let pass = presses.intersection(passed); passed.subtract(pass)
         if !pass.isEmpty { super.pressesEnded(pass, with: event) }
     }

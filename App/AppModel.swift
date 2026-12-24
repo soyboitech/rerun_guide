@@ -21,8 +21,8 @@ struct Profile: Identifiable, Codable, Hashable {
     var colorHex: String
     var theme: ThemeID
     var hiddenChannelIDs: Set<String>
-    /// Starred channels (Program info › Add to favorites), for the Favorites guide. Optional so a profile saved before it
-    /// decodes; nil reads as none.
+    /// Starred channels (Program info › Add to favorites, or Favorite in the channel's editor), for the Favorites guide.
+    /// Optional so a profile saved before it decodes; nil reads as none.
     var favoriteChannelIDs: Set<String>? = nil
     var initial: String { String(name.prefix(1)) }
 }
@@ -450,6 +450,8 @@ final class AppModel {
     // Shared state for individual screens' flows (owned by the screen handlers that use it).
     /// Settings › Sign out needs a second press within a few seconds.
     var signOutArmed = false
+    /// Deleting a channel or a profile, and resetting an edited channel, need one too (`armDelete`): the id that waits for it.
+    var deleteArmed: String? = nil
     /// Where the Libraries screen returns to: nil = first-run onboarding (welcome), .settings = re-pick from Settings.
     var librariesOrigin: Screen? = nil
     /// Profiles screen: index of the tile whose Rename / Delete row is open, with `profileMenuIndex` as the focused action.
@@ -658,7 +660,7 @@ final class AppModel {
         authSerial += 1; authBusy = false                         // a sign-in step in flight belongs to the screen being left
         if to != .libraries && to != .building { librariesOrigin = nil }   // Settings' re-pick ends off them
         cancelTimer("banner"); closeEntry(); sleep = nil   // silently: a sign-out's own toast stays
-        screen = to; overlay = nil; focusIndex = 0; editingField = nil; fullScreen = false
+        screen = to; overlay = nil; focusIndex = 0; editingField = nil; fullScreen = false; deleteArmed = nil
         if to == .link { startLink() }
         if to == .building { startBuild() }
         if to == .address && foundServers.isEmpty { startDiscovery() }
@@ -710,8 +712,8 @@ final class AppModel {
     /// A page up or down (RemoteCaptureView's `onPage`: Up / Down held, or with `key` a Page key, the remote's CH+ / CH-),
     /// after the press's own row. Only the guide and the Channels list page: on the player a Page key is a channel up or
     /// down, one per press, from the banner's buttons too, where Up / Down move to its progress bar and back (a held Up /
-    /// Down there has had its one); an open Audio / Subtitles menu takes it as Up / Down. The editor's fields end at
-    /// Delete, which needs no confirmation, and the rest are short.
+    /// Down there has had its one); an open Audio / Subtitles menu takes it as Up / Down. The rest, the editor's fields
+    /// too, are short.
     func page(_ cmd: RemoteCommand, key: Bool) {
         noteInput(); lastPress = .now
         guard overlay == nil, editingField == nil, !portrait, cmd == .up || cmd == .down else { return }
@@ -817,7 +819,7 @@ final class AppModel {
         } else { rewind = nil }
         if rewind != nil { later("rewind", seconds: Self.rewindLength) { [weak self] in self?.rewind = nil } }
         if let prev = playback?.channelID, prev != channelID { persisted.lastChannelID = prev; save() }
-        screen = .watch; overlay = nil; focusIndex = 0
+        screen = .watch; overlay = nil; focusIndex = 0; deleteArmed = nil
         playback = pb
         trailerOnAir = nil   // the last channel's: the spoken line can be built before WatchScreen sees the new key
         pictureRuns = false   // at once: the player can take seconds to come up (a launch into a channel)

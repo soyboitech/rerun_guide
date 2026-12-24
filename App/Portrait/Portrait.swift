@@ -377,7 +377,7 @@ private struct PortraitChannels: View {
                     }
                     ForEach(model.channels) { ch in
                         row(n: String(ch.number), name: ch.name.isEmpty ? "Untitled" : ch.name, tag: ch.definition.rule.map(\.label).joined(separator: " · "),
-                            badge: model.isHidden(ch.id) ? "Hidden" : ch.isCustom ? "Custom" : "Auto") {
+                            badge: model.isHidden(ch.id) ? "Hidden" : ch.isCustom ? "Custom" : "Auto", fav: model.isFavorite(ch.id)) {
                             model.channelSelection = ch.id; model.channelColumn = 1; model.channelFieldIndex = 0
                         }
                     }
@@ -388,11 +388,15 @@ private struct PortraitChannels: View {
         }
     }
 
-    private func row(n: String, name: String, tag: String, badge: String, _ action: @escaping () -> Void) -> some View {
+    private func row(n: String, name: String, tag: String, badge: String, fav: Bool = false, _ action: @escaping () -> Void) -> some View {
         HStack(spacing: 14) {
-            Text(n).font(t.pBody(17, .bold, .headline)).monospacedDigit().foregroundStyle(t.accent).frame(minWidth: 30, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(n).font(t.pBody(17, .bold, .headline)).monospacedDigit().foregroundStyle(t.accent)
+                if fav { Star(size: 11) }
+            }
+            .frame(minWidth: 30, alignment: .trailing)
             VStack(alignment: .leading, spacing: 2) {
-                Text(t.heading(name)).font(t.pBody(16, .semibold, .headline)).lineLimit(2)
+                Text(t.heading(name)).font(t.pBody(16, .semibold, .headline)).lineLimit(2).accessibilityLabel(name + (fav ? ", favorite" : ""))
                 if !tag.isEmpty { Text(tag).font(t.pBody(13, .regular, .footnote)).foregroundStyle(t.dim).lineLimit(2) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -426,7 +430,7 @@ private struct PortraitChannelEditor: View {
                 .padding(.leading, 10).padding(.trailing, 14).frame(height: 36)
                 .background(t.pShape.fill(t.panel))
                 .frame(minHeight: 44).contentShape(Rectangle())
-                .onTapGesture { model.channelColumn = 0 }
+                .onTapGesture { model.press(.back) }
                 .accessibilityElement(children: .ignore).accessibilityLabel("Back to Channels").accessibilityAddTraits(.isButton)
                 .accessibilityShowsLargeContentViewer()
                 .barType()
@@ -448,7 +452,7 @@ private struct PortraitChannelEditor: View {
                 PGroup(title: nil) {
                     ForEach(ChannelField.allCases, id: \.rawValue) { f in
                         let (label, value) = model.fieldText(f, ch)
-                        PRow(label: label, value: value, toggle: f == .breaks || f == .show, first: f == .name, tint: f == .delete ? t.accent : nil, chevron: f != .delete) {
+                        PRow(label: label, value: value, toggle: [.breaks, .show, .favorite].contains(f), first: f == .name, tint: f == .delete ? t.accent : nil, chevron: f != .delete) {
                             model.channelColumn = 1; model.channelFieldIndex = f.rawValue; model.press(.select)
                         }
                     }

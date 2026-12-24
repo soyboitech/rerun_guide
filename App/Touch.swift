@@ -46,6 +46,18 @@ extension View {
         #endif
     }
 
+    /// A touch (or a click) held on this element for as long as the remote's center button: goes after `onTouch`, whose tap
+    /// it replaces. VoiceOver finds it under the element's actions as `name`.
+    func onHold(_ name: String, _ action: @escaping () -> Void) -> some View {
+        #if os(tvOS)
+        return self
+        #else
+        // Wide: the guide drifts on under a finger that holds still. One that drags is the window's pan's (`swiping`).
+        return onLongPressGesture(minimumDuration: RemoteCaptureUIView.holdDelay, maximumDistance: 60) { if !RemoteCaptureUIView.swiping { action() } }
+            .accessibilityAction(named: name, action)
+        #endif
+    }
+
     /// A tap on empty space (a scrim, the picture), all of the view's or `shape`'s. Elements on top keep their own taps.
     func backgroundTap(_ shape: some Shape = Rectangle(), _ action: @escaping () -> Void) -> some View {
         #if os(tvOS)
@@ -97,7 +109,7 @@ extension AppModel {
     var inlineEditing: String? { Platform.isTV ? editingField : nil }
 
     /// Up / Down from drags and the scroll wheel; never on the player, where they would flip channels. On Channels they
-    /// scroll the channel list even with the editor's fields focused (seven rows that never scroll), where the remote's
+    /// scroll the channel list even with the editor's fields focused (eight rows that never scroll), where the remote's
     /// Up / Down would move between fields.
     func scroll(_ cmd: RemoteCommand) {
         noteInput()

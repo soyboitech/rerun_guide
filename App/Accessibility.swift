@@ -89,7 +89,7 @@ extension AppModel {
         case .guide:
             guard let k = guideKey(), let (ch, slot) = program(k) else {
                 if libraryLoading { return "Loading your library" }
-                return noFavorites ? "No favorites yet. Open any program’s info and choose Add to favorites. " + (Platform.isTV ? "Back opens Options" : "Open Options, then Guide, to see every channel")
+                return noFavorites ? "No favorites yet. Open any program’s info and choose Add to favorites, or turn on Favorite in Options, Channels. " + (Platform.isTV ? "Back opens Options" : "Open Options, then Guide, to see every channel")
                     : "Nothing to schedule yet"
             }
             return describe(ch, slot)
@@ -118,18 +118,10 @@ extension AppModel {
             guard let ch = selectedChannel else { return "New channel, From a person, a show, a playlist or a collection" }
             let head = "Channel \(ch.number) \(ch.name)", watch = Platform.isTV ? ". Play Pause watches it" : ""   // touch: the Watch now pill
             guard channelColumn == 1, let field = ChannelField(rawValue: channelFieldIndex) else {
-                return "\(head), \(isHidden(ch.id) ? "Hidden" : ch.isCustom ? "Custom" : "Auto")\(watch)"
+                return "\(head)\(isFavorite(ch.id) ? ", favorite" : ""), \(isHidden(ch.id) ? "Hidden" : ch.isCustom ? "Custom" : "Auto")\(watch)"
             }
-            let row: String = switch field {
-            case .name: "Name, \(ch.name)"
-            case .number: "Channel number, \(numberDraft ?? String(ch.number))"
-            case .order: "Order, \(Self.orderLabel(ch))"
-            case .breaks: "Trailer breaks, \(ch.trailerBreaks ? "On" : "Off")"
-            case .tune: "When you tune in, \(AppModel.tuneLabel(ch.definition.tuneMode, default: settings.tuneMode))"
-            case .show: "Show in \(profile.name)’s guide, \(isHidden(ch.id) ? "Off" : "On")"
-            case .delete: ch.isCustom ? "Delete channel" : "Reset to automatic"
-            }
-            return "\(head). \(row)\(watch)"
+            let (label, value) = fieldText(field, ch)
+            return "\(head). \([label, value].filter { !$0.isEmpty }.joined(separator: ", "))\(watch)"
         case .search:
             guard let e = searchSelection else {
                 let found = searchQuery.isEmpty ? "" : searchResults.isEmpty ? ". Nothing matches" : ". \(searchResults.count) found"

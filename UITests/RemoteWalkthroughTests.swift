@@ -547,6 +547,40 @@ final class RemoteWalkthroughTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// The center button held on what's on now opens its Program info, and letting go does nothing more; a short press there
+    /// still tunes in.
+    func testHoldSelectOpensInfo() {
+        app.launch(); Thread.sleep(forTimeInterval: 6)
+        press(.down)                                                               // take the remote
+        let channel = focusedChannel()
+        remote.press(.select, forDuration: 1); Thread.sleep(forTimeInterval: 1); shot("166-held-select-info")
+        XCTAssertTrue(focusDescription(["Watch live"]).hasSuffix(". Watch live"), "a held Select should open Program info on what's on now")
+        press(.menu); Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(focusedChannel(), channel, "Menu should close it over the same program")
+        press(.select); Thread.sleep(forTimeInterval: 3)
+        XCTAssertTrue(watching(Int(channel.dropFirst(8)) ?? -1), "a short press should still tune in")
+        for _ in 0..<6 where app.state == .runningForeground { press(.menu); Thread.sleep(forTimeInterval: 2) }
+    }
+
+    /// The channel editor's Favorite row stars the channel. Reset to automatic on a channel with an edit asks for a second
+    /// press, which a move calls off; the second press resets it.
+    func testEditorFavoriteAndReset() {
+        app.launch(); Thread.sleep(forTimeInterval: 6)
+        openOptions(); press(.down, 6); press(.select); Thread.sleep(forTimeInterval: 1)   // Guide(1) → Channels(7)
+        press(.down); press(.right); press(.down, 3); press(.select)               // the first channel, field 4 = Trailer breaks: an edit
+        XCTAssertFalse(focusDescription(["Trailer breaks, Off"]).isEmpty)
+        press(.down, 3); press(.select); shot("167-editor-favorite")
+        XCTAssertFalse(focusDescription(["Favorite, On"]).isEmpty, "Select on Favorite should star the channel")
+        press(.select); XCTAssertFalse(focusDescription(["Favorite, Off"]).isEmpty)
+        press(.down); press(.select); shot("168-editor-reset-asks")
+        XCTAssertFalse(focusDescription(["Press again to reset"]).isEmpty, "Reset with an edit to lose should ask first")
+        press(.up); press(.down)
+        XCTAssertTrue(focusDescription(["Press again"]).isEmpty, "a move should call it off")
+        press(.select, 2); press(.up, 4)
+        XCTAssertFalse(focusDescription(["Trailer breaks, On"]).isEmpty, "the second press should reset the channel")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     /// Options › Go to channel (after Search): the typed number tunes as the number keys do, to the player on that channel.
     func testGoToChannel() {
         app.launch(); Thread.sleep(forTimeInterval: 6)

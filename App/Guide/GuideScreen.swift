@@ -23,8 +23,9 @@ struct GuideScreen: View {
                 else if model.noFavorites {
                     VStack(spacing: 18) {
                         Text("No favorites yet").font(t.body(32)).foregroundStyle(t.dim)
-                        Text("Open any program’s info and choose Add to favorites. " + (Platform.isTV ? "Press Back for Options › Guide to see every channel." : "Open Options › Guide to see every channel."))
-                            .font(t.body(26)).foregroundStyle(t.dim).multilineTextAlignment(.center).frame(maxWidth: 1200)
+                        Text((Platform.isTV ? "Hold the center button on" : "Press and hold") + " a program and choose Add to favorites, or turn on Favorite under Options › Channels.\n"
+                             + (Platform.isTV ? "Press Back for Options › Guide to see every channel." : "Open Options › Guide to see every channel."))
+                            .font(t.body(26)).foregroundStyle(t.dim).multilineTextAlignment(.center).frame(maxWidth: 1400)
                     }
                     .frame(width: sw, height: 1080)
                 }
@@ -627,11 +628,28 @@ struct KeyHint: View {
     }
 }
 
-/// The favorite mark: accent, drawn (no bundled face is known to carry a star).
+/// The favorite mark: accent (or `color`, on a focused row), drawn (no bundled face is known to carry a star).
 struct Star: View {
     @Environment(\.theme) private var t
     let size: CGFloat
-    var body: some View { Image(systemName: "star.fill").font(.system(size: size, weight: .bold)).foregroundStyle(t.accent).accessibilityHidden(true) }
+    var color: Color? = nil
+    var body: some View { Image(systemName: "star.fill").font(.system(size: size, weight: .bold)).foregroundStyle(color ?? t.accent).accessibilityHidden(true) }
+}
+
+/// A channel's name over its tag; a name too long for one line gets two, and the tag goes. The guide's channel column (Late
+/// Show) and the Channels list. It measures when its row is laid out, never as the guide drifts (`WindowRows`).
+struct NameOverTag: View {
+    let name: Text, tag: Text
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 2) {
+                name.lineLimit(1)
+                tag.lineLimit(1).frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)   // cut to fit: no say in the choice
+            }
+            name.lineLimit(2)
+        }
+    }
 }
 
 /// The number pill, name and tag of a channel: the info panel's channel line, reused by the attract panel.
@@ -822,6 +840,7 @@ private struct GuideRow: View {
                     let k = ProgramKey(channelID: ch.id, start: s.start)
                     GuideCell(slot: s, l: l, r: r, contL: s.start < ws, contR: s.end > we, now: now, focused: gf == k)
                         .onTouch { model.tapGuide(row: row, key: k) }
+                        .onHold("Program info") { model.tapGuide(row: row, key: k, info: true) }
                         .at(left + inset, 0, w: max(0, width - shrink), h: cellH)
                 }
             }
@@ -838,7 +857,7 @@ private struct ChannelCell: View {
     let ch: Channel
 
     var body: some View {
-        let fav = model.isFavorite(ch.id)
+        let fav = model.isFavorite(ch.id), spoken = ch.name + (fav ? ", favorite" : "")
         if t.mm {
             HStack(spacing: 18) {
                 VStack(alignment: .trailing, spacing: 2) {
@@ -846,21 +865,19 @@ private struct ChannelCell: View {
                     if fav { Star(size: 16) }
                 }
                 .frame(minWidth: 60, alignment: .trailing)
-                Text(ch.name.uppercased()).font(t.heading(30, weight: .bold)).tracking(em: 0.05, size: 30).lineLimit(2)
+                Text(ch.name.uppercased()).font(t.heading(30, weight: .bold)).tracking(em: 0.05, size: 30).lineLimit(2).accessibilityLabel(spoken)
             }
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(t.panel)
         } else {
             HStack(spacing: 18) {
-                Text(String(ch.number)).font(t.body(26, weight: .semibold)).monospacedDigit().foregroundStyle(t.accent).frame(width: 48, alignment: .trailing)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ch.name).font(t.heading(32, weight: .semibold)).lineLimit(1)
-                    HStack(spacing: 6) {
-                        if fav { Star(size: 18) }
-                        Text(ch.tag).font(t.body(24)).foregroundStyle(t.dim).lineLimit(1)
-                    }
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(String(ch.number)).font(t.body(26, weight: .semibold)).monospacedDigit().foregroundStyle(t.accent)
+                    if fav { Star(size: 16) }
                 }
+                .frame(width: 48, alignment: .trailing)
+                NameOverTag(name: Text(ch.name).font(t.heading(32, weight: .semibold)).accessibilityLabel(spoken), tag: Text(ch.tag).font(t.body(24)).foregroundStyle(t.dim))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -103,7 +103,8 @@ struct RootView: View {
             if !portrait {
                 RemoteCaptureView(isActive: model.editingField == nil, passBack: Platform.isTV && model.backExitsApp,
                                   focusDescription: model.accessibilityDescription,
-                                  onCommand: { model.press($0) }, onDigit: { model.pressDigit($0) }, onPage: { model.page($0, key: $1) },
+                                  onCommand: { model.press($0) }, selectHold: { model.selectHold },
+                                  onDigit: { model.pressDigit($0) }, onPage: { model.page($0, key: $1) },
                                   onScroll: { model.scroll($0) },
                                   // Not over a phone's open track list: it shows five rows, and follows the finger to the others.
                                   playerSwipes: model.screen == .watch && model.overlay == nil && (phonePoint == 0 || model.trackMenu == nil),

@@ -13,7 +13,7 @@ struct SettingsRow: Identifiable {
 }
 
 /// The channel editor's detail fields, in order (the prototype's F array).
-enum ChannelField: Int, CaseIterable { case name, number, order, breaks, tune, show, delete }
+enum ChannelField: Int, CaseIterable { case name, number, order, breaks, tune, show, favorite, delete }
 
 /// Profiles, Settings and the Channel editor (port of the prototype's k_profiles, k_settings/setRows, k_channels/commitNum/chIdx).
 extension AppModel {
@@ -48,18 +48,29 @@ extension AppModel {
     static let profilePalette = ["#f0a33a", "#7d97ff", "#7fd39a", "#c9a0ff", "#ff8a80"]
 
     /// Actions in the row that Play/Pause opens under a tile: Rename, and Delete while another profile remains.
-    var profileActions: [String] { persisted.profiles.count > 1 ? ["Rename", "Delete"] : ["Rename"] }
+    var profileActions: [String] {
+        persisted.profiles.count > 1 ? ["Rename", deleteArmed == nil ? "Delete" : "\(Platform.verb) again to delete"] : ["Rename"]
+    }
+
+    /// What deletes for good asks for a second press, as Sign out does: `id` (a channel or a profile) waits five seconds
+    /// for it. Any press, and leaving the page (`go`, `tune`), calls it off.
+    private func armDelete(_ id: String) {
+        deleteArmed = id
+        later("delete", seconds: 5) { [weak self] in self?.deleteArmed = nil }
+    }
 
     func pressProfiles(_ cmd: RemoteCommand) {
-        let profiles = persisted.profiles
+        let profiles = persisted.profiles, armed = deleteArmed
+        deleteArmed = nil
         if let m = profileMenu {
             switch cmd {
             case .left, .right: profileMenuIndex = max(0, min(profileActions.count - 1, profileMenuIndex + (cmd == .right ? 1 : -1)))
             case .back: profileMenu = nil
             case .select:
-                profileMenu = nil
-                if profileMenuIndex == 0 { editingField = "profileName"; return }
+                if profileMenuIndex == 0 { profileMenu = nil; editingField = "profileName"; return }
                 let p = profiles[m]
+                guard armed == p.id else { armDelete(p.id); return }
+                profileMenu = nil
                 persisted.profiles.remove(at: m)
                 if p.id == persisted.currentProfileID { switchProfile(persisted.profiles[0].id); guideReset() } else { save() }
                 focusIndex = min(focusIndex, persisted.profiles.count)
@@ -194,7 +205,8 @@ extension AppModel {
     }
 
     func pressChannels(_ cmd: RemoteCommand) {
-        let list = channels, idx = channelIndex
+        let list = channels, idx = channelIndex, armed = deleteArmed
+        deleteArmed = nil
         // Either column: watch the selected channel, hidden or not (it was picked by hand). Not on "New channel".
         if cmd == .play { if let ch = selectedChannel { watchChannel(ch) }; return }
         if channelColumn == 0 {
@@ -224,7 +236,10 @@ extension AppModel {
         case .breaks: updateChannel(ch.id) { $0.trailerBreaks.toggle() }
         case .tune: updateChannel(ch.id) { $0.tuneMode = $0.tuneMode == nil ? .live : $0.tuneMode == .live ? .start : nil }
         case .show: setHidden(ch.id, !isHidden(ch.id))
+        case .favorite: setFavorite(ch.id, !isFavorite(ch.id))
         case .delete:
+            // Nothing to lose on an automatic channel without edits: Reset runs at once.
+            if armed != ch.id, ch.isCustom || persisted.channelEdits[ch.id, default: ChannelEdit()] != ChannelEdit() { armDelete(ch.id); return }
             if ch.isCustom {
                 let next = idx < list.count ? list[idx] : (idx >= 2 ? list[idx - 2] : nil)
                 deleteCustomChannel(ch.id); channelColumn = 0; channelSelection = next?.id
@@ -249,7 +264,9 @@ extension AppModel {
         case .breaks: ("Trailer breaks", ch.trailerBreaks ? "On" : "Off")
         case .tune: ("When you tune in", Self.tuneLabel(ch.definition.tuneMode, default: settings.tuneMode))
         case .show: ("Show in \(profile.name)’s guide", isHidden(ch.id) ? "Off" : "On")
-        case .delete: (ch.isCustom ? "Delete channel" : "Reset to automatic", "")
+        case .favorite: ("Favorite", isFavorite(ch.id) ? "On" : "Off")
+        case .delete: (ch.isCustom ? "Delete channel" : "Reset to automatic",
+                       deleteArmed == ch.id ? "\(Platform.verb) again to \(ch.isCustom ? "delete" : "reset")" : "")
         }
     }
 

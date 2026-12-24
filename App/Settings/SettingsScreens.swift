@@ -220,7 +220,7 @@ struct ChannelsScreen: View {
                     ChannelRow(n: String(ch.number), name: ch.name.isEmpty ? "Untitled" : ch.name,
                                tag: ch.definition.rule.map(\.label).joined(separator: " · "),
                                badge: model.isHidden(ch.id) ? "Hidden" : ch.isCustom ? "Custom" : "Auto",
-                               state: rowState(i + 1, idx))
+                               state: rowState(i + 1, idx), fav: model.isFavorite(ch.id))
                         .tapSelects(model) { model.channelSelection = ch.id; model.channelColumn = 0 }
                         .at(0, CGFloat(i + 1) * 96, w: 760, h: 88)
                 }
@@ -246,19 +246,21 @@ private struct ChannelRow: View {
     enum State { case plain, selected, focused }
     @Environment(\.theme) private var t
     let n: String, name: String, tag: String, badge: String, state: State
+    var fav = false
 
     var body: some View {
         let f = state == .focused
         let sc = f ? t.focusDim : state == .selected ? t.mute : t.dim
         ListRow(bg: f ? t.focusBg : state == .selected ? t.panel2 : t.panel, fg: f ? t.focusInk : t.ink, height: 88, inset: 28) {
-            Text(n).font(t.body(34, weight: .bold)).monospacedDigit().foregroundStyle(f ? t.focusInk : t.accent)
-                .frame(width: 64, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t.heading(name)).font(t.body(32, weight: .semibold)).lineLimit(1)
-                Text(tag).font(t.body(24)).foregroundStyle(sc).lineLimit(1)
+            let accent = f ? t.focusInk : t.accent   // Midnight Movie's focused row is the accent itself
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(n).font(t.body(34, weight: .bold)).monospacedDigit().foregroundStyle(accent)
+                if fav { Star(size: 16, color: accent) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 22)
+            .frame(width: 64, alignment: .trailing)
+            NameOverTag(name: Text(t.heading(name)).font(t.body(32, weight: .semibold)).accessibilityLabel(name + (fav ? ", favorite" : "")), tag: Text(tag).font(t.body(24)).foregroundStyle(sc))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 22)
             Text(badge).font(t.body(24, weight: .semibold)).foregroundStyle(sc).padding(.leading, 22)
         }
     }
@@ -293,7 +295,7 @@ private struct ChannelDetail: View {
             HStack(alignment: .firstTextBaseline, spacing: 24) {
                 Text(String(ch.number)).font(t.heading(96)).monospacedDigit().foregroundStyle(t.accent)
                 Text(t.heading(ch.name.isEmpty ? "Untitled" : ch.name)).font(t.heading(72)).tracking(em: t.headingTracking, size: 72)
-                    .foregroundStyle(t.ink).lineLimit(1)
+                    .foregroundStyle(t.ink).lineLimit(1).minimumScaleFactor(0.35)   // to 25, the page's smallest type
             }
             .frame(height: 96)
             // ponytail: chips never wrap; add a flow Layout if a rule ever has more than ~3 chips.
@@ -319,7 +321,7 @@ private struct ChannelDetail: View {
                 ForEach(ChannelField.allCases, id: \.rawValue) { field in
                     let f = model.channelColumn == 1 && field.rawValue == model.channelFieldIndex
                     let (label, value) = model.fieldText(field, ch)
-                    ListRow(bg: f ? t.focusBg : t.panel, fg: f ? t.focusInk : t.ink, height: 72, inset: 28) {
+                    ListRow(bg: f ? t.focusBg : t.panel, fg: f ? t.focusInk : t.ink, height: 62, inset: 28) {
                         Text(label).font(t.body(30, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
                         if field == .name && editing == "chName" || field == .number && editing == "chNum" {
                             EditField(channelID: ch.id, numeric: field == .number)

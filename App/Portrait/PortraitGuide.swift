@@ -20,7 +20,7 @@ struct PortraitGuide: View {
                     Group {
                         if model.libraryLoading { RerunLoader(width: 160, delay: 1) }
                         else if model.noFavorites {
-                            Text("No favorites yet. Open any program and choose Add to favorites, or tap the title to switch guides.").font(t.pBody(17))
+                            Text("No favorites yet. Press and hold a program and choose Add to favorites, or turn on Favorite under Channels. Tap the title to switch guides.").font(t.pBody(17))
                                 .foregroundStyle(t.dim).multilineTextAlignment(.center).padding(32)
                         }
                         else {
@@ -99,7 +99,7 @@ struct PortraitHeader: View {
 
 extension AppModel {
     /// Portrait lineup: a show on now becomes the selected channel (the preview switches to it) and a second tap, like a
-    /// tap on the preview, watches it; any other show opens Program info.
+    /// tap on the preview, watches it; any other show opens Program info, as holding any does.
     func tapPortrait(_ k: ProgramKey) {
         closeEntry()
         guard let pr = program(k) else { return }
@@ -199,7 +199,7 @@ private struct PortraitGrid: View {
                 guard !down else { return }
                 DispatchQueue.main.async { swallow = false }   // after the cell's tap, which spends it, has run
                 // A touch the system took (no onEnded): drift resumes as after any other.
-                if dragFrom != nil { dragFrom = nil; resume = .now + Double(model.settings.idleSeconds) }
+                if dragFrom != nil { dragFrom = nil; if model.overlay == nil { resume = .now + Double(model.settings.idleSeconds) } }
             }
             // Drift switched on or off (the setting, VoiceOver, Switch Control, Reduce Motion): keep what it drifted.
             .onChange(of: drifts) { was, _ in
@@ -256,15 +256,23 @@ private struct PortraitGrid: View {
                     swallow = hypot(dx, fling.dy) * exp(-Date.now.timeIntervalSince(flungAt) / Self.coastTime) > 50
                     fling = .zero; resume = .distantFuture; model.closeEntry()
                 }
-                guard let from = dragFrom else { return }
+                guard let from = dragFrom, model.overlay == nil else { return }   // a hold opened Program info under this finger: still until it closes
                 base = CGPoint(x: max(0, min(maxX, from.x - v.translation.width)), y: from.y - v.translation.height)
             }
             .onEnded { v in
                 dragFrom = nil
                 if hypot(v.translation.width, v.translation.height) > 10 { swallow = false }   // a drag: no tap follows to spend it
+                guard model.overlay == nil else { return }
                 fling = CGVector(dx: -v.velocity.width, dy: -v.velocity.height); flungAt = .now; coasting = true
                 resume = .now + Double(model.settings.idleSeconds)
             }
+    }
+
+    /// A program held under a still finger opens its info. Not the touch that stopped a flick, nor one that has moved the
+    /// listings: they move with the finger, so the cell under it can't tell.
+    private func hold(_ k: ProgramKey) {
+        guard !swallow, let from = dragFrom, hypot(base.x - from.x, base.y - from.y) < 10 else { return }
+        model.openInfo(k)
     }
 
     private func rows(_ p: CGPoint, gridH: CGFloat, visW: CGFloat) -> some View {
@@ -285,7 +293,7 @@ private struct PortraitGrid: View {
                         .frame(width: 2, height: gridH).offset(x: nowX - p.x - 1).accessibilityHidden(true)
                 }
                 TrackRows(channels: list, first: first, count: count, ws: gi.ws, lo: lo, hi: hi, now: gi.now, gf: gi.key, rowH: rowH, slotW: slotW,
-                          tap: { if swallow { swallow = false } else { model.tapPortrait($0) } }).equatable()
+                          tap: { if swallow { swallow = false } else { model.tapPortrait($0) } }, hold: hold).equatable()
                     .offset(x: -p.x, y: -p.y)
             }
             .frame(width: visW, height: gridH, alignment: .topLeading).clipped()
@@ -394,8 +402,8 @@ private struct ColumnRows: View, Equatable {
 private struct TrackRows: View, Equatable {
     @Environment(AppModel.self) private var model
     let channels: [Channel], first: Int, count: Int, ws: Date, lo: Int, hi: Int, now: Date, gf: ProgramKey, rowH: CGFloat, slotW: CGFloat
-    /// A cell's tap (reads the grid's state when called, so it needn't take part in `==`).
-    let tap: (ProgramKey) -> Void
+    /// A cell's tap and hold (they read the grid's state when called, so they needn't take part in `==`).
+    let tap: (ProgramKey) -> Void, hold: (ProgramKey) -> Void
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.channels == b.channels && a.first == b.first && a.count == b.count && a.ws == b.ws && a.lo == b.lo && a.hi == b.hi && a.now == b.now && a.gf == b.gf
@@ -416,6 +424,7 @@ private struct TrackRows: View, Equatable {
                             PortraitCell(ch: ch, slot: s, l: l, r: r, contL: s.start < ws, now: now, focused: gf == k, width: max(0, w - 6))
                                 .frame(width: max(0, w - 6), height: rowH - 4)
                                 .onTapGesture { tap(k) }
+                                .onLongPressGesture(minimumDuration: RemoteCaptureUIView.holdDelay) { hold(k) }
                                 .accessibilityLabel(model.portraitLabel(ch, s, at: now))
                                 .accessibilityActions { actions(ch, s, k) }
                                 .offset(x: x + 3)
@@ -504,8 +513,11 @@ private struct PortraitList: View {
                 LazyVStack(spacing: t.mm ? 4 : 6) {
                     ForEach(model.visibleChannels) { ch in
                         if let s = model.slotOnAir(ch, at: gi.now) {
+                            let k = ProgramKey(channelID: ch.id, start: s.start)
                             OnNowRow(ch: ch, slot: s, now: gi.now, selected: gi.ch.id == ch.id, next: model.slotOnAir(ch, at: s.end))
-                                .onTapGesture { model.tapPortrait(ProgramKey(channelID: ch.id, start: s.start)) }
+                                .onTapGesture { model.tapPortrait(k) }
+                                .onLongPressGesture(minimumDuration: RemoteCaptureUIView.holdDelay) { model.openInfo(k) }
+                                .accessibilityAction(named: "Details") { model.openInfo(k) }
                         }
                     }
                 }
