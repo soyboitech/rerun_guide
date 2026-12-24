@@ -15,7 +15,8 @@ import java.util.Collections
 
 /**
  * `PlexAuth.server(at)`: a typed Plex address only names a server on the account; the link goes to an address plex.tv
- * lists for it, and no token goes anywhere but plex.tv while that is checked. plex.tv and the servers are local stand-ins.
+ * lists for it, and no token goes anywhere but plex.tv while that is checked. `PlexAuth.allServers`: the account's list at
+ * sign-in. plex.tv and the servers are local stand-ins.
  */
 class PlexAddressTests {
     private val started = mutableListOf<HttpServer>()
@@ -111,6 +112,41 @@ class PlexAddressTests {
             assertEquals(loft, server(loft).baseURL)
             assertEquals(shed, server(shed).baseURL)
         } finally { ClientDevice.device = phone }
+    }
+
+    /** Sign-in lists every server of the account in plex.tv's order, the silent ones marked, with their best address and
+     *  their token for a second try; a server without a token of its own and a player stay out. All are asked at once:
+     *  Vault and Barn take 4 s each (off TV a silent LAN address is tried twice more, 2 s apart). */
+    @Test fun testSignInListsSilentServersToo() = runBlocking {
+        val nana = serve(identity("m8"))
+        val plexTV = serve(mapOf("/resources" to {
+            """[{"name":"Vault","clientIdentifier":"m5","provides":"server","accessToken":"vault-token","owned":true,
+                  "connections":[{"uri":"https://relay.invalid:8443","protocol":"https","local":false,"relay":true},
+                                 {"uri":"https://vault.invalid:32400","protocol":"https","local":true,"relay":false}]},
+                {"name":"Nana's","clientIdentifier":"m8","provides":"server","accessToken":"nana-token","owned":false,"sourceTitle":"nana","publicAddressMatches":true,
+                  "connections":[{"uri":"$nana","protocol":"http","local":false,"relay":false}]},
+                {"name":"Barn","clientIdentifier":"m10","provides":"server","accessToken":"barn-token","owned":false,"sourceTitle":"dana",
+                  "connections":[{"uri":"https://barn.invalid:32400","protocol":"https","local":true,"relay":false}]},
+                {"name":"Cellar","clientIdentifier":"m11","provides":"server","accessToken":"cellar-token","owned":true},
+                {"name":"Lodger","clientIdentifier":"m1","provides":"server","owned":true,
+                  "connections":[{"uri":"$den","protocol":"http","local":false,"relay":false}]},
+                {"name":"Phone","clientIdentifier":"p1","provides":"client,player","accessToken":"x","owned":true,"connections":[]}]"""
+        }))
+        PlexAuth.resourcesURL = "$plexTV/resources"
+        val start = System.nanoTime()
+        val all = PlexAuth.allServers("account-token", "test")
+        assertTrue(System.nanoTime() - start < 7_000_000_000)
+        assertEquals(listOf("Vault", "Nana's", "Barn", "Cellar"), all.map { it.name })
+        assertEquals(listOf(false, true, false, false), all.map { it.answers })
+        assertEquals(listOf("https://vault.invalid:32400", nana, "https://barn.invalid:32400",
+                            "https://m11.invalid"), all.map { it.baseURL })   // plex.tv knows no address for Cellar
+        assertEquals(listOf("vault-token", "nana-token", "barn-token", "cellar-token"), all.map { it.accessToken })
+        assertEquals(listOf(null, "nana", "dana", null), all.map { it.owner })
+        assertTrue(seen.all { it.first.startsWith(plexTV.substringAfterLast(":")) || it.second == null })
+        // `servers` leaves the silent ones out, with `only` too: a moved server is only taken where it answers.
+        assertEquals(emptyList<PlexServer>(), PlexAuth.servers("account-token", "test", only = "m11"))
+        PlexAuth.resourcesURL = serve(mapOf("/resources" to { "[]" })) + "/resources"
+        assertEquals(emptyList<PlexServer>(), PlexAuth.allServers("account-token", "test"))
     }
 
     /** plex.tv's relay flag is kept with each address (a relay link gets the relay's stream cap); the plain LAN address

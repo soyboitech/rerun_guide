@@ -90,4 +90,21 @@ class HTTPRedirectTests {
             assertEquals(false, poll())   // nothing answers at all
         }
     }
+
+    /** The code on screen stays while the answer is "not yet". An expired one makes way for a fresh one by itself, at most
+     *  ten; a server that hands out none (Quick Connect switched off) isn't asked again. */
+    @Test fun testExpiredSignInCodeIsReplaced() = runBlocking {
+        var made = 0; var asked = 0; val shown = mutableListOf<Int>()
+        val account = approvedCode(every = 0, request = { made += 1; made }, show = { shown.add(it) }) { code ->
+            asked += 1
+            if (code < 3) throw MediaServerError.notFound("expired")
+            if (asked < 6) null else "account"
+        }
+        assertEquals("account", account); assertEquals(listOf(1, 2, 3), shown); assertEquals(6, asked)
+        made = 0
+        try { approvedCode<Unit, String>(every = 0, request = { made += 1 }, show = { }) { throw MediaServerError.notFound("expired") }; fail("no end") }
+        catch (_: MediaServerError.refused) { assertEquals(10, made) }
+        try { approvedCode<Unit, String>(request = { made += 1; throw MediaServerError.notFound("off") }, show = { }) { null }; fail("off") }
+        catch (_: MediaServerError.notFound) { assertEquals(11, made) }
+    }
 }

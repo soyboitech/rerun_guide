@@ -65,6 +65,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -148,7 +150,8 @@ fun AddressScreen() {
     val model = LocalModel.current
     val t = LocalTheme.current
     val n = model.foundServers.size
-    val shown = rowWindow(n, cap = 3, focus = model.focusIndex - 1)
+    // Three rows leave the error line no room: two while there is one, and while a silent server can bring it back.
+    val shown = rowWindow(n, cap = if (model.authError == null && model.foundServers.all { it.answers }) 3 else 2, focus = model.focusIndex - 1)
     val account = model.foundServers.any { it.accessToken.isNotEmpty() }   // rows from the account, not ones found on the network
     val source = if (account) "On your ${model.serviceKind.displayName} account" else "Spotted on your network"
     FormScreen(model.serviceKind.displayName, "Which server?",
@@ -162,8 +165,9 @@ fun AddressScreen() {
                 val s = model.foundServers[i]
                 val f = model.focusIndex == i + 1
                 FormRow(s.name, f, Modifier.tapSelects(model) { model.focusIndex = i + 1 }) {
-                    Detail(s.owner ?: "", f, Modifier.weight(1f))   // names only: who shared it, never the address
-                    if (s.baseURL == model.address) Checkmark(if (f) t.focusInk else t.accent)   // the pick: what the address field holds, focus or not
+                    // Names only: who shared it, never the address.
+                    Detail(listOfNotNull(if (s.answers) null else "Not answering", s.owner).joinToString(" · "), f, Modifier.weight(1f))
+                    if (i == model.pickedIndex) Checkmark(if (f) t.focusInk else t.accent)   // the pick: what the address field holds, focus or not
                 }
             }
             if (n == 0) Detail("Looking around the network…", false)
@@ -182,12 +186,13 @@ fun LinkScreen() {
     val kind = model.serviceKind
     val plex = kind != ServerKind.jellyfin   // Plex and Emby link an account; Jellyfin's Quick Connect is per server
     val host = model.address.replace("http://", "")
+    val open = if (!Platform.isTV) "Open" else if (model.linkQRImage == null) "On your phone or computer, open" else "Scan the square with your phone, or open"
     val steps = when (kind) {
-        ServerKind.plex -> listOf((if (model.linkQRImage == null) "On your phone or computer, open" else "Scan the square with your phone, or open") to "plex.tv/link", "Type in this code. The moment Plex says yes, we move on." to "")
-        ServerKind.emby -> listOf("On your phone or computer, open" to "emby.media/pin", "Sign in with Emby Connect and type in this code. Once Emby says yes, we move on." to "")
+        ServerKind.plex -> listOf(open to model.linkPage, "Type in this code. The moment Plex says yes, we move on." to "")
+        ServerKind.emby -> listOf(open to model.linkPage, "Sign in with Emby Connect and type in this code. Once Emby says yes, we move on." to "")
         else -> listOf("Open Jellyfin on your phone or computer and sign in." to "", "Head to" to "Settings › Quick Connect", "Type in this code. Once it’s approved, we move on." to "")
     }
-    val status = model.authError ?: if (model.linked) (if (plex) "Linked. Looking for your server, which takes 10–15 seconds…" else "Approved. Reading your libraries…")
+    val status = model.authError ?: if (model.linked) (if (plex) "Linked. Looking for your server, which takes up to 15 seconds…" else "Approved. Reading your libraries…")
         else "Waiting for you to type the code…"
     val pulse by rememberInfiniteTransition(label = "pulse")
         .animateFloat(1f, 0.25f, infiniteRepeatable(tween(700, easing = EaseInOut), RepeatMode.Reverse), label = "pulse")
@@ -217,7 +222,9 @@ fun LinkScreen() {
             Spacer(Modifier.width(160.dp))   // the Swift HStack's spacing 80 on both sides of its Spacer(minLength: 0)
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 val shape = RoundedCornerShape(t.radius.dp)
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                val tap = if (Platform.isTV || model.waitingCode == null) Modifier   // else TalkBack finds a button that does nothing
+                    else Modifier.onTouch { model.copyCode() }.semantics { onClick("copy the code", null) }
+                Row(tap, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     for (ch in model.linkCodeChars) {
                         Box(Modifier.size(120.dp, 170.dp).background(t.panel, shape).border(2.dp, t.line, shape), contentAlignment = Alignment.Center) {
                             BasicText(ch, style = t.heading(96, FontWeight.Bold).copy(color = t.ink))
@@ -230,8 +237,12 @@ fun LinkScreen() {
                 }
             }
         }
-        PillButton(if (plex) "Type a server address instead" else "Sign in with a password instead", true,
-            Modifier.offset(140.dp, (1080 - 120 - 84).dp).tapSelects(model), height = 84f, padX = 44f, size = 30f)
+        Row(Modifier.offset(140.dp, (1080 - 120 - 84).dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            val acts = model.linkActions
+            acts.forEachIndexed { i, a ->
+                PillButton(a.label, i == minOf(model.focusIndex, acts.size - 1), Modifier.tapSelects(model) { model.focusIndex = i }, height = 84f, padX = 44f, size = 30f)
+            }
+        }
     }
 }
 

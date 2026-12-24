@@ -70,14 +70,14 @@ private val AppModel.focusDescription: String
             }
             Screen.address -> {
                 val row = if (focusIndex == 0) "Server address, ${typedAddress.ifEmpty { "empty" }}"
-                    else if (focusIndex <= foundServers.size) foundServers[focusIndex - 1].let { s -> s.name + (s.owner?.let { ", shared by $it" } ?: "") }
+                    else if (focusIndex <= foundServers.size) foundServers[focusIndex - 1].let { s -> s.name + (s.owner?.let { ", shared by $it" } ?: "") + (if (s.answers) "" else ", not answering") }
                     else "Continue"
                 return row + errorLine
             }
             Screen.link -> {
                 val code = linkCode?.let { c -> "Code ${c.map { it.toString() }.joinToString(" ")}" + (if (linkQRImage == null) "" else ", or scan the square with your phone") } ?: "Waiting for the code"
-                val button = if (serviceKind == ServerKind.jellyfin) "Sign in with a password instead" else "Type a server address instead"
-                return "Sign in to ${serviceKind.displayName}. $code. $button$errorLine"
+                val acts = linkActions   // after a failure the code is no good, and none is on its way
+                return "Sign in to ${serviceKind.displayName}. ${if (authError == null) "$code. " else ""}${acts[minOf(focusIndex, acts.size - 1)].label}$errorLine"
             }
             Screen.login -> {
                 val row = if (focusIndex == 0) "Username, ${username.ifEmpty { "empty" }}"

@@ -2,6 +2,7 @@ package com.rerunguide.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONTokener
@@ -118,6 +119,26 @@ internal suspend fun <T> pollAnswer(ask: suspend () -> T?): T? = try {
     null
 } catch (e: MediaServerError.http) {
     if (e.code == 429 || e.code >= 500) null else throw e
+}
+
+/** Shows a sign-in code and asks every 3 s until it is approved. The viewer types it elsewhere, or off TV in this device's
+ *  own browser: `poll` asks nothing while the app is away (null), and on the way back the asking goes on with the same
+ *  code. A code the server no longer knows (`notFound`) is replaced by a fresh one (the viewer just reads the new code), at
+ *  most ten of them. */
+suspend fun <Code, Answer : Any> approvedCode(
+    every: Long = 3000, request: suspend () -> Code, show: (Code) -> Unit, poll: suspend (Code) -> Answer?,
+): Answer {
+    repeat(10) {
+        val code = request()
+        show(code)
+        try {
+            while (true) {
+                delay(every)
+                poll(code)?.let { return it }
+            }
+        } catch (e: MediaServerError.notFound) { }   // expired
+    }
+    throw MediaServerError.refused("The code expired. Try again for a new one.")
 }
 
 /** Minimal shared HTTP helper. Throws `MediaServerError` on non-2xx. */

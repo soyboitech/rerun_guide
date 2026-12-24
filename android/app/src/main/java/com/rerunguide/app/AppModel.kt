@@ -340,8 +340,8 @@ data class Resolved(val auto: List<ChannelDefinition>, val channels: List<Channe
 
 /** One object holds the whole app state; screens are pure functions of it and press handlers mutate it.
  *  This file holds the shared core (ported from the design prototype's Component). Screen-specific handlers live in `AppModel*.kt`.
- *  [launchArgs]: the launch Intent's extras in debug builds (the Swift launch arguments), else null. */
-class AppModel(context: Context, launchArgs: Bundle? = null) {
+ *  [context]: the application's. [launchArgs]: the launch Intent's extras in debug builds (the Swift launch arguments), else null. */
+class AppModel(val context: Context, launchArgs: Bundle? = null) {
     /** Every coroutine the model starts (the Swift `Task {}`s): Main, like the @MainActor model. */
     val scope = MainScope()
 
@@ -700,8 +700,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  `attractMinutesOverride N` shortens the attract-mode delay for a run (never persisted), `autoOffMinutesOverride N`
      *  Auto off's wait (the same); `tuneOverride N` tunes to channel N as soon as the lineup is built; `spotOverride
      *  true` opens with the spot; `themeOverride midnight` starts every profile in that theme (persisted on the next
-     *  save); `serversOverride N` opens the Plex server list with N stand-in servers (never persisted). Returns true
-     *  when it did, so the saved link is not started. */
+     *  save); `serversOverride N` opens the Plex server list with N stand-in servers, the second of them silent (never
+     *  persisted). Returns true when it did, so the saved link is not started. */
     private fun applyLaunchArgs(args: Bundle?): Boolean {
         if (args == null) return false
         if (args.containsKey("attractMinutesOverride")) attractOverride = args.getInt("attractMinutesOverride")
@@ -714,7 +714,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         val standIns = args.getString("serversOverride")?.toIntOrNull() ?: args.getInt("serversOverride")
         if (standIns <= 0) return false
         serviceKind = ServerKind.plex; pendingToken = "ui-test"
-        foundServers = (1..standIns).map { PlexServer(id = "sim-$it", name = "Server $it", baseURL = "http://192.168.1.$it:32400", accessToken = "ui-test") }
+        foundServers = (1..standIns).map { PlexServer(id = "sim-$it", name = "Server $it", baseURL = "http://192.168.1.$it:32400", accessToken = "ui-test", answers = it != 2) }
         address = foundServers[0].baseURL
         screen = Screen.address; focusIndex = 1
         return true

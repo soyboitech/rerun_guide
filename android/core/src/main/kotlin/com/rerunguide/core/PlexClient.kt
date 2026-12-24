@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.Channel as AnswerChannel
 
 data class PlexPIN(
-    val id: Int,
+    val id: Long,
     /** 4-char code the user types at https://plex.tv/link */
     val code: String,
 )
@@ -43,6 +43,9 @@ data class PlexServer(
     /** Who shared it with this account (plex.tv's sourceTitle, their username); null for the account's own server and
      *  for Emby Connect and LAN ones. The server list shows it after the name. */
     val owner: String? = null,
+    /** False for a server of the account that answered at none of its addresses (`PlexAuth.allServers`): switched off,
+     *  asleep or out of reach. `baseURL` is then only the best-ranked address, unchecked: the token must not go there. */
+    val answers: Boolean = true,
 )
 
 /** One of a server's addresses, and whether plex.tv says it is on the server's own network. */
@@ -103,8 +106,8 @@ object PlexAuth {
         return HTTP.json(req) { (it as JSONObject).getString("authToken") }
     }
 
-    private class PINResponse(val id: Int, val code: String, val authToken: String?)
-    private fun pin(o: Any) = (o as JSONObject).let { PINResponse(it.getInt("id"), it.getString("code"), it.stringOrNull("authToken")) }
+    private class PINResponse(val id: Long, val code: String, val authToken: String?)
+    private fun pin(o: Any) = (o as JSONObject).let { PINResponse(it.getLong("id"), it.getString("code"), it.stringOrNull("authToken")) }
 
     /** `strong=true` yields the long OAuth code; omitting it yields the 4-char code for plex.tv/link. */
     suspend fun requestPIN(clientID: String): PlexPIN {
@@ -216,19 +219,31 @@ object PlexAuth {
     }
 
     /** Every server on the account that answers, or with `only`, just that machineIdentifier (finding a moved server). */
-    suspend fun servers(token: String, clientID: String, only: String? = null): List<PlexServer> {
-        val servers = mutableListOf<PlexServer>()
-        for (r in resources(token, clientID)) {
-            if (!(r.provides.split(",").contains("server") && (only == null || r.clientIdentifier == only))) continue
-            val serverToken = r.accessToken ?: continue   // the account token would give its owner the whole account
-            // Probe LAN addresses even for shared servers: a family member's TV usually sits on the server's LAN, and
-            // going out via the public address hairpins through the router (verified: /identity answers, big pages time out).
-            // Only an address whose /identity reports this server's machineIdentifier counts (firstAnswering).
-            val ranked = ranked(r)
-            val uri = bestAddress(trusted(ranked, r), machineID = r.clientIdentifier, clientID = clientID, waitForLAN = true) ?: continue
-            servers.add(PlexServer(id = r.clientIdentifier, name = r.name, baseURL = uri, accessToken = serverToken, addresses = ranked, owner = r.owner))
-        }
-        return servers
+    suspend fun servers(token: String, clientID: String, only: String? = null): List<PlexServer> =
+        allServers(token, clientID, only).filter { it.answers }
+
+    /**
+     * Every server on the account in plex.tv's order, for sign-in: one that doesn't answer is there too (`answers`
+     * false), so the viewer reads that it is off instead of that there is none. All are asked at once, so the wait is the
+     * slowest one's, not the sum. `only`: as in `servers`.
+     * shortcut: no limit on how many at once; ask in batches if an account with dozens of shared servers shows good ones
+     * as silent (selecting one asks it alone).
+     */
+    suspend fun allServers(token: String, clientID: String, only: String? = null): List<PlexServer> = coroutineScope {
+        resources(token, clientID).filter { it.provides.split(",").contains("server") && (only == null || it.clientIdentifier == only) }.mapNotNull { r ->
+            val serverToken = r.accessToken ?: return@mapNotNull null   // the account token would give its owner the whole account
+            async {
+                // Probe LAN addresses even for shared servers: a family member's TV usually sits on the server's LAN, and
+                // going out via the public address hairpins through the router (verified: /identity answers, big pages time out).
+                // Only an address whose /identity reports this server's machineIdentifier counts (firstAnswering).
+                val ranked = ranked(r)
+                val found = bestAddress(trusted(ranked, r), machineID = r.clientIdentifier, clientID = clientID, waitForLAN = true)
+                // One plex.tv knows no address for gets a name that leads nowhere, its own, so that it is listed too.
+                val url = found ?: ranked.firstOrNull()?.url ?: "https://${r.clientIdentifier}.invalid"
+                PlexServer(id = r.clientIdentifier, name = r.name, baseURL = url, accessToken = serverToken, addresses = ranked,
+                           owner = r.owner, answers = found != null)
+            }
+        }.awaitAll()
     }
 
     /**

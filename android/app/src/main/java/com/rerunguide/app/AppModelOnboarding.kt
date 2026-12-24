@@ -1,10 +1,13 @@
 package com.rerunguide.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import com.rerunguide.core.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -19,15 +22,27 @@ import java.net.URL
 private val AppModel.continueIndex: Int get() = foundServers.size + 1
 /** What the Server address row shows and its text entry starts with: an address the viewer typed. Empty while the field
  *  holds a listed server's (the first one on landing, or a pick), whose row has the check mark instead. */
-val AppModel.typedAddress: String get() = if (foundServers.any { it.baseURL == address }) "" else address
+val AppModel.typedAddress: String get() = if (pickedIndex == null) address else ""
+/** The pick, as an index into `foundServers`: the server whose address the field holds. One that answers goes before a
+ *  silent one at the same address (the entry a reinstalled server leaves behind). */
+val AppModel.pickedIndex: Int?
+    get() {
+        val there = foundServers.indices.filter { foundServers[it].baseURL == address }
+        return there.firstOrNull { foundServers[it].answers } ?: there.firstOrNull()
+    }
 /** Plex 4-char / Emby 5-digit / Jellyfin 6-digit code, as boxes. */
 val AppModel.linkCodeChars: List<String>
     get() = (linkCode ?: " ".repeat(when (serviceKind) { ServerKind.plex -> 4; ServerKind.emby -> 5; else -> 6 })).map { it.toString() }
+/** The code while the page waits for it to be typed: not once it was approved, nor under an error (it may be the reason). */
+val AppModel.waitingCode: String? get() = if (linked || authError != null) null else linkCode
+/** The page a Plex or an Emby code is typed on (Jellyfin's Quick Connect is in its own apps). */
+val AppModel.linkPage: String get() = if (serviceKind == ServerKind.plex) "plex.tv/link" else "emby.media/pin"
 /** plex.tv's own picture of the PIN, white modules on transparent; LinkScreen paints them bg on an ink square. Null while
- *  there is nothing to scan. Plex only (the Swift `linkQRImage`).
+ *  there is nothing to scan, and off TV, where the browser is on the same device (`linkActions`). Plex only (the Swift
+ *  `linkQRImage`).
  *  ponytail: an anonymous image GET on an undocumented path; if plex.tv drops it the square stays empty, the upgrade is a local encoder. */
 val AppModel.linkQRImage: String?
-    get() = linkCode?.takeIf { serviceKind == ServerKind.plex && !linked && authError == null && it.all { c -> c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' } }
+    get() = waitingCode?.takeIf { Platform.isTV && serviceKind == ServerKind.plex && it.all { c -> c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' } }
         ?.let { "https://plex.tv/api/v2/pins/qr/$it" }
 /** Plex and Emby link an account (plex.tv/link, emby.media/pin) and then pick one of its servers; Jellyfin's Quick
  *  Connect signs in to the one server whose address was typed. */
@@ -100,7 +115,7 @@ fun AppModel.pressAddress(cmd: RemoteCommand) {
     else if (i < continueIndex) {
         val s = foundServers[i - 1]
         // A server from the Plex or Emby account carries its access token, so Select connects. One found on the network still needs sign-in.
-        if (serviceKind == ServerKind.plex && s.accessToken.isNotEmpty()) { connectPlex(s); return }
+        if (serviceKind == ServerKind.plex && s.accessToken.isNotEmpty()) { pickPlex(s); return }
         val user = pendingToken
         if (serviceKind == ServerKind.emby && s.accessToken.isNotEmpty() && user != null) {
             address = s.baseURL   // the check mark follows the pick while it signs in
@@ -119,7 +134,7 @@ private fun AppModel.continueFromAddress() {
     when (serviceKind) {
         ServerKind.plex -> {
             // A GDM-found server carries no token; it goes through the pendingToken / password path like a typed address.
-            foundServers.firstOrNull { it.baseURL == address && it.accessToken.isNotEmpty() }?.let { connectPlex(it); return }
+            pickedIndex?.let { foundServers[it] }?.takeIf { it.accessToken.isNotEmpty() }?.let { pickPlex(it); return }
             val token = pendingToken ?: run { go(Screen.login); return }
             if (authBusy) return
             authBusy = true; authSerial += 1
@@ -184,6 +199,35 @@ private suspend fun AppModel.plexServer(url: String, account: String, serial: In
     }
 }
 
+/** A server of the Plex account picked on the list: straight on when it answered. A silent one is asked again first, by
+ *  itself, at the addresses plex.tv has for it now (it may have come up at a new one). Its row keeps the answer, for a
+ *  viewer who comes back to the list from Libraries. */
+private fun AppModel.pickPlex(s: PlexServer) {
+    if (!s.answers && authBusy && address == s.baseURL) return   // being asked already; another row takes over
+    address = s.baseURL; authError = null   // the check mark follows the pick
+    if (s.answers) { connectPlex(s); return }
+    val account = pendingToken ?: run { go(Screen.login); return }
+    authBusy = true; authSerial += 1
+    val serial = authSerial
+    scope.launch {
+        try {
+            val found = PlexAuth.servers(account, AppModel.deviceID, only = s.id).firstOrNull()
+            if (authSerial != serial) return@launch   // moved on while it was asked
+            if (found == null) { authError = noAnswer(listOf(s)); return@launch }
+            foundServers = foundServers.map { if (it.id == s.id) found else it }
+            address = found.baseURL
+            connectPlex(found, account = account)
+        } catch (e: CancellationException) { throw e
+        } catch (e: Exception) { if (authSerial == serial) authError = errorText(e)
+        } finally { if (authSerial == serial) authBusy = false }
+    }
+}
+
+/** What the list says when none of `servers` answered: selecting one asks it again (`pickPlex`). */
+private fun noAnswer(servers: List<PlexServer>): String =
+    if (servers.size == 1) "${servers[0].name} didn’t answer. Check that it’s on, then select it to try again."
+    else "None of your servers answered. Check that one is on, then select it to try again."
+
 /** `account`: the plex.tv account token, kept so a server that moves (new LAN or public address) can be found again. */
 private fun AppModel.connectPlex(s: PlexServer, account: String? = null) {
     (account ?: pendingToken)?.let { Keychain.set(it, "plexAccount") }
@@ -208,7 +252,7 @@ private fun AppModel.connectEmby(s: PlexServer, connectUserID: String) {
         } catch (e: Exception) {
             if (screen != Screen.address && screen != Screen.link) return@launch
             authError = "Couldn’t sign in to ${s.name}: ${errorText(e)}"
-            if (screen == Screen.link) linked = false
+            if (screen == Screen.link) { linked = false; focusIndex = 0 }
         } finally {
             authBusy = false
         }
@@ -223,53 +267,63 @@ fun AppModel.startLink() {
     linkTask = scope.launch { runLink() }
 }
 
-/** Shows a code and asks every 3 s until it is approved. The asking waits while the app is away and goes on with the same
- *  code on the way back: on a phone the viewer leaves for the browser to type it. An expired code is replaced by a fresh
- *  one (the viewer just reads the new code); null, with `authError` set, after ten. */
-private suspend fun <P, T : Any> AppModel.approvedCode(request: suspend () -> P, code: (P) -> String, poll: suspend (P) -> T?): T? {
-    repeat(10) {
-        val pin = request()
-        linkCode = code(pin)
-        try {
-            while (true) {
-                delay(3000)
-                if (!backgrounded) poll(pin)?.let { return it }
-            }
-        } catch (e: MediaServerError.notFound) { }   // expired
+/** The link page's buttons; the screen, the remote and TalkBack all read these. The other way in comes last. Before it,
+ *  after a failure, Try again (not when the account has no server, `linked` still: the line says what to do), or off TV,
+ *  while a code waits, the page to type it on, in this device's own browser. */
+val AppModel.linkActions: List<AppModel.InfoAction>
+    get() {
+        val other = if (linksAccount) AppModel.InfoAction("Type a server address instead") { go(Screen.address) }
+            else AppModel.InfoAction("Sign in with a password instead") { go(Screen.login) }
+        if (authError != null && !linked) return listOf(AppModel.InfoAction("Try again") { startLink() }, other)
+        if (!Platform.isTV && linksAccount && waitingCode != null) return listOf(AppModel.InfoAction("Open $linkPage") {
+            copyCode()
+            val page = Intent(Intent.ACTION_VIEW, Uri.parse("https://$linkPage")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(page) }   // throws where there is no browser; any other device's will do
+        }, other)
+        return listOf(other)
     }
-    authError = "The code expired. Go back and try again."
-    return null
+
+/** The button that opens the code's page does this first; so does a tap on the code itself. */
+fun AppModel.copyCode() {
+    val code = waitingCode ?: return
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Code", code))
+    toast("Code copied")
 }
 
+/** Nothing is asked while the app is away (`backgrounded`): see core `approvedCode`. */
 private suspend fun AppModel.runLink() {
     val id = AppModel.deviceID
     try {
         if (serviceKind == ServerKind.plex) {
-            val token = approvedCode({ PlexAuth.requestPIN(id) }, { it.code }) { PlexAuth.pollPIN(it, id) } ?: return
+            val token = approvedCode(request = { PlexAuth.requestPIN(id) }, show = { linkCode = it.code }) {
+                if (backgrounded) null else PlexAuth.pollPIN(it, id)
+            }
             linked = true
-            val servers = PlexAuth.servers(token, id)
+            val servers = PlexAuth.allServers(token, id)
             currentCoroutineContext().ensureActive()
-            when (servers.size) {
-                0 -> { linked = false; authError = "This Plex account has no Plex Media Server, and Rerun Guide plays the movies and shows on your server. To look around without one, go back and choose Sample station." }
-                1 -> connectPlex(servers[0], account = token)
-                else -> { foundServers = servers; pendingToken = token; address = servers[0].baseURL; go(Screen.address); focusIndex = 1 }   // land on the first server, not the address field
+            when {
+                servers.isEmpty() -> authError = "This Plex account has no Plex Media Server, and Rerun Guide plays the movies and shows on your server. To look around without one, go back and choose Sample station."   // `linked` stays: no Try again (`linkActions`)
+                servers.size == 1 && servers[0].answers -> connectPlex(servers[0], account = token)
+                else -> listServers(servers, account = token)   // two or more even when one answers: it may not be the one the viewer means
             }
         } else if (serviceKind == ServerKind.emby) {
-            val account = approvedCode({ EmbyConnect.requestPIN(id) }, { it.code }) { EmbyConnect.pollPIN(it) } ?: return
+            val account = approvedCode(request = { EmbyConnect.requestPIN(id) }, show = { linkCode = it.code }) {
+                if (backgrounded) null else EmbyConnect.pollPIN(it)
+            }
             linked = true
             val servers = EmbyConnect.servers(account)
             currentCoroutineContext().ensureActive()
             when (servers.size) {
-                0 -> { linked = false; authError = "No server is linked to that Emby Connect account. In your server’s dashboard, add your Emby Connect email to a user, then try again." }
+                0 -> throw MediaServerError.refused("No server is linked to that Emby Connect account. In your server’s dashboard, add your Emby Connect email to a user, then try again.")
                 1 -> connectEmby(servers[0], account.userID)
-                else -> { foundServers = servers; pendingToken = account.userID; address = servers[0].baseURL; go(Screen.address); focusIndex = 1 }
+                else -> listServers(servers, account = account.userID)
             }
         } else {
             val url = address
             if (hostOf(url) == null) throw MediaServerError.invalidResponse("bad server address")
-            val qc = approvedCode({ JellyfinClient.quickConnectStart(url, id) }, { it.code }) { s ->
-                s.takeIf { JellyfinClient.quickConnectIsApproved(it.baseURL, it.secret, id) }
-            } ?: return
+            val qc = approvedCode(request = { JellyfinClient.quickConnectStart(url, id) }, show = { linkCode = it.code }) { s ->
+                s.takeIf { !backgrounded && JellyfinClient.quickConnectIsApproved(it.baseURL, it.secret, id) }
+            }
             linked = true
             val client = JellyfinClient.loginWithQuickConnect(qc.baseURL, qc.secret, id)
             currentCoroutineContext().ensureActive()
@@ -278,18 +332,27 @@ private suspend fun AppModel.runLink() {
         }
     } catch (e: Exception) {
         if (e is CancellationException || !currentCoroutineContext().isActive || screen != Screen.link) return
-        authError = errorText(e)
+        linked = false; authError = errorText(e); focusIndex = 0
     }
 }
 
+/** The account's servers to pick from, on the address screen. The first that answers is the pick and has the focus (not
+ *  the address field); when none does, the first of all, under the line that says so. */
+private fun AppModel.listServers(servers: List<PlexServer>, account: String) {
+    val i = servers.indexOfFirst { it.answers }
+    foundServers = servers; pendingToken = account; address = servers[maxOf(i, 0)].baseURL
+    go(Screen.address); focusIndex = maxOf(i, 0) + 1
+    if (i < 0) authError = noAnswer(servers)
+}
+
 fun AppModel.pressLink(cmd: RemoteCommand) {
-    if (cmd != RemoteCommand.back && cmd != RemoteCommand.select) return
-    linkTask?.cancel()
-    if (cmd == RemoteCommand.back) {
+    val acts = linkActions
+    if (step(cmd, count = acts.size, horizontal = true)) return
+    if (cmd == RemoteCommand.select) acts[minOf(focusIndex, acts.size - 1)].run()
+    else if (cmd == RemoteCommand.back) {
         go(if (linksAccount) Screen.welcome else Screen.address)
         focusIndex = if (linksAccount) (if (serviceKind == ServerKind.plex) 0 else 2) else continueIndex
     }
-    else go(if (linksAccount) Screen.address else Screen.login)
 }
 
 // MARK: Login (plex.tv / Jellyfin / Emby password)
@@ -365,7 +428,7 @@ suspend fun AppModel.fetchLibraries() {
     finally { if (authSerial == serial) authBusy = false }
 }
 
-/** Back: Settings re-pick → Settings (saved choice untouched); a Plex or Emby account link with other servers still in memory
+/** Back: Settings re-pick → Settings (saved choice untouched); a Plex or Emby account link with its servers still in memory
  *  → the server list (no new PIN); otherwise Welcome is the signed-out state, as in the prototype's k_libraries. */
 fun AppModel.pressLibraries(cmd: RemoteCommand) {
     val n = librarySections.size
