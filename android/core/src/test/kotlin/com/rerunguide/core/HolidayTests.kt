@@ -86,6 +86,20 @@ class HolidayTests {
         assertEquals("Christmas", pick(2027, 2, 2, two))
     }
 
+    /** A channel that turns up with a holiday's fourth film, today, was not there this morning, whatever it had for other
+     *  holidays: it moves nothing, and airs the film. */
+    @Test fun testTurnsUpToday() {
+        val old = films.filter { it.id in setOf("christmas0", "christmas1", "christmas2", "halloween0", "halloween1") }
+        for (d in 1..20) {
+            val day = date(2026, 12, d, 0); val new = film("new", "New", overview = "Santa Claus is back.").copy(addedAt = day)
+            val holiday = Channel(ChannelDefinition(id = "holiday", number = 5, name = "Holiday Special", tag = "", rule = listOf(RuleChip.holiday)), old + new)
+            val other = Channel(ChannelDefinition(id = "other", number = 9, name = "Other", tag = "", rule = emptyList()), old)
+            val out = GuideGenerator.schedule(listOf(holiday, other), day, cal)
+            assertEquals(GuideGenerator.schedule(other, day, cal), out["other"])
+            assertTrue(out.getValue("holiday").any { it.item.id == "new" })
+        }
+    }
+
     /** Romance is Valentine's and horror Halloween's, but not a kids' horror (the `RuleChip.genre` rule's own exception). */
     @Test fun testGenres() {
         assertTrue(Holiday.valentines.has(film("r", "R", genres = listOf("Romance"))))

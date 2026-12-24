@@ -56,12 +56,6 @@ class ListChannelTests {
         assertFalse(ChannelBuilder.matches(RuleChip.playlist("pl", "Mix"), m3))
         assertTrue(ChannelBuilder.channels(listOf(def), demo).isEmpty())   // no row in the table: nothing to air
         assertEquals(ids.size, ChannelBuilder.channels(listOf(def), demo, lists = mapOf("pl" to ids)).first().items.size)
-        // A title added since the last full load airs on a list made of it, as on Just Added; not on another custom channel.
-        val new = MediaItem(id = "new", kind = MediaItem.Kind.movie, title = "New", year = 2026, runtime = 6000.0)
-        val mixed = ChannelBuilder.channels(listOf(def), demo, fresh = listOf(new), lists = mapOf("pl" to listOf("new") + ids))
-        assertEquals("new", mixed.first().items.first().id)
-        val actor = ChannelDefinition(id = "custom:a", number = 61, name = "New", tag = "Actor", rule = listOf(RuleChip.movies), isCustom = true)
-        assertFalse(ChannelBuilder.channels(listOf(actor), demo, fresh = listOf(new)).first().items.any { it.id == "new" })
     }
 
     /** The server's lists as channels of their own: the biggest of them, by name; from 4 titles, and the same titles once;
@@ -81,11 +75,13 @@ class ListChannelTests {
         assertEquals(plain, defs.dropLast(2))
         assertEquals(listOf(listOf("playlist:a", "A", "Playlist"), listOf("collection:c", "C", "Collection")), defs.takeLast(2).map { listOf(it.id, it.name, it.tag) })
         assertTrue(defs.takeLast(2).all { it.order == PlayOrder.inOrder && !it.isCustom })
-        val before = GuideGenerator.schedule(ChannelBuilder.channels(plain, demo, now = now), now)
+        val bare = ChannelBuilder.channels(plain, demo, now = now)
         val channels = ChannelBuilder.channels(defs, demo, now = now, lists = mapOf("a" to rows.getValue("a"), "c" to films))
-        val after = GuideGenerator.schedule(channels, now)
         assertEquals(rows["a"], channels[channels.size - 2].items.map { it.id })
-        for ((id, slots) in before) assertEquals(id, slots, after[id])
+        for (d in 0 until 60) {   // one day alone says little: they have to want the same film at the same time
+            val day = now.plusSeconds(d * 86_400L); val after = GuideGenerator.schedule(channels, day)
+            for ((id, slots) in GuideGenerator.schedule(bare, day)) assertEquals("$id on day $d", slots, after[id])
+        }
     }
 
     /** The chips save as `series` does; saved definitions read one at a time skip one with a chip this build cannot read,

@@ -312,19 +312,25 @@ class GuideGeneratorTests {
 
     @Test fun testNewYearRestartsTheTape() {
         val ch = Channel(id = "nine", number = 2, name = "Nine", items = episodes("N", 9, 22.0), order = PlayOrder.inOrder)
-        val t26 = GuideGenerator.Tape(ch, 2026); val t27 = GuideGenerator.Tape(ch, 2027)
-        assertNotEquals(t26.p0, t27.p0)
+        // The title with the smallest draw for the channel and the year.
+        fun start(y: Int) = ch.items.minBy { GuideGenerator.draw(it.id, StableHash.fnv1a("nine|$y|")) }.id
+        assertNotEquals(start(2026), start(2027))
         val jan1 = GuideGenerator.schedule(ch, day = date(2027, 1, 1), calendar = cal)
         assertTiles(GuideGenerator.schedule(ch, day = date(2026, 12, 31), calendar = cal), date(2026, 12, 31)); assertTiles(jan1, date(2027, 1, 1))
-        assertEquals(ch.items[t27.at(t27.p0)].id, jan1[0].item.id)
-        assertEquals(ch.items[t26.at(t26.p0)].id, GuideGenerator.schedule(ch, day = date(2026, 1, 1), calendar = cal)[0].item.id)
-        // December 31 steers clear of what January 1 opens with: here 2027 starts on the episode 2026 would end on, a
-        // program or the last part of a packed half hour.
+        assertEquals(start(2027), jan1[0].item.id)
+        assertEquals(start(2026), GuideGenerator.schedule(ch, day = date(2026, 1, 1), calendar = cal)[0].item.id)
+        // December 31 steers clear of what January 1 opens with, also where 2027 starts on the episode 2026 would end on
+        // (its last slot, a program or the last part of a packed half hour, goes, and the one before runs on for it).
         for (minutes in listOf(22.0, 8.0)) {
-            val two = Channel(id = "two", number = 2, name = "Two", items = episodes("T", 2, minutes), order = PlayOrder.inOrder)
-            val eve = GuideGenerator.schedule(two, day = date(2026, 12, 31), calendar = cal)
-            assertTiles(eve, date(2026, 12, 31))
-            assertNotEquals("$minutes", eve.last().item.id, GuideGenerator.schedule(two, day = date(2027, 1, 1), calendar = cal)[0].item.id)
+            var ranOn = 0
+            for (n in 0 until 8) {
+                val two = Channel(id = "two$n", number = 2, name = "Two", items = episodes("T", 2, minutes), order = PlayOrder.inOrder)
+                val eve = GuideGenerator.schedule(two, day = date(2026, 12, 31), calendar = cal)
+                assertTiles(eve, date(2026, 12, 31))
+                assertNotEquals("$minutes $n", eve.last().item.id, GuideGenerator.schedule(two, day = date(2027, 1, 1), calendar = cal)[0].item.id)
+                if (eve.last().duration > eve[eve.size - 3].duration) ranOn += 1
+            }
+            assertTrue("$minutes: $ranOn", ranOn in 1 until 8)
         }
     }
 
@@ -432,6 +438,129 @@ class GuideGeneratorTests {
         assertEquals(PlayOrder.inOrder, ChannelBuilder.channels(listOf(mini.definition.copy(name = "Ten Pins")), lib, now = now)[0].order)
     }
 
+    // MARK: New titles: a day depends only on what was there when it began
+
+    /** A film, or episode `n` of `show`, added at `added`. */
+    private fun title(id: String, show: String? = null, n: Int = 0, minutes: Int = 22, added: Instant?) =
+        MediaItem(id = id, kind = if (show == null) MediaItem.Kind.movie else MediaItem.Kind.episode, title = id, seriesTitle = show, seriesID = show,
+            season = show?.let { 1 }, episode = show?.let { n }, year = 1980 + n, genres = listOf("G"), runtime = minutes * 60.0, addedAt = added)
+
+    /** Up to 30 titles more, dated from the day's first second on, change no slot of it on any channel but the ones that are
+     *  there to show them, whatever the library: one show or five, a second one that turns a marathon into shows taking
+     *  turns, films, short programs, episodes in the middle of a show. From the day after, a pool is what it would be had
+     *  they always been there, and the tape comes round to each. */
+    @Test fun testNewTitlesMoveNothingToday() {
+        for (seed in 0 until 40) {
+            val g = SeededGenerator(seed = "new titles $seed")
+            fun some(r: IntRange) = r.first + g.nextInt(r.last - r.first + 1)
+            val day = listOf(date(2026, 1, 1), date(2026, 3, 8), date(2026, 5, 17), date(2026, 12, 31))[seed % 4]; val shows = 1 + seed % 5
+            fun old() = if (some(0..2) == 0) null else day.minusSeconds(some(1..300 * 86_400).toLong())
+            val lib = (0 until some(4..20)).map { title("f$it", minutes = some(60..170), added = old()) }.toMutableList()
+            for (s in 0 until shows) { val m = listOf(7, 22, 44)[some(0..2)]; lib += (1..some(4..12)).map { title("S${s}e$it", "S$s", it * 2, m, old()) } }
+            val all = lib.toMutableList()
+            for (k in 0 until some(1..30)) {
+                val at = if (k == 0) day else day.plusSeconds(some(0..40 * 3600).toLong()); val s = "S${some(0..shows)}"
+                val new = if (some(0..1) == 0) title("n$k", minutes = some(60..170), added = at) else title("n$k", s, some(1..25), some(5..50), at)
+                all.add(some(0..all.size), new)
+            }
+            fun lineup(lib: List<MediaItem>): List<Channel> = listOf(
+                Triple("lead:just-added", listOf(RuleChip.addedWithin(days = 60), RuleChip.movies), PlayOrder.shuffle), Triple("lead:unwatched", listOf(RuleChip.unwatched, RuleChip.movies), PlayOrder.shuffle),
+                Triple("newest", listOf(RuleChip.movies), PlayOrder.newestFirst), Triple("films", listOf(RuleChip.movies), PlayOrder.shuffle), Triple("genre:G:tv", listOf(RuleChip.tv), PlayOrder.shuffle),
+                Triple("custom:mix", listOf(RuleChip.genre("G")), PlayOrder.shuffle), Triple("series:S0", listOf(RuleChip.series(id = "S0", title = "S0")), PlayOrder.inOrder),
+            ).mapIndexedNotNull { n, (id, rule, order) ->
+                val oneShow = id == "genre:G:tv" && ChannelBuilder.isOneShow(lib.filter { it.kind == MediaItem.Kind.episode })   // as `automaticChannels` has it
+                val d = ChannelDefinition(id = id, number = n, name = id, tag = "", rule = rule, order = if (oneShow) PlayOrder.inOrder else order, isCustom = id.startsWith("custom:"))
+                ChannelBuilder.channels(listOf(d), lib, now = day.plusSeconds(20 * 3600)).firstOrNull()
+            }
+            val was = GuideGenerator.schedule(lineup(lib), day, cal); val lineup = lineup(all)
+            val today = GuideGenerator.schedule(lineup, day, cal); val later = day.atZone(cal).plusDays(2).toInstant()
+            for (ch in lineup) {
+                assertTiles(today.getValue(ch.id), day)
+                if (ChannelBuilder.airsSameDay(ch.definition)) continue
+                assertEquals("$seed ${ch.id}", was[ch.id], today[ch.id])
+                if (GuideGenerator.isContinuous(ch)) {
+                    val turns = ch.items.groupBy { it.seriesID }.values.maxOf { it.size } * (if (ch.order == PlayOrder.inOrder) 1 else shows + 1)
+                    assertEquals("$seed ${ch.id}", ch.items.map { it.id }.toSet(), days(ch, later, turns / 24 + 1).flatten().map { it.item.id }.toSet())
+                } else {
+                    val undated = Channel(ch.definition, ch.items.map { it.copy(addedAt = null) })
+                    assertEquals("$seed ${ch.id}", days(undated, later, 1)[0].map { it.item.id }, days(ch, later, 1)[0].map { it.item.id })
+                }
+            }
+        }
+    }
+
+    /** A new last episode follows the last there was, before the show starts over, from the day after it came: on a
+     *  marathon and where shows take turns, also when the old last one had just aired at midnight. */
+    @Test fun testNewLastEpisodeAirsInItsPlace() {
+        val day = date(2026, 5, 17)
+        for (others in listOf(emptyList(), episodes("A", 5, 22.0))) {
+            var atTheEnd = 0
+            for (n in 4..30) {
+                val eps = (1..n + 1).map { title("N$it", "N", it, added = if (it > n) day.plusSeconds(15 * 3600) else null) }; val order = eps.map { it.id }
+                fun ch(eps: List<MediaItem>) = Channel(id = "n$n", number = 2, name = "N", items = others + eps, order = if (others.isEmpty()) PlayOrder.inOrder else PlayOrder.shuffle)
+                val three = days(ch(eps), day, 3); val ids = three.map { d -> d.filter { it.item.seriesID == "N" }.map { it.item.id } }
+                assertEquals(days(ch(eps.dropLast(1)), day, 1)[0], three[0])
+                assertInSequence(listOf(ids[0].last()) + ids[1] + ids[2], order)
+                if (ids[0].last() == order[n - 1]) { atTheEnd += 1; assertEquals(order[n], ids[1][0]) }
+            }
+            assertTrue(atTheEnd > 0)
+        }
+    }
+
+    /** A new show joins the turns the day after it came, with its first episode; the others go on where they were. So does
+     *  the one show of a channel that turns from a marathon into shows taking turns that way. */
+    @Test fun testNewShowJoinsTheTurnsNextDay() {
+        val day = date(2026, 5, 17); val a = episodes("A", 7, 22.0); val d = episodes("D", 5, 22.0)
+        val c = (1..6).map { title("C$it", "C", it, added = day.plusSeconds(15 * 3600)) }
+        for (old in listOf(a + d, a)) {
+            val two = days(Channel(id = "t", number = 2, name = "T", items = c + old), day, 2)
+            assertEquals(days(Channel(id = "t", number = 2, name = "T", items = old, order = if (old == a) PlayOrder.inOrder else PlayOrder.shuffle), day, 1)[0], two[0])
+            for (show in listOf(a, d)) if (show[0] in old) { val ids = show.map { it.id }; assertInSequence(two.flatten().map { it.item.id }.filter { it in ids }, ids) }
+            val tomorrow = two[1].map { it.item }; val next = if (old == a) mapOf("A" to "C", "C" to "A") else mapOf("A" to "C", "C" to "D", "D" to "A")
+            for ((x, y) in tomorrow.zipWithNext()) assertEquals("${x.id} then ${y.id}", next[x.seriesID!!], y.seriesID)
+            val new = tomorrow.filter { it.seriesID == "C" }.map { it.id }
+            assertEquals("C1", new[0]); assertInSequence(new, c.map { it.id })
+        }
+    }
+
+    /** A server set up today has a full guide today, and goes on from it tomorrow. A channel with fewer than four titles
+     *  this morning airs a new one the same day too, as do the "what's new" channels and the lists; one with four doesn't.
+     *  And two channels of one new show (its marathon, a genre's) don't both begin at its first episode, also when it came
+     *  one episode a day: they would air the same all year. */
+    @Test fun testNewLibraryAirsToday() {
+        val day = date(2026, 5, 17); val now = day.plusSeconds(20 * 3600)
+        val lib = (1..8).flatMap { n -> listOf(title("f$n", minutes = 100, added = day.plusSeconds(n * 3600L)), title("N$n", "N", n, added = day.plusSeconds(n * 3600L))) }
+        val chans = ChannelBuilder.channels(ChannelBuilder.automaticChannels(lib, now = now), lib, now = now); val out = GuideGenerator.schedule(chans, day, cal)
+        assertTrue(chans.size > 4)
+        for (ch in chans) { assertTiles(out.getValue(ch.id), day); assertTrue(ch.id, out.getValue(ch.id).map { it.item.id }.toSet().size >= 4) }
+        assertInSequence(days(chans.first { it.id == "series:N" }, day, 3).flatten().map { it.item.id }, (1..8).map { "N$it" })
+        for ((old, rule, airs) in listOf(Triple(3, emptyList(), true), Triple(4, emptyList(), false), Triple(4, listOf(RuleChip.addedWithin(days = 60)), true), Triple(4, listOf(RuleChip.playlist(id = "p", title = "P")), true))) {
+            val ch = Channel(ChannelDefinition(id = "c", number = 2, name = "C", tag = "", rule = rule), lib.take(1) + (0 until old).map { title("old$it", minutes = 100, added = null) })
+            assertEquals("$old $rule", airs, days(ch, day, 1)[0].any { it.item.id == "f1" })
+            assertTrue(days(ch, day, 2)[1].any { it.item.id == "f1" })
+        }
+        val daily = (1..8).map { title("N$it", "N", it, added = day.plusSeconds((it - 9) * 86_400L)) }
+        assertTrue((0 until 20).map { days(Channel(id = "n$it", number = 2, name = "N", items = daily, order = PlayOrder.inOrder), day, 1)[0][0].item.id }.toSet().size > 1)
+    }
+
+    /** A new channel gives most of the others another number (`ChannelBuilder.automaticChannels`). Neither moves what they air. */
+    @Test fun testNewChannelMovesNothingToday() {
+        val day = date(2026, 5, 17); val old = conflictLineup; val was = GuideGenerator.schedule(old, day, cal)
+        val new = Channel(id = "a", number = 2, name = "A", items = old[0].items.take(3) + title("n", minutes = 95, added = day.plusSeconds(36_000)))
+        val now = GuideGenerator.schedule(listOf(new) + old.mapIndexed { n, ch -> Channel(ch.definition.copy(number = 40 - n), ch.items) }, day, cal)
+        for (ch in old) assertEquals(ch.id, was[ch.id], now[ch.id])
+    }
+
+    /** On Shuffle a film more or less moves only what airs after it that day. */
+    @Test fun testAFilmMovesOnlyWhatFollows() {
+        val films = (0 until 40).map { title("f$it", minutes = 60 + it, added = null) }
+        for (n in 0 until 20) {
+            val two = listOf(films, films.filter { it.id != "f$n" }).map { days(Channel(id = "films", number = 2, name = "F", items = it), date(2026, 5, 17), 1)[0] }
+            val at = two[0].indexOfFirst { it.item.id == "f$n" }.let { if (it < 0) two[0].size - 1 else it }   // (the last slot steers clear of tomorrow's openers)
+            assertEquals(two[0].take(at), two[1].take(at))
+        }
+    }
+
     // MARK: One program on one channel at a time
 
     private fun overlaps(out: Map<String, List<Slot>>): List<String> {
@@ -463,9 +592,9 @@ class GuideGeneratorTests {
         }
         assertTrue("$shared overlaps in the lineup, $solo solo", shared * 2 < solo)
         val smh = lineup.first { it.id == "series:smh" }
-        val p0 = GuideGenerator.Tape(smh, 2026).p0
-        val twin = (0 until 200).map { "custom:$it" }.first { GuideGenerator.Tape(Channel(id = it, number = 90, name = "", items = smh.items, order = PlayOrder.inOrder), 2026).p0 == p0 }
-        assertTrue(overlaps(GuideGenerator.schedule(listOf(smh, Channel(id = twin, number = 90, name = "Twin", items = smh.items, order = PlayOrder.inOrder)), date(2026, 1, 5), cal)).isNotEmpty())
+        val twin = (0 until 200).map { Channel(id = "custom:$it", number = 90, name = "Twin", items = smh.items, order = PlayOrder.inOrder) }
+            .first { twin -> listOf(smh, twin).map { GuideGenerator.schedule(it, day = date(2026, 1, 1), calendar = cal)[0].item.id }.let { it[0] == it[1] } }
+        assertTrue(overlaps(GuideGenerator.schedule(listOf(smh, twin), date(2026, 1, 5), cal)).isNotEmpty())
     }
 
     /** Through the lineup too, nothing airs twice in a row across midnight while a channel has anything else that fits:
@@ -581,7 +710,7 @@ class GuideGeneratorTests {
         assertTrue(defs.all { !it.isCustom && it.trailerBreaks })
 
         // Thresholds and edge cases.
-        assertEquals(listOf("lead:unwatched"), ChannelBuilder.channels(from = demo, minItems = 10).map { it.id }.filter { !it.startsWith("genre:") })   // all 20 films
+        assertEquals(listOf("lead:just-added", "lead:unwatched"), ChannelBuilder.channels(from = demo, minItems = 10).map { it.id }.filter { !it.startsWith("genre:") })   // all 20 films
         assertTrue(ChannelBuilder.channels(from = demo, minItems = 10).any { it.id == "genre:Comedy:tv" })   // too few films for a films channel: TV only
         assertEquals(emptyList<Channel>(), ChannelBuilder.channels(from = demo, minItems = 1000))
         assertEquals(emptyList<Channel>(), ChannelBuilder.channels(from = emptyList()))
@@ -669,6 +798,13 @@ class GuideGeneratorTests {
         assertEquals(5, defs.count { it.tag == "Marathon" })
         assertEquals(3, defs.count { it.tag == "Director" })
         assertEquals(24, ChannelBuilder.automaticChannels(from = lib).count { it.tag == "Marathon" })
+        // The biggest as the day began: three films more take another director's place tomorrow, not today.
+        val now = instantOf(1_800_000_000.0)
+        for (m in 4 until 7) lib.add(MediaItem(id = "d9m$m", kind = MediaItem.Kind.movie, title = "M9-$m", year = 1990, runtime = 5400.0, directors = listOf("Dir 9"), addedAt = now))
+        for ((days, name) in listOf(0 to "Dir 0", 2 to "Dir 9")) {
+            val today = ChannelBuilder.automaticChannels(from = lib, maxPeople = 1, now = now.plusSeconds(days * 86_400L))
+            assertEquals(listOf(name), today.filter { it.tag == "Director" }.map { it.name })
+        }
     }
 
     @Test fun testLeadChannelsAndRelativeChip() {
@@ -682,6 +818,10 @@ class GuideGeneratorTests {
         assertEquals(listOf("lead:new-movies", "lead:new-tv", "lead:unwatched", "lead:just-added-tv", "lead:classic-tv"), ids.take(5))   // only episodes were added
         assertEquals(5, ChannelBuilder.resolve(ChannelDefinition(id = "x", number = 0, name = "", tag = "", rule = listOf(RuleChip.addedWithin(days = 60))), lib, now = now).size)
         assertEquals(3, ChannelBuilder.resolve(ChannelDefinition(id = "x", number = 0, name = "", tag = "", rule = listOf(RuleChip.addedWithin(days = 2))), lib, now = now).size)   // today, yesterday, two days ago
+        // Added 60 days ago in the afternoon: on the channel all of today, off it tomorrow.
+        val today = GuideGenerator.startOfDay(now, ZoneId.systemDefault()).toInstant()
+        val old = MediaItem(id = "o", kind = MediaItem.Kind.movie, title = "O", runtime = 5400.0, addedAt = today.plusSeconds(-60 * 86_400L + 50_000))
+        assertEquals(listOf(1, 1, 0), listOf(1L, 80_000L, 87_000L).map { ChannelBuilder.resolve(ChannelDefinition(id = "x", number = 0, name = "", tag = "", rule = listOf(RuleChip.addedWithin(days = 60))), listOf(old), now = today.plusSeconds(it)).size })
         assertEquals("Before 1970", RuleChip.years(1900, 1969).label)
     }
 
@@ -712,7 +852,7 @@ class GuideGeneratorTests {
         val chans = ChannelBuilder.channels(listOf(films, tv), lib, now)
         assertEquals(listOf("m1", "m2", "m3", "m4"), chans[0].items.map { it.id }.sorted())
         assertEquals(8, chans[1].items.size); assertTrue(chans[1].items.all { it.seriesID == "smh" })
-        assertEquals(listOf(3, 3), chans.map { GuideGenerator.tier(it) })
+        assertEquals(listOf(4, 4), chans.map { GuideGenerator.tier(it) })   // after Unwatched and Just Added (3), before the server's lists (5)
         assertEquals("Favorites", RuleChip.favorite.label)
         assertEquals("""{"favorite":{}}""", RuleChip.favorite.toJson().toString())
         assertEquals(RuleChip.favorite, RuleChip.fromJson(JSONObject("""{"favorite":{}}""")))

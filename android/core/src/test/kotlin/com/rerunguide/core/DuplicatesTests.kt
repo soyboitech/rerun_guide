@@ -35,6 +35,16 @@ class DuplicatesTests {
         assertNull(Duplicates.merge(listOf(film("m1", "The Thing", 1982), film("u1", "The Thing", 1982, lib = "4k", added = 2_000.0)))[0].addedAt)
     }
 
+    /** A date more than a day ahead (a server's clock is wrong) counts as none; a copy's good one still does. A few hours
+     *  ahead it stays. */
+    @Test fun testDateFarAhead() {
+        val now = 1_000_000.0; val day = 86_400.0
+        val merged = Duplicates.merge(listOf(film("a", "Alien", 1979, added = now + 30 * day), film("b", "Big", 1988, added = now + day / 2),
+            film("c", "Clue", 1985, added = now + 9 * day), film("d", "Clue", 1985, lib = "4k", added = 1_000.0)), now = instantOf(now))
+        assertEquals(listOf("a", "b", "c"), merged.map { it.id })
+        assertEquals(listOf(null, now + day / 2, 1_000.0), merged.map { it.addedAt?.epochSeconds })
+    }
+
     /** A copy in a 4K library plays only when no other library has the film; a film only there still airs. */
     @Test fun testFourKLibraryIsLastResort() {
         val sections = listOf(LibrarySection("4k", "4K Movies", LibrarySection.Kind.movies), LibrarySection("movies", "Movies", LibrarySection.Kind.movies),

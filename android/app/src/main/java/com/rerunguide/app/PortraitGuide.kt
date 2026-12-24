@@ -142,7 +142,7 @@ fun PortraitHeader() {
     val t = LocalTheme.current
     val context = LocalContext.current
     val title = listOfNotNull("Tonight’s Lineup", model.guideFilter.title)
-    Periodic(60) { now -> BarType { Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 9.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Periodic(60) { now -> LaunchedEffect(now) { model.dayTurned(now) }; BarType { Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 9.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Row(Modifier.weight(1f)
             .onTouch {
                 val filters = GuideFilter.entries

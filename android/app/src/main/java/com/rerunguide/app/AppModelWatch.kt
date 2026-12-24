@@ -43,7 +43,7 @@ class WatchAction(val label: String, val run: () -> Unit)
 fun AppModel.watchInfo(at: Instant = Instant.now()): WatchInfo? {
     val pb = playback ?: return null
     val ch = channel(pb.channelID) ?: visibleChannels.firstOrNull() ?: return null
-    // The slot tune() snapshotted, unless its channel is gone: a library refresh reshuffles every lineup and the
+    // The slot tune() snapshotted, unless its channel is gone: a library refresh can move today's schedule and the
     // program must not change under the viewer. Live rolls into the current schedule once the snapshot ends.
     val kept = if (ch.id == pb.channelID) pb.slot else null
     if (pb.mode == Playback.Mode.start) {

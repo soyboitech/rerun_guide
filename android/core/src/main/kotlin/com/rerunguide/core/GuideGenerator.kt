@@ -20,23 +20,25 @@ object ChannelBuilder {
      * Genre channels get retro names ("Studio Audience", "Gumshoe", "Toon Block"); unknown genres keep their own name.
      * No channel mixes films and TV: a genre gets a films channel with ≥ `minItems` films and a TV channel with
      * ≥ `minItems` episodes, and director, actor and year channels are films. Only the biggest groups make the lineup
-     * (`maxSeries` marathons, `maxPeople` directors and actors, 3 years). A channel whose episodes are all one show's
+     * (`maxSeries` marathons, `maxPeople` directors and actors, 3 years), by the titles that were there when the day began:
+     * one added today takes no other channel off the dial before tomorrow. A channel whose episodes are all one show's
      * plays In order, like a marathon (`isOneShow`). `lists` (`automaticLists`) end it, a channel each, In order as the
      * list is.
      */
     fun automaticChannels(from: List<MediaItem>, minItems: Int = 4, maxSeries: Int = 24, maxPeople: Int = 12,
                           now: Instant = Instant.now(), lists: List<RuleChip> = emptyList()): List<ChannelDefinition> {
         val library = from
+        val today = GuideGenerator.startOfDay(now, ZoneId.systemDefault()).toInstant()   // the same lineup all day
         fun def(id: String, name: String, tag: String, rule: List<RuleChip>, order: PlayOrder = PlayOrder.shuffle) =
             ChannelDefinition(id = id, number = 0, name = name, tag = tag, rule = rule, order = order)
         fun span(items: List<MediaItem>): List<RuleChip> {
             val years = items.mapNotNull { it.year }
             return if (years.isEmpty()) emptyList() else listOf(RuleChip.years(years.min() / 10 * 10, years.max()))
         }
-        fun count(rule: List<RuleChip>): Int = library.count { i -> rule.all { matches(it, i, now) } }
+        fun count(rule: List<RuleChip>): Int = library.count { i -> rule.all { matches(it, i, today) } }
 
         // Lead channels.
-        val year = now.atZone(ZoneId.systemDefault()).year
+        val year = today.atZone(ZoneId.systemDefault()).year
         val lead = mutableListOf<ChannelDefinition>()
         for ((id, name, tag, rule, order) in listOf(
             Lead("lead:new-movies", "New Releases", "Films from ${year - 1}–$year", listOf(RuleChip.years(year - 1, year), RuleChip.movies), PlayOrder.newestFirst),
@@ -47,26 +49,29 @@ object ChannelBuilder {
             Lead("lead:classic-tv", "Front Porch", "Classic TV, before 1970", listOf(RuleChip.years(1900, 1969), RuleChip.tv), PlayOrder.shuffle),
             Lead("lead:classic-movies", "The Vault", "Classic films, before 1970", listOf(RuleChip.years(1900, 1969), RuleChip.movies), PlayOrder.shuffle),
         )) {
-            val items = library.filter { i -> rule.all { matches(it, i, now) } }
+            val items = library.filter { i -> rule.all { matches(it, i, today) } }
             if (items.size >= minItems) lead.add(def(id, name, tag, rule, order = if (isOneShow(items)) PlayOrder.inOrder else order))
         }
 
         val byGenre = LinkedHashMap<String, MutableList<MediaItem>>()
-        val bySeries = LinkedHashMap<String, Pair<String, MutableList<MediaItem>>>()
-        val byDirector = LinkedHashMap<String, Int>()
-        val byActor = LinkedHashMap<String, Int>()
-        val byYear = LinkedHashMap<Int, Int>()
+        val showTitle = HashMap<String, String>()
+        val bySeries = HashMap<String, Tally>()
+        val byDirector = HashMap<String, Tally>()
+        val byActor = HashMap<String, Tally>()
+        val byYear = HashMap<Int, Tally>()
         for (item in library) {
+            val began = item.addedAt == null || item.addedAt < today
             for (g in item.genres) byGenre.getOrPut(g) { mutableListOf() }.add(item)
             when (item.kind) {
                 MediaItem.Kind.episode -> {
                     val key = item.seriesID ?: item.seriesTitle ?: continue
-                    bySeries.getOrPut(key) { (item.seriesTitle ?: key) to mutableListOf() }.second.add(item)
+                    showTitle.getOrPut(key) { item.seriesTitle ?: key }
+                    bySeries.getOrPut(key, ::Tally).add(began)
                 }
                 MediaItem.Kind.movie -> {
-                    for (d in item.directors) byDirector[d] = (byDirector[d] ?: 0) + 1
-                    for (a in item.actors) byActor[a] = (byActor[a] ?: 0) + 1
-                    item.year?.let { y -> byYear[y] = (byYear[y] ?: 0) + 1 }
+                    for (d in item.directors) byDirector.getOrPut(d, ::Tally).add(began)
+                    for (a in item.actors) byActor.getOrPut(a, ::Tally).add(began)
+                    item.year?.let { y -> byYear.getOrPut(y, ::Tally).add(began) }
                 }
             }
         }
@@ -74,7 +79,7 @@ object ChannelBuilder {
         var genres = mutableListOf<ChannelDefinition>()
         for ((g, all) in byGenre) {
             if (all.size < minItems) continue
-            val items = all.filter { matches(RuleChip.genre(g), it, now) }   // what the channel will really air (kids' titles leave horror)
+            val items = all.filter { matches(RuleChip.genre(g), it, today) }   // what the channel will really air (kids' titles leave horror)
             val movies = items.filter { it.kind == MediaItem.Kind.movie }
             val eps = items.filter { it.kind == MediaItem.Kind.episode }
             if (movies.size >= minItems) {
@@ -102,20 +107,19 @@ object ChannelBuilder {
             def("theme:monsters", "Creature Feature", "Monster movies",
                 listOf(RuleChip.movies, RuleChip.anyGenre(monsterGenres), RuleChip.keywords(monsterWords))),
         ).filter { count(it.rule) >= minItems }
-        val series = bySeries.entries.filter { it.value.second.size >= minItems }
-            .sortedWith { a, b -> if (a.value.second.size != b.value.second.size) b.value.second.size - a.value.second.size else swiftCompare(a.key, b.key) }
-            .take(maxSeries).map {
-                def("series:${it.key}", it.value.first, "Marathon", listOf(RuleChip.series(id = it.key, title = it.value.first)), order = PlayOrder.inOrder)
-            }
-        fun top(counts: Map<String, Int>): List<String> =
-            counts.entries.filter { it.value >= minItems }
-                .sortedWith { a, b -> if (a.value != b.value) b.value - a.value else swiftCompare(a.key, b.key) }
-                .take(maxPeople).map { it.key }
-        val directors = top(byDirector).map { def("director:$it", it, "Director", listOf(RuleChip.director(it), RuleChip.movies)) }
-        val actors = top(byActor).map { def("actor:$it", it, "Actor", listOf(RuleChip.actor(it), RuleChip.movies)) }
-        val years = byYear.entries.filter { it.value >= minItems }
-            .sortedWith { a, b -> if (a.value != b.value) b.value - a.value else a.key.compareTo(b.key) }.take(3)
-            .map { def("year:${it.key}", "Class of ’" + String.format(Locale.ROOT, "%02d", it.key % 100), "Films from ${it.key}", listOf(RuleChip.year(it.key), RuleChip.movies)) }
+        // The biggest groups, then those that had too few for a channel when the day began.
+        fun <K> biggest(groups: Map<K, Tally>, max: Int, order: Comparator<K>): List<K> =
+            groups.entries.filter { it.value.all >= minItems }
+                .sortedWith(compareByDescending<Map.Entry<K, Tally>> { if (it.value.began >= minItems) it.value.began else 0 }
+                    .thenByDescending { if (it.value.began >= minItems) 0 else it.value.all }.thenBy(order) { it.key })
+                .take(max).map { it.key }
+        val series = biggest(bySeries, maxSeries, ::swiftCompare).map {
+            def("series:$it", showTitle.getValue(it), "Marathon", listOf(RuleChip.series(id = it, title = showTitle.getValue(it))), order = PlayOrder.inOrder)
+        }
+        val directors = biggest(byDirector, maxPeople, ::swiftCompare).map { def("director:$it", it, "Director", listOf(RuleChip.director(it), RuleChip.movies)) }
+        val actors = biggest(byActor, maxPeople, ::swiftCompare).map { def("actor:$it", it, "Actor", listOf(RuleChip.actor(it), RuleChip.movies)) }
+        val years = biggest(byYear, 3, naturalOrder())
+            .map { def("year:$it", "Class of ’" + String.format(Locale.ROOT, "%02d", it % 100), "Films from $it", listOf(RuleChip.year(it), RuleChip.movies)) }
 
         // Scatter the rest with a fixed seed: same channels → same order on every device and launch.
         val rng = SeededGenerator(seed = "retro-binge-dial")
@@ -126,7 +130,7 @@ object ChannelBuilder {
             Lead("favorites:movies", "Viewer’s Choice", "Your favorite films", listOf(RuleChip.favorite, RuleChip.movies), PlayOrder.shuffle),
             Lead("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", listOf(RuleChip.favorite, RuleChip.tv), PlayOrder.shuffle),
         )) {
-            val items = library.filter { i -> rule.all { matches(it, i, now) } }
+            val items = library.filter { i -> rule.all { matches(it, i, today) } }
             if (items.size >= minItems) all.add(def(id, name, tag, rule, order = if (isOneShow(items)) PlayOrder.inOrder else PlayOrder.shuffle))
         }
         for (chip in lists) when (chip) {
@@ -143,7 +147,7 @@ object ChannelBuilder {
         // Films for the nearest holiday, picked day by day (`Holiday`), after the new arrivals. The tag stays put: a lineup
         // built on February 1 can still be up on the 2nd. Added once the rest are numbered, so only the few channels right
         // behind it step up.
-        if (Holiday.entries.any { h -> library.count(h::has) >= maxOf(minItems, Holiday.minFilms) }) {
+        if (Holiday.airs(library, from = maxOf(minItems, Holiday.minFilms))) {
             val at = all.takeWhile { it.id.startsWith("lead:") && !it.id.startsWith("lead:classic") }.size
             val holiday = def("holiday", "Holiday Special", "Films for the nearest holiday", listOf(RuleChip.holiday))
             all.add(at, holiday.copy(number = if (at == 0) 2 else all[at - 1].number + 1))
@@ -153,6 +157,12 @@ object ChannelBuilder {
     }
 
     private data class Lead(val id: String, val name: String, val tag: String, val rule: List<RuleChip>, val order: PlayOrder)
+
+    /** How many titles a show, a person or a year has, and how many of them were there when the day began. */
+    private class Tally {
+        var all = 0; var began = 0
+        fun add(early: Boolean) { all += 1; if (early) began += 1 }
+    }
 
     /** `defs` (the automatic channels, with the viewer's edits on them) with no number twice: a typed number reaches one
      *  channel only. Those in `kept`, whose number the viewer set, choose first; then each steps past `taken` (the custom
@@ -243,6 +253,7 @@ object ChannelBuilder {
      */
     fun resolve(definition: ChannelDefinition, library: List<MediaItem>, now: Instant = Instant.now(),
                 lists: Map<String, List<String>> = emptyMap()): List<MediaItem> {
+        val today = GuideGenerator.startOfDay(now, ZoneId.systemDefault()).toInstant()   // a title leaves an Added chip's days at midnight, not in mid-day
         // A marathon whose show's copies were merged under another library's (`Duplicates`) follows it by title.
         // ponytail: a show gone from the library hands its chip to another of the same name, if any; say so if it bites.
         val rule = definition.rule.map { chip ->
@@ -254,8 +265,8 @@ object ChannelBuilder {
         val items = if (list != null) {
             val ids = lists[list] ?: emptyList(); val listed = ids.toHashSet()
             val byID = HashMap<String, MediaItem>(); for (i in library) if (i.id in listed) byID.putIfAbsent(i.id, i)
-            ids.mapNotNull { byID[it] }.filter { item -> rule.all { it.listID != null || matches(it, item, now) } }
-        } else library.filter { item -> rule.all { matches(it, item, now) } }
+            ids.mapNotNull { byID[it] }.filter { item -> rule.all { it.listID != null || matches(it, item, today) } }
+        } else library.filter { item -> rule.all { matches(it, item, today) } }
         return when (definition.order) {
             PlayOrder.shuffle -> items
             PlayOrder.inOrder -> if (list == null) items.sortedWith(::episodeOrder) else items
@@ -332,22 +343,17 @@ object ChannelBuilder {
 
     /**
      * The "what's new" channels: New Releases, New This Season, Just Added, and any channel with an "Added in the last N
-     * days" chip. They also see the items `MediaServer.recentlyAdded` found since the last full library load.
+     * days" chip.
      */
     fun isFresh(d: ChannelDefinition): Boolean =
         d.id in setOf("lead:new-movies", "lead:new-tv", "lead:just-added", "lead:just-added-tv") || d.rule.any { it is RuleChip.addedWithin }
 
     /**
-     * `channels(definitions, library, now)`, with `fresh` (newly added items not yet in `library`) given to the `isFresh`
-     * channels and to the list channels, whose rows name what they air (a list made of new titles airs them at once): every
-     * other channel keeps resolving from `library`, so its lineup for the day holds still until the next full load.
+     * The channels that air a title from the day it was added: the `isFresh` ones, which are there to show it, and the
+     * list channels, whose rows name what they air (a list made of new titles airs them at once). On every other channel
+     * it joins the next day (`GuideGenerator.schedule`).
      */
-    fun channels(definitions: List<ChannelDefinition>, library: List<MediaItem>, fresh: List<MediaItem>, now: Instant = Instant.now(),
-                 lists: Map<String, List<String>> = emptyMap()): List<Channel> {
-        if (fresh.isEmpty()) return channels(definitions, library, now, lists)
-        val wide = { d: ChannelDefinition -> isFresh(d) || d.listID != null }
-        return channels(definitions.filterNot(wide), library, now, lists) + channels(definitions.filter(wide), library + fresh, now, lists)
-    }
+    internal fun airsSameDay(d: ChannelDefinition): Boolean = isFresh(d) || d.listID != null
 
     /** Resolve definitions against the library, dropping channels with nothing to air. */
     fun channels(definitions: List<ChannelDefinition>, library: List<MediaItem>, now: Instant = Instant.now(),
@@ -466,8 +472,8 @@ object ChannelBuilder {
 }
 
 /** FNV-1a 64 of a string seeding SplitMix64. Stable across processes and devices. */
-class SeededGenerator(seed: String) {
-    private var state: ULong = StableHash.fnv1a(seed)
+class SeededGenerator(private var state: ULong) {
+    constructor(seed: String) : this(StableHash.fnv1a(seed))
 
     fun next(): ULong {
         state += 0x9e3779b97f4a7c15uL
@@ -530,14 +536,21 @@ object GuideGenerator {
     const val blockLength: Double = 30.0 * 60
     /** Breathing room so a 28-minute episode isn't jammed into one block: ceil((runtime + 3 min) / 30 min) blocks. */
     const val pad: Double = 3.0 * 60
+    /** A channel with fewer titles than this when a day begins (the automatic channels' `minItems`) is a new one. */
+    internal const val few = 4
 
-    private fun startOfDay(t: Instant, zone: ZoneId): ZonedDateTime = t.atZone(zone).toLocalDate().atStartOfDay(zone)
+    internal fun startOfDay(t: Instant, zone: ZoneId): ZonedDateTime = t.atZone(zone).toLocalDate().atStartOfDay(zone)
 
     /**
      * Every channel of `lineup` tiling `day` from local midnight to the next local midnight, by channel id (the Swift
-     * `schedule(lineup:day:calendar:)`). In order channels, and Shuffle channels of two or more shows' episodes (the shows
+     * `schedule(lineup:day:calendar:)`). A day depends only on the titles that were there when it began
+     * (`MediaItem.addedAt`; one with no date always was): a title added during the day joins at midnight, so it moves
+     * nothing that is on. Two kinds of channel air it the same day: the ones that are there to show it
+     * (`ChannelBuilder.airsSameDay`), and those with fewer than `few` titles when the day began, or a new library's guide
+     * would be empty until midnight. They are scheduled again with it, last, and give way to all the others, which gave
+     * way to what they aired without it. In order channels, and Shuffle channels of two or more shows' episodes (the shows
      * take turns), run on a tape that carries on across midnight through the calendar year (`Tape`, `tileRun`); the
-     * others draw a pool per day (`tile`). Channels go in `dependencyOrder`, and each passes over a film or episode that
+     * others draw a pool per day (`pool`, `tile`). Channels go in `dependencyOrder`, and each passes over a film or episode that
      * a channel scheduled before it is airing, while anything else will do (`Busy`): a shuffle channel takes its next
      * free item, a turns channel swaps in another show's next episode. So one can still air on two channels at once: an
      * In order channel never gives way; a shuffle channel with nothing free airs the first it passed over, opens with its
@@ -552,17 +565,53 @@ object GuideGenerator {
         // Tile by time: a DST day is 23 or 25 hours, never assume 48 blocks.
         // (Start of the next day, not 24h on: where a DST change skips midnight, a day starts at 1:00.)
         val next = start.toLocalDate().plusDays(1).atStartOfDay(calendar)
-        val (year, lengths) = if (lineup.any(::isContinuous)) dayLengths(start) else 0 to emptyList<Int>()
+        // The lineup as the day began, and the channels that air what came since.
+        val began = mutableListOf<Channel>(); val late = mutableListOf<Channel>()
+        for (ch in lineup) {
+            val early = there(ch, start.toInstant())
+            // Too few for a channel this morning: of titles, or for the holiday channel of films for any one holiday.
+            val new = early.items.size < few ||
+                (RuleChip.holiday in ch.definition.rule && early.items.size < ch.items.size && !Holiday.airs(early.items))
+            var today = if (new || ChannelBuilder.airsSameDay(ch.definition)) there(ch, next.toInstant()) else early
+            // Nothing all day (a server's clock is ahead, or a day before the channel's first title): all of it, never an empty row.
+            if (today.items.isEmpty()) today = ch
+            // An automatic channel with so few was not in the lineup when the day began: nothing gives way to it.
+            if (new && !ch.isCustom) { late.add(today); continue }
+            began.add(early)
+            if (today.items.size > early.items.size) late.add(today)
+        }
+        val (year, lengths) = if ((began + late).any(::isContinuous)) dayLengths(start) else 0 to emptyList<Int>()
         // On December 31, January 1's length: the tapes look ahead to what they open the new year with (`tileRun`).
         val jan1 = if (year != 0 && next.year != year)
             (epoch(next.toLocalDate().plusDays(1).atStartOfDay(calendar).toInstant()) - epoch(next.toInstant())).toInt() else null
-        val busy = Busy()
+        var busy = Busy()
         val out = HashMap<String, List<Slot>>()
-        for (ch in dependencyOrder(lineup)) {
-            val s = scheduleOne(ch, start, next, year, lengths, jan1, busy)
-            out[ch.id] = s; busy.add(s)
+        fun place(lineup: List<Channel>) {
+            for (ch in dependencyOrder(lineup)) {
+                val s = scheduleOne(ch, start, next, year, lengths, jan1, busy)
+                out[ch.id] = s; busy.add(s)
+            }
         }
+        place(began)
+        if (late.any { it.id in out }) {   // what those aired without today's titles goes
+            for (ch in late) out.remove(ch.id)
+            busy = Busy(); out.values.forEach { busy.add(it) }
+        }
+        place(late)
         return out
+    }
+
+    /**
+     * `ch` with the titles added before `time` only. An automatic channel with one show there plays it In order, as it
+     * did until its second show came (`ChannelBuilder.isOneShow`).
+     * shortcut: one that the viewer set to Shuffle while it had a single show plays In order too on the day the second
+     * comes; tell the two apart (the definition would have to say it was edited) if that ever bites.
+     */
+    internal fun there(ch: Channel, time: Instant): Channel {
+        if (ch.items.none { it.addedAt != null && it.addedAt >= time }) return ch
+        val day = Channel(ch.definition, ch.items.filter { it.addedAt == null || it.addedAt < time })
+        if (ch.isCustom || ch.order != PlayOrder.shuffle || !ChannelBuilder.isOneShow(day.items) || !takesTurns(ch)) return day
+        return Channel(ch.definition.copy(order = PlayOrder.inOrder), day.items.sortedWith(ChannelBuilder::episodeOrder))
     }
 
     /** One channel's day on its own (no other channel in the way). */
@@ -572,15 +621,13 @@ object GuideGenerator {
     private fun scheduleOne(ch: Channel, start: ZonedDateTime, end: ZonedDateTime, year: Int, lengths: List<Int>, jan1: Int?, busy: Busy): List<Slot> {
         if (ch.items.isEmpty()) return emptyList()
         if (isContinuous(ch)) {
-            val t = Tape(ch, year)
-            val day = (epoch(end.toInstant()) - epoch(start.toInstant())).toInt()
-            val fits = HashMap<Int, Int>()
-            for (l in lengths + day) if (l !in fits) fits[l] = t.fit(l)
-            return tileRun(t, start.toInstant(), end.toInstant(), stateAt(t, lengths, fits), fits, busy, swaps = ch.order == PlayOrder.shuffle, jan1 = jan1)
+            val t = Tape(ch, yearStart = epoch(start.toInstant()) - lengths.sum())
+            return tileRun(t, start.toInstant(), end.toInstant(), stateAt(t, year, lengths), year, busy, swaps = ch.order == PlayOrder.shuffle, jan1 = jan1)
         }
         // A day opens with one of its pool's first two items (`tile`), so tonight's last slot steers clear of both of
         // tomorrow's without scheduling tomorrow; of the first only when the pool has only two, where both would leave
-        // it nothing. Not an In order holiday channel: its films are the day's own.
+        // it nothing. (A title that joins tomorrow can open it too: it did not air today.) Not an In order holiday
+        // channel: its films are the day's own.
         val tomorrow = pool(ch, end); val two = tomorrow.take(2).map(::repeatKey)
         val opens = if (ch.order == PlayOrder.inOrder) emptyList() else if (tomorrow.any { repeatKey(it) !in two }) two else two.take(1)
         return tile(pool(ch, start), start.toInstant(), end.toInstant(), opens, busy)
@@ -594,106 +641,189 @@ object GuideGenerator {
     /** Episodes of two or more shows: on Shuffle the shows take turns, each in order. One show's air at random on
      *  Shuffle, so an automatic channel of one show is In order (`ChannelBuilder.isOneShow`). */
     fun takesTurns(ch: Channel): Boolean =
-        ch.items.all { it.kind == MediaItem.Kind.episode } && ch.items.map(::showKey).toSet().size >= 2
+        ch.items.isNotEmpty() && ch.items.all { it.kind == MediaItem.Kind.episode } && !ChannelBuilder.isOneShow(ch.items)
 
     /** Runs on the tape. Never the holiday channel: its films are the day's holiday's. */
     internal fun isContinuous(ch: Channel): Boolean =
         RuleChip.holiday !in ch.definition.rule && (ch.order == PlayOrder.inOrder || (ch.order == PlayOrder.shuffle && takesTurns(ch)))
 
-    /** Who gives way to whom: In order channels never do, then turns channels, then shuffle and newest first, and last
-     *  the "what's new" channels, any with an Unwatched or a favorite chip and the automatic playlist and collection
-     *  channels: their items are this device's own finds and the signed-in user's watched state, favorites and lists, so a
-     *  new find, a finished film, a new favorite or a new playlist moves nothing before them. */
+    /** Who gives way to whom: In order channels never do, then turns channels, then shuffle and newest first, then the
+     *  "what's new" channels and any with an Unwatched chip, then Viewer’s Choice, and last the automatic playlist and
+     *  collection channels: their items are this device's own finds and the signed-in user's watched state, favorites and
+     *  lists, so a new find, a finished film, a new favorite or a new playlist moves nothing before them. */
     internal fun tier(ch: Channel): Int {
         val d = ch.definition
-        if (ChannelBuilder.isFresh(d) || RuleChip.unwatched in d.rule || RuleChip.favorite in d.rule || (d.listID != null && !d.isCustom)) return 3
+        if (d.listID != null && !d.isCustom) return 5
+        if (RuleChip.favorite in d.rule) return 4
+        if (ChannelBuilder.isFresh(d) || RuleChip.unwatched in d.rule) return 3
         return if (!isContinuous(ch)) 2 else if (ch.order == PlayOrder.inOrder) 0 else 1
     }
 
-    /** The lineup by (tier, number, id), hidden channels and channel 99 included. What a channel airs can move only the
-     *  channels after it, so the ones whose items differ by device or by user go last (`tier`). */
+    /** The lineup by tier, in it the viewer's own channels last, then by id, hidden channels and channel 99 included. What a
+     *  channel airs can move only the channels after it, so the ones whose items differ by device or by user go last (`tier`).
+     *  Never by number: one new channel gives most of the others another. */
     internal fun dependencyOrder(channels: List<Channel>): List<Channel> =
         channels.map { tier(it) to it }.sortedWith { a, b ->
-            if (a.first != b.first) a.first - b.first else if (a.second.number != b.second.number) a.second.number.compareTo(b.second.number)
+            if (a.first != b.first) a.first - b.first else if (a.second.isCustom != b.second.isCustom) a.second.isCustom.compareTo(b.second.isCustom)
             else swiftCompare(a.second.id, b.second.id)
         }.map { it.second }
 
     /** Whole epoch seconds (slot bounds are whole seconds); the tape and the busy index count in these. */
     internal fun epoch(t: Instant): Long = Math.round(t.epochSeconds)
 
-    /** The channel's items as one endless tape. In order: the items as they are, round and round. Turns: show A's next
-     *  episode, then B's, then C's (shows by name), each show in order, wrapping on its own. */
-    internal class Tape(ch: Channel, year: Int) {
-        val items = ch.items
-        val len = IntArray(items.size) { slotLength(items[it]).toInt() }
-        val part = IntArray(items.size) { partLength(items[it]).toInt() }
-        val short = BooleanArray(items.size) { items[it].runtime * 2 <= len[it].toDouble() }   // tile's packing test
-        val keyID: IntArray
-        val shows: List<List<Int>>
-        val showOf: IntArray
-        /** Where January 1 starts, this year and next, seeded by the channel and the year. */
-        val p0: Int; val nextP0: Int
-        private val keyMin: IntArray
+    /** A title's draw for a channel's year or day, whose hash `seed` is: the smallest of a channel starts, and Shuffle goes
+     *  by it. It is the title's own, so one title more or less changes nobody else's. Through `SeededGenerator`, because
+     *  FNV-1a of ids that differ in their last digits alone comes out close together. 40 bits of it, so that the title's
+     *  index (23 bits, eight million titles) fits below it in one number: those sort fast, and a tie goes by the index. */
+    internal fun draw(id: String, seed: ULong): Long = (SeededGenerator(StableHash.fnv1a(id, seed)).next() shr 24).toLong()
+
+    /** The index below a draw, or below a date (`Tape.arrivals`). */
+    private fun index(packed: Long): Int = (packed and 0x7fffff).toInt()
+
+    /** The channel's items in the order they come round (`order`, by index). In order: as they are, one round. Turns: a
+     *  round per show (shows by name, each in order), and show A's next episode airs, then B's, then C's. How far each
+     *  round is, and what is there to air: `TapeState`. */
+    internal class Tape(ch: Channel, val yearStart: Long) {   // when the year began
+        val id = ch.id
+        private val items = ch.items
+        private val order: IntArray
+        // By place in `order`: slot length and packed length (seconds), whether it shares its half hour, its `repeatKey` as
+        // a number, its show.
+        val len: IntArray; val part: IntArray; val short: BooleanArray; val keyID: IntArray; val showOf: IntArray
+        /** When each place's item came, above the place (as in `draw`), the earliest first. Those there as the year began
+         *  count as one date. */
+        val arrivals: LongArray
+        /** Airs a title the day it comes (`ChannelBuilder.airsSameDay`). */
+        val sameDay = ChannelBuilder.airsSameDay(ch.definition)
 
         init {
-            val ids = HashMap<String, Int>()
-            keyID = IntArray(items.size) { ids.getOrPut(repeatKey(items[it])) { ids.size } }
-            keyMin = IntArray(ids.size) { Int.MAX_VALUE }
-            for (i in items.indices) keyMin[keyID[i]] = minOf(keyMin[keyID[i]], len[i])
-            shows = if (ch.order == PlayOrder.shuffle) {
+            val shows = if (ch.order == PlayOrder.shuffle) {
                 val groups = LinkedHashMap<String, MutableList<Int>>()
                 for (i in items.indices) groups.getOrPut(showKey(items[i])) { mutableListOf() }.add(i)
                 groups.entries.map { (items[it.value[0]].seriesTitle ?: "") to it }
                     .sortedWith { a, b -> swiftCompare(a.first, b.first).takeIf { it != 0 } ?: swiftCompare(a.second.key, b.second.key) }
                     .map { e -> e.second.value.sortedWith { a, b -> ChannelBuilder.episodeOrder(items[a], items[b]).takeIf { it != 0 } ?: a.compareTo(b) } }
             } else listOf(items.indices.toList())
-            showOf = IntArray(items.size)
-            for ((s, g) in shows.withIndex()) for (i in g) showOf[i] = s
-            fun p0(y: Int) = (StableHash.fnv1a(ch.id + "|" + y) % items.size.toULong()).toInt()
-            p0 = p0(year); nextP0 = p0(year + 1)
+            order = shows.flatten().toIntArray()
+            showOf = shows.flatMapIndexed { s, g -> g.map { s } }.toIntArray()
+            len = IntArray(order.size) { slotLength(item(it)).toInt() }
+            part = IntArray(order.size) { partLength(item(it)).toInt() }
+            short = BooleanArray(order.size) { item(it).runtime * 2 <= len[it].toDouble() }   // tile's packing test
+            val ids = HashMap<String, Int>()
+            keyID = IntArray(order.size) { ids.getOrPut(repeatKey(item(it))) { ids.size } }
+            arrivals = LongArray(order.size) { (maxOf(yearStart - 1, item(it).addedAt?.epochSecond ?: 0) shl 23) or it.toLong() }; arrivals.sort()
         }
 
-        /** The item at tape position `p` (≥ 0). */
-        fun at(p: Int): Int { val s = p % shows.size; val g = shows[s]; return g[(p / shows.size) % g.size] }
-
-        /** For a day `length` seconds long: how many keys have something that fits it (0: nothing does). */
-        fun fit(length: Int) = keyMin.count { it <= length }
+        fun item(place: Int): MediaItem = items[order[place]]
     }
 
-    /** Where a tape is: the next position, and the key of what aired last (-1: nothing yet). */
-    internal class TapeState(val p: Int, val last: Int)
+    /** A show's episodes that are there, or the shows with any, in order, and which comes next. */
+    internal class Round {
+        var list = IntArray(0)
+        /** The place of the next in `list`. After the last it stays past the end: the first is next, unless something has
+         *  joined there by the time it is asked for (a new last episode airs before the show starts over). */
+        var at = 0
+        val next: Int get() = list[if (at < list.size) at else 0]
+        fun pass() { at = if (at < list.size) at + 1 else 1 }
+        /** Newcomers take their places; what is next is still what follows the one that went last. */
+        fun join(new: IntArray) {
+            val gone = if (at == 0) -1 else list[at - 1]
+            val old = list; var i = 0; var j = 0
+            list = IntArray(old.size + new.size) { if (j == new.size || i < old.size && old[i] < new[j]) old[i++] else new[j++] }
+            at = list.indexOfFirst { it > gone }.let { if (it < 0) list.size else it }
+        }
+    }
 
-    /** One day of the tape: the slots it airs (tape positions: the program, then any packed parts) and where it stops. */
-    internal fun walk(t: Tape, state: TapeState, day: Int, fit: Int, collect: Boolean): Pair<List<List<Int>>, TapeState> {
-        var p = state.p; var last = state.last; var used = 0
-        val plan = mutableListOf<List<Int>>()
-        if (fit == 0) { val i = t.at(p); return listOf(listOf(p)) to TapeState(p + 1, t.keyID[i]) }   // longer than the whole day: airs cut
+    /** Where a tape is: whose turn it is and each show's next, among the items that are there, and the key of what aired
+     *  last (-1: nothing yet). An item that isn't there yet takes no turn and uses nothing up. */
+    internal class TapeState(t: Tape, year: Int) {
+        private val shows = Round()
+        private val episodes = Array(t.showOf.last() + 1) { Round() }
+        var last = -1
+        /** How many items are there: the first of `Tape.arrivals`. */
+        var count = 0; private set
+        /** The shortest slot of them, its key, and the shortest of any other key. */
+        private var least = Int.MAX_VALUE; private var leastKey = -1; private var second = Int.MAX_VALUE
+        /** Of the channel's draws for the year. */
+        private val seed = StableHash.fnv1a("${t.id}|$year|")
+
+        val next: Int get() = episodes[shows.next].next
+        fun pass() { episodes[shows.next].pass(); shows.pass() }
+
+        /** For a day `length` seconds long: how many keys have something that fits it (0: nothing does; 2: two or more). */
+        fun fit(length: Int): Int = (if (least <= length) 1 else 0) + (if (second <= length) 1 else 0)
+
+        /** The items that came before `time` join. January 1's start the channel's year: each show at its smallest `draw`,
+         *  and first the show that holds the smallest of all. So do any that find fewer than `few` there: if a new channel
+         *  began at its first episode, two channels of one new show (its marathon, a genre's) would air the same all year.
+         *  A show that joins others does begin at its first. */
+        fun join(t: Tape, time: Long) {
+            val start = count < few; val from = count
+            while (count < t.arrivals.size && t.arrivals[count] shr 23 < time) {
+                val i = index(t.arrivals[count])
+                count += 1
+                if (t.keyID[i] == leastKey) least = minOf(least, t.len[i])
+                else if (t.len[i] < least) { second = least; least = t.len[i]; leastKey = t.keyID[i] }
+                else second = minOf(second, t.len[i])
+            }
+            if (count == from) return
+            val new = IntArray(count - from) { index(t.arrivals[from + it]) }; new.sort()   // show by show
+            var a = 0
+            while (a < new.size) {
+                val s = t.showOf[new[a]]
+                var b = a; while (b < new.size && t.showOf[new[b]] == s) b += 1
+                if (episodes[s].list.isEmpty()) shows.join(intArrayOf(s))
+                episodes[s].join(new.copyOfRange(a, b)); a = b
+            }
+            if (!start) return
+            val smallest = shows.list.map { s ->
+                val draws = episodes[s].list.map { draw(t.item(it).id, seed) }
+                episodes[s].at = draws.indices.minBy { draws[it] }
+                draws[episodes[s].at]
+            }
+            shows.at = smallest.indices.minBy { smallest[it] }
+        }
+    }
+
+    /** One day of the tape from `s`, which moves on to where it stops: the slots it airs (the program, then any packed
+     *  parts). An item longer than the day is passed over, the same thing twice running too when anything else fits, and
+     *  the first one that doesn't fit what is left of the day opens the next. */
+    internal fun walk(t: Tape, s: TapeState, day: Int, collect: Boolean): MutableList<List<Int>> {
+        var used = 0; val plan = mutableListOf<List<Int>>(); val slot = ArrayList<Int>()
+        val fit = s.fit(day)
+        if (fit == 0) { val i = s.next; s.pass(); s.last = t.keyID[i]; return mutableListOf(listOf(i)) }   // longer than the whole day: airs cut
         while (true) {
-            val i = t.at(p)
-            if (t.len[i] > day) { p += 1; continue }
-            if (fit >= 2 && t.keyID[i] == last) { p += 1; continue }
-            if (used + t.len[i] > day) break
-            val slot = mutableListOf(p); p += 1; used += t.len[i]; last = t.keyID[i]
-            if (t.short[i] && t.items.size > 1) {
+            val i = s.next
+            if (t.len[i] > day) { s.pass(); continue }
+            if (fit >= 2 && t.keyID[i] == s.last) { s.pass(); continue }
+            if (used + t.len[i] > day) return plan
+            slot.clear(); slot.add(i)   // (one list for the year's walk)
+            s.pass(); used += t.len[i]; s.last = t.keyID[i]
+            if (t.short[i]) {
                 var room = t.len[i] - t.part[i]
                 while (true) {
-                    val j = t.at(p)
-                    // Already in this slot: an item comes round every (shows × its show's items) positions, and a slot's are consecutive.
-                    if (t.part[j] > room || t.keyID[j] == last || slot.size >= t.shows.size * t.shows[t.showOf[j]].size) break
-                    slot.add(p); room -= t.part[j]; last = t.keyID[j]; p += 1
+                    val j = s.next
+                    if (t.part[j] > room || t.keyID[j] == s.last || j in slot) break
+                    slot.add(j); s.pass(); room -= t.part[j]; s.last = t.keyID[j]
                 }
             }
-            if (collect) plan.add(slot)
+            if (collect) plan.add(slot.toList())
         }
-        return plan to TapeState(p, last)
     }
 
-    /** The year so far: January 1 starts at `p0`, and every day since walks on from the one before.
-     *  ponytail: the chain re-walks the year on every lineup-day call; memoize the furthest (day, p, last) per channel if
+    /** The tape as the day begins: every day of the year before it (`lengths`) walks on from the one before, each with the
+     *  items that counted on it.
+     *  ponytail: the chain re-walks the year on every lineup-day call; memoize the furthest (day, state) per channel if
      *  an Order press stalls. */
-    internal fun stateAt(t: Tape, lengths: List<Int>, fits: Map<Int, Int>): TapeState {
-        var s = TapeState(t.p0, -1)
-        for (l in lengths) s = walk(t, s, l, fits.getValue(l), collect = false).second
+    internal fun stateAt(t: Tape, year: Int, lengths: List<Int>): TapeState {
+        var day = t.yearStart; val s = TapeState(t, year)
+        for (l in lengths) {
+            s.join(t, day)
+            day += l
+            if (t.sameDay || s.count < few) s.join(t, day)
+            if (s.count > 0) walk(t, s, l, collect = false)
+        }
+        s.join(t, day); s.join(t, Long.MAX_VALUE)   // the day itself: the tape holds only what counts on it (`there`)
         return s
     }
 
@@ -712,44 +842,45 @@ object GuideGenerator {
     /** Tiles the day from the tape at `state` (the Swift `tileRun`): a turns channel (`swaps`) whose next episode is on
      *  another channel airs another show's next episode from the same round instead; what the tape can't fit before
      *  midnight is an encore of the longest program aired earlier that day, else the last slot runs on. */
-    internal fun tileRun(t: Tape, start: Instant, end: Instant, state: TapeState, fits: Map<Int, Int>, busy: Busy, swaps: Boolean, jan1: Int?): List<Slot> {
+    internal fun tileRun(t: Tape, start: Instant, end: Instant, state: TapeState, year: Int, busy: Busy, swaps: Boolean, jan1: Int?): List<Slot> {
         val s0 = epoch(start); val e0 = epoch(end)
-        val w = walk(t, state, (e0 - s0).toInt(), fits.getValue((e0 - s0).toInt()), collect = true)
-        val plan = w.first.toMutableList()
-        // What opens tomorrow: the next position. On December 31 (`jan1`: January 1's length) it is what January 1's walk
-        // places first, from the new year's `p0` with nothing aired before it; when tonight's plan ends with that too,
-        // that part goes. In a packed half hour the part before it keeps the rest of the half hour; a program's gap is
-        // filled below with an encore or by the slot before running on (neither repeats it). Not on a day of one entry,
-        // and a turns channel's January 1 can swap in another first episode (below).
-        var opener = t.keyID[t.at(w.second.p)]
+        val yesterday = state.last; val fit = state.fit((e0 - s0).toInt())
+        val plan = walk(t, state, (e0 - s0).toInt(), collect = true)
+        // What opens tomorrow: the next one, or a title added today, which did not air. On December 31 (`jan1`: January
+        // 1's length) it is what January 1's walk places first, from the new year's start with nothing aired before it;
+        // when tonight's plan ends with that too, that part goes. In a packed half hour the part before it keeps the rest
+        // of the half hour; a program's gap is filled below with an encore or by the slot before running on (neither
+        // repeats it). Not on a day of one entry, and a turns channel's January 1 can swap in another first episode (below).
+        var opener = t.keyID[state.next]
         if (jan1 != null) {
-            opener = t.keyID[t.at(walk(t, TapeState(t.nextP0, -1), jan1, t.fit(jan1), collect = true).first[0][0])]
-            if (plan.size > 1 && fits.getValue((e0 - s0).toInt()) >= 2 && t.keyID[t.at(plan.last().last())] == opener) {
+            val newYear = TapeState(t, year + 1); newYear.join(t, Long.MAX_VALUE)
+            opener = t.keyID[walk(t, newYear, jan1, collect = true)[0][0]]
+            if (plan.size > 1 && fit >= 2 && t.keyID[plan.last().last()] == opener) {
                 if (plan.last().size > 1) plan[plan.size - 1] = plan.last().dropLast(1) else plan.removeAt(plan.size - 1)
             }
         }
-        fun key(i: Int) = repeatKey(t.items[i])
+        fun key(i: Int) = repeatKey(t.item(i))
         var cursor = s0; var prev = -1; var idx = 0
         val slots = mutableListOf<Slot>(); val whole = mutableListOf<Int>()
         while (idx < plan.size) {
-            var first = t.at(plan[idx][0])
+            var first = plan[idx][0]
             // ponytail: a packed half hour never swaps, so two turns cartoon channels sharing a short can overlap for a
             // few minutes. Upgrade: swap whole packs.
-            if (swaps && plan[idx].size == 1 && busy.conflicts(key(first), Busy.airs(t.items[first], cursor))) {
+            if (swaps && plan[idx].size == 1 && busy.conflicts(key(first), Busy.airs(t.item(first), cursor))) {
                 val seen = HashSet<Int>()   // shows with an entry between idx and u
                 for (u in idx + 1 until plan.size) {
-                    val showsU = plan[u].map { t.showOf[t.at(it)] }.toSet()
+                    val showsU = plan[u].map { t.showOf[it] }.toSet()
                     if (t.showOf[first] in showsU) break   // never past its own show's next episode
-                    val cand = t.at(plan[u][0])
+                    val cand = plan[u][0]
                     if (plan[u].size == 1 && t.showOf[cand] !in seen && t.keyID[cand] != t.keyID[first] &&
-                        !busy.conflicts(key(cand), Busy.airs(t.items[cand], cursor))) {
+                        !busy.conflicts(key(cand), Busy.airs(t.item(cand), cursor))) {
                         val q = plan.toMutableList(); q[idx] = plan[u]; q[u] = plan[idx]
                         // Each moved entry against what airs before it: the entry before, or for the day's first what
-                        // the tape placed last yesterday (`state.last`, nothing on January 1). Yesterday's own swaps and
+                        // the tape placed last yesterday (nothing on January 1). Yesterday's own swaps and
                         // encore aside: when it ended in one, this can pass a swap that repeats it across midnight, or
                         // refuse a good one, which can leave the blocked episode on two channels.
                         val repeats = listOf(idx, idx + 1, u, u + 1).any { x ->
-                            x < q.size && t.keyID[t.at(q[x][0])] == (if (x == 0) state.last else t.keyID[t.at(q[x - 1].last())])
+                            x < q.size && t.keyID[q[x][0]] == (if (x == 0) yesterday else t.keyID[q[x - 1].last()])
                         }
                         if (!repeats && !(u == plan.size - 1 && t.keyID[first] == opener)) { plan.clear(); plan.addAll(q); first = cand; break }
                     }
@@ -757,22 +888,22 @@ object GuideGenerator {
                 }
             }
             val slotEnd = minOf(cursor + t.len[first], e0)
-            val parts = plan[idx].map { t.at(it) }
+            val parts = plan[idx]
             if (parts.size == 1 && slotEnd - cursor == t.len[first].toLong()) whole.add(first)
             for ((m, i) in parts.withIndex()) {
                 val partEnd = if (m == parts.size - 1) slotEnd else cursor + t.part[i]
-                slots.add(Slot(t.items[i], Instant.ofEpochSecond(cursor), Instant.ofEpochSecond(partEnd))); cursor = partEnd
+                slots.add(Slot(t.item(i), Instant.ofEpochSecond(cursor), Instant.ofEpochSecond(partEnd))); cursor = partEnd
             }
             prev = t.keyID[parts.last()]; idx += 1
         }
         if (cursor < e0) {   // the time the next one didn't fit
             var encore: Int? = null
             for (i in whole) {
-                if (t.len[i] <= e0 - cursor && t.keyID[i] != prev && t.keyID[i] != opener && !busy.conflicts(key(i), Busy.airs(t.items[i], cursor))) {
+                if (t.len[i] <= e0 - cursor && t.keyID[i] != prev && t.keyID[i] != opener && !busy.conflicts(key(i), Busy.airs(t.item(i), cursor))) {
                     if (encore == null || t.len[i] > t.len[encore]) encore = i   // the longest, the earliest on ties
                 }
             }
-            if (encore != null) slots.add(Slot(t.items[encore], Instant.ofEpochSecond(cursor), end))   // its leftover is its break
+            if (encore != null) slots.add(Slot(t.item(encore), Instant.ofEpochSecond(cursor), end))   // its leftover is its break
             else { val l = slots.removeAt(slots.size - 1); slots.add(Slot(l.item, l.start, end)) }
         }
         return slots
@@ -807,14 +938,17 @@ object GuideGenerator {
     internal fun repeatKey(item: MediaItem): String =
         if (item.kind == MediaItem.Kind.movie) "film:${item.title}|${item.year ?: 0}" else "item:${item.id}"
 
-    /** The day's play order, seeded by channel and date. The holiday channel's is the day's holiday's films only. */
+    /** The day's play order: every item has its `draw` for the channel and the date. Shuffle goes by it, so an item more or
+     *  less moves only what airs after it; the others keep their order and start at the smallest. The holiday channel's is
+     *  the day's holiday's films only. */
     internal fun pool(channel: Channel, day: ZonedDateTime): List<MediaItem> {
-        val rng = SeededGenerator(seed = channel.id + String.format(Locale.ROOT, "|%04d-%02d-%02d", day.year, day.monthValue, day.dayOfMonth))
+        val seed = StableHash.fnv1a(channel.id + String.format(Locale.ROOT, "|%04d-%02d-%02d|", day.year, day.monthValue, day.dayOfMonth))
         val items = if (RuleChip.holiday in channel.definition.rule) Holiday.pick(channel.items, on = day.toInstant(), calendar = day.zone).films else channel.items
+        val draws = LongArray(items.size) { (draw(items[it].id, seed) shl 23) or it.toLong() }
         return when (channel.order) {
-            PlayOrder.shuffle -> items.shuffled(using = rng)
+            PlayOrder.shuffle -> { draws.sort(); draws.map { items[index(it)] } }
             PlayOrder.inOrder, PlayOrder.newestFirst -> {
-                val r = (rng.next() % items.size.toULong()).toInt()
+                val r = index(draws.min())
                 items.subList(r, items.size) + items.subList(0, r)
             }
         }
@@ -1047,13 +1181,16 @@ enum class Holiday(val rawValue: String) {
             return t == w || t.startsWith("$w (")
         }
 
+        /** Whether some holiday has `from` of `films`: what it takes for a holiday channel. */
+        internal fun airs(films: List<MediaItem>, from: Int = minFilms): Boolean = entries.any { h -> films.count(h::has) >= from }
+
         /** Groundhog Day's own film, any cut of it. */
         internal fun isGroundhogDay(item: MediaItem): Boolean = item.kind == MediaItem.Kind.movie && titled(item, "groundhog day")
 
         /**
          * What the holiday channel airs on the day of `on` in `calendar`, and its holiday's name: on February 2 the film
          * Groundhog Day if `films` has it, else the nearest holiday's films. All of `films` if no holiday has `minFilms`
-         * (then there is no channel).
+         * (then there is no channel, or not before today).
          */
         internal fun pick(films: List<MediaItem>, on: Instant, calendar: ZoneId): Pick {
             val c = on.atZone(calendar)

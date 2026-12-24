@@ -158,6 +158,30 @@ class ParityTest {
         }
     }
 
+    /** Titles that come through the year and on the day itself: a marathon whose channel becomes shows taking turns, one that
+     *  gets an episode a week, a show and films that begin in the year, and the channels that air a title the day it comes. */
+    @Test fun testArrivals() {
+        val x = f.getJSONObject("arrivals")
+        val items = x.getJSONArray("items").objects().map {
+            val show = it.stringOrNull("seriesID")
+            MediaItem(id = it.getString("id"), kind = if (show == null) MediaItem.Kind.movie else MediaItem.Kind.episode, title = it.getString("title"), seriesTitle = show, seriesID = show,
+                      season = show?.let { 1 }, episode = it.intOrNull("episode"), year = it.intOrNull("year"), genres = listOf("G"), runtime = it.getDouble("runtime"),
+                      addedAt = it.doubleOrNull("addedAt")?.let(::instantOf))
+        }
+        val defs = listOf(
+            Triple("series:K", listOf(RuleChip.series(id = "K", title = "K")), PlayOrder.inOrder), Triple("series:L", listOf(RuleChip.series(id = "L", title = "L")), PlayOrder.inOrder),
+            Triple("genre:G:tv", listOf(RuleChip.genre("G"), RuleChip.tv), PlayOrder.shuffle), Triple("genre:G:movies", listOf(RuleChip.genre("G"), RuleChip.movies), PlayOrder.shuffle),
+            Triple("newest", listOf(RuleChip.movies), PlayOrder.newestFirst), Triple("custom:all", listOf(RuleChip.genre("G")), PlayOrder.shuffle),
+            Triple("custom:new", listOf(RuleChip.addedWithin(days = 60)), PlayOrder.shuffle), Triple("playlist:p", listOf(RuleChip.playlist(id = "p", title = "P")), PlayOrder.inOrder),
+        ).mapIndexed { n, (id, rule, order) -> ChannelDefinition(id = id, number = n + 2, name = id, tag = "", rule = rule, order = order, isCustom = id.startsWith("custom:")) }
+        val chans = ChannelBuilder.channels(defs, items, now = ZonedDateTime.of(2026, 12, 23, 20, 0, 0, 0, zone).toInstant(), lists = mapOf("p" to listOf("g1", "K1", "g9", "M1", "L2", "K13")))
+        assertEquals(8, chans.size)
+        for (wd in x.getJSONArray("days").objects()) {
+            val day = instantOf(wd.getDouble("day")); val got = GuideGenerator.schedule(chans, day, zone); val want = wd.getJSONObject("channels")
+            for (ch in chans) assertEquals("${ch.id} $day", want.getString(ch.id), got.getValue(ch.id).joinToString(" ") { "${it.item.id}@${it.start.secondsSince(day).toLong()}" })
+        }
+    }
+
     /** One program on one channel at a time: the order channels give way in, their slots, and no overlap in the rows.
      *  The lineup ends with the turns channel behind a marathon of nine episodes of its show B (B1 and B2 shared). */
     @Test fun testExclusive() {

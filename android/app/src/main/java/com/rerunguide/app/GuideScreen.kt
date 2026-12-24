@@ -194,6 +194,7 @@ fun GuideScreen() {
 private fun GuideContent(now: Instant) {
     val model = LocalModel.current
     val sw = LocalStageWidth.current
+    LaunchedEffect(now) { model.dayTurned(now) }
     // One 0.8 s ease drives the panel crossfade and the grid's dim; read in layers, so only they redraw while it runs.
     val attract = animateFloatAsState(if (model.attracting) 1f else 0f, tween(800, easing = EaseInOut), label = "attract")
     val showInfo by remember { derivedStateOf { attract.value < 1f } }

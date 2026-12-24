@@ -43,7 +43,7 @@ interface MediaServer {
     suspend fun libraryItems(sections: List<LibrarySection>?): List<MediaItem>
     /**
      * The newest items in `sections` (null = every library) by date added: at most `limit` movies and `limit` episodes per
-     * library, cheap enough to ask every time the app opens. Feeds the "what's new" channels between full loads.
+     * library, cheap enough to ask every time the app opens. Feeds the channels between full loads.
      */
     suspend fun recentlyAdded(sections: List<LibrarySection>?, limit: Int): List<MediaItem> = emptyList()
     /**

@@ -59,7 +59,8 @@ data class MediaItem(
     val actors: List<String> = emptyList(),
     /** Which `LibrarySection` it came from, when known. */
     val libraryID: String? = null,
-    /** When the server added it to the library (Plex addedAt, Emby/Jellyfin DateCreated). Drives "Just Added". */
+    /** When the server added it to the library (Plex addedAt, Emby/Jellyfin DateCreated). Drives "Just Added", and the
+     *  day it joins its channels (`GuideGenerator.schedule`). */
     val addedAt: Instant? = null,
     /**
      * The signed-in user has watched it, as the server says (Plex viewCount, Emby/Jellyfin UserData.Played). Drives
@@ -564,8 +565,9 @@ data class PlaybackSource(
 
 /** Process-independent hashing. Never feed a per-process `hashCode()` into anything deterministic. */
 object StableHash {
-    fun fnv1a(s: String): ULong {
-        var h: ULong = 0xcbf29ce484222325uL
+    /** `from`: the hash so far of what comes before `s`. */
+    fun fnv1a(s: String, from: ULong = 0xcbf29ce484222325uL): ULong {
+        var h = from
         for (b in s.toByteArray(Charsets.UTF_8)) { h = h xor b.toUByte().toULong(); h *= 0x100000001b3uL }
         return h
     }

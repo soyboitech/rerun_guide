@@ -1,5 +1,7 @@
 package com.rerunguide.core
 
+import java.time.Instant
+
 /**
  * The same film or episode in two of the user's libraries ("Movies" and "4K Movies", a kids' library) comes back from
  * the server as two items, and would count and air twice. The library keeps one of each: the first in library order
@@ -29,8 +31,10 @@ object Duplicates {
     fun lastResort(sections: List<LibrarySection>): Set<String> =
         sections.filter { s -> s.title.lowercase().let { t -> listOf("4k", "uhd", "2160").any { it in t } } }.map { it.id }.toSet()
 
-    /** `items` with each film and episode once, in their order, but copies from `lastResort` libraries behind the rest. */
-    fun merge(items: List<MediaItem>, lastResort: Set<String> = emptySet()): List<MediaItem> {
+    /** `items` with each film and episode once, in their order, but copies from `lastResort` libraries behind the rest.
+     *  A date more than a day after `now` comes from a wrong clock and is dropped: a title joins its channels the day after
+     *  its date (`GuideGenerator.schedule`), so this one would stay off the air until then. With none it counts as old. */
+    fun merge(items: List<MediaItem>, lastResort: Set<String> = emptySet(), now: Instant = Instant.now()): List<MediaItem> {
         val ordered = if (lastResort.isEmpty()) items
             else items.partition { (it.libraryID ?: "") !in lastResort }.let { (rest, last) -> rest + last }
         val out = ArrayList<MediaItem>(ordered.size); val at = HashMap<String, Int>(); val ids = HashSet<String>()
@@ -53,6 +57,8 @@ object Duplicates {
                 if ((seen[ra] ?: 0) < (seen[rb] ?: 0)) show[rb] = ra else show[ra] = rb
             }
         }
+        val ahead = now.plusSeconds(86_400)
+        out.replaceAll { if (it.addedAt != null && it.addedAt > ahead) it.copy(addedAt = null) else it }
         if (show.isEmpty()) return out
         return out.map { m ->
             val s = m.seriesID ?: return@map m

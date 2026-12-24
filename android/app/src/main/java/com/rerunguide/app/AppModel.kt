@@ -294,8 +294,8 @@ data class Playback(
     val offset: Double = 0.0,                  // seconds into the program at `startedAt`
     val startedAt: Instant = Instant.now(),
     val paused: Boolean = false,
-    /** The slot that was on when we tuned, kept until it ends so a library refresh (which reshuffles lineups) can't
-     *  swap the program under the viewer. null = derive from the schedule. */
+    /** The slot that was on when we tuned, kept until it ends so a library refresh (which can move today's schedule: a
+     *  title is gone, or came before today) can't swap the program under the viewer. null = derive from the schedule. */
     val slot: Slot? = null,
     /** Per-program track override from the banner picker (or the subtitle fallback), for `itemID` only; null or another
      *  item = resolve from Settings. Kept by a re-tune to the same program (Start over, Back to live); any other tune drops it. */
@@ -396,9 +396,9 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     var listAsk = 0
     var listAsking = false
     private var libraryGen = 0
-    /** Items the open-the-app check (`checkRecentlyAdded`) found since the last full load. Only the "what's new" channels
-     *  (`ChannelBuilder.isFresh`) and the list channels, whose rows name what they air, see them; the next full load folds
-     *  them into `library`. */
+    /** Items the open-the-app check (`checkRecentlyAdded`) found since the last full load, which folds them into `library`.
+     *  The channels have them at once: one that shows what's new airs a title the day it is added, the others from the next
+     *  (`GuideGenerator.schedule`). */
     var freshItems: List<MediaItem> = emptyList()
         set(v) { field = v; searchIndex = null }
     private var checkingRecent = false
@@ -406,6 +406,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  4K copy merged away would otherwise look new on every open), but an item the server matched since may be a copy. */
     private var lastRecent = emptyList<String>()
     private var rebuildGen = 0
+    /** The day `channels` were made for (`dayTurned`). */
+    private var lineupDay: Instant? = null
     /** When the app last went looking for a Plex server that stopped answering (at most once a minute). */
     private var lastPlexRecovery: Instant? = null
     /** The network last reported ("" offline, null before the first report, which is the one the app started on). */
@@ -623,6 +625,9 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         /** The first of them: the subtitle language unless the Settings name one. */
         val deviceLanguage: String get() = deviceLanguages[0]
 
+        private fun startOfDay(i: Instant): Instant =
+            i.atZone(ZoneId.systemDefault()).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant()
+
         /** The library with each film and episode once (`Duplicates`); off the main thread, as `resolveChannels`. */
         suspend fun merged(items: List<MediaItem>, lastResort: Set<String> = emptySet()): List<MediaItem> =
             withContext(Dispatchers.Default) { Duplicates.merge(items, lastResort) }
@@ -646,11 +651,12 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
                 tuneMode = e.tuneMode ?: scr.definition.tuneMode))
         }
 
-        /** The lineup (which automatic channels exist, and their numbers) comes from `library` and the server's lists, both
-         *  read with a full load, so newly found items never renumber it; `fresh` only adds to the "what's new" channels. */
+        /** The lineup (which automatic channels exist, and their numbers) comes from `library`, the server's lists and what
+         *  of `fresh` was there when the day began, so an item found on the day it is added never renumbers it. */
         fun resolve(library: List<MediaItem>, fresh: List<MediaItem>, edits: Map<String, ChannelEdit>, custom: List<ChannelDefinition>,
                     lists: Map<String, List<String>> = emptyMap(), autoLists: List<RuleChip> = emptyList()): Resolved {
-            val auto = ChannelBuilder.automaticChannels(library, lists = autoLists)
+            val today = startOfDay(Instant.now()); val early = fresh.filter { it.addedAt == null || it.addedAt!! < today }
+            val auto = ChannelBuilder.automaticChannels(library + early, lists = autoLists)
             val edited = auto.map { d ->
                 val e = edits[d.id] ?: return@map d
                 d.copy(
@@ -661,7 +667,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             // A new title can renumber most of the automatic lineup, onto a number the viewer gave to another channel.
             val defs = ChannelBuilder.numberedOnce(edited, taken = custom.map { it.number }.toSet() + scrambled(edits[Channel.scrambledID]).number,
                 kept = edits.filterValues { it.number != null }.keys)
-            val resolved = ChannelBuilder.channels(defs + custom, library, fresh, lists = lists).toMutableList()
+            val resolved = ChannelBuilder.channels(defs + custom, library + fresh, lists = lists).toMutableList()
             if (library.isNotEmpty()) resolved.add(scrambled(edits[Channel.scrambledID]))   // channel 99 rides along with any real lineup
             // What a reset goes back to: the number it airs under, unless the viewer set one.
             return Resolved(auto.zip(defs) { a, d -> if (edits[a.id]?.number == null) a.copy(number = d.number) else a }, resolved.sortedWith(byNumber))
@@ -828,9 +834,6 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         return ChannelSlot(ch, slot)
     }
     fun key(channel: Channel, slot: Slot) = ProgramKey(channel.id, slot.start)
-
-    private fun startOfDay(i: Instant): Instant =
-        i.atZone(ZoneId.systemDefault()).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant()
 
     // MARK: Timers / toast
 
@@ -1090,12 +1093,26 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
      *  thread: a library refresh evaluates every rule chip against thousands of items. */
     suspend fun rebuildChannelsAsync() {
         rebuildGen += 1; val gen = rebuildGen   // a newer rebuild (a full load landing mid-way) must not be overwritten
+        val day = startOfDay(Instant.now())
         var r = resolveChannels(library, freshItems, persisted.channelEdits, persisted.customChannels, lists, autoLists.orEmpty())
         if (gen != rebuildGen) return
         if (migrateGenreIDs(r)) r = resolveChannels(library, freshItems, persisted.channelEdits, persisted.customChannels, lists, autoLists.orEmpty())
         if (gen != rebuildGen) return
-        autoDefinitions = r.auto; channels = r.channels
+        // A channel that leaves the lineup takes its program along (`watchInfo`): while it is watched the old lineup
+        // stays, and the guide makes the new one (`dayTurned`).
+        val on = if (screen == Screen.watch) playback?.channelID else null
+        if (on != null && channel(on) != null && r.channels.none { it.id == on }) { lineupDay = Instant.EPOCH; return }
+        autoDefinitions = r.auto; channels = r.channels; lineupDay = day
         if (screen == Screen.guide) holdForLaunch()   // the lineup came in under the guide's loader
+    }
+
+    /** The guide's clock: the lineup is made for a day (`ChannelBuilder.automaticChannels`), so it is made again once that
+     *  is over. While a program is on it waits for the guide, as `rebuildChannelsAsync` does. */
+    fun dayTurned(now: Instant) {
+        val day = lineupDay ?: return
+        if (day == startOfDay(now)) return
+        lineupDay = null
+        scope.launch { rebuildChannelsAsync() }
     }
 
     /** Carry hidden flags and edits across a genre shelf's split into films + TV or merge back (GenreIDMigration).
@@ -1119,7 +1136,7 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
 
     /** Replace (or insert) one channel from its definition: one library filter instead of one per definition. */
     private fun splice(d: ChannelDefinition) {
-        val one = if (d.id == Channel.scrambledID) listOf(scrambled(persisted.channelEdits[d.id])) else ChannelBuilder.channels(listOf(d), library, freshItems, lists = lists)
+        val one = if (d.id == Channel.scrambledID) listOf(scrambled(persisted.channelEdits[d.id])) else ChannelBuilder.channels(listOf(d), library + freshItems, lists = lists)
         channels = (channels.filter { it.id != d.id } + one).sortedWith(byNumber)
     }
 
@@ -1366,9 +1383,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
         if (library.isEmpty()) {
             val cached = LibraryCache.load(link)
             if (cached != null) {
-                val merged = merged(cached)   // a cache written before copies were merged
                 if (gen != libraryGen) return
-                library = merged; rebuildChannelsAsync(); applyTuneOverride()
+                library = cached; rebuildChannelsAsync(); applyTuneOverride()
                 if (gen != libraryGen) return
             }
         }
@@ -1458,8 +1474,8 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
     }
 
     /** Opening the app (launch, or back from the Home screen): ask the server for what's been added since the last full
-     *  load, so Just Added, New Releases and New This Season are current. Every other channel keeps today's lineup until
-     *  the next full load. Best effort and silent: on any error the guide keeps what it has. */
+     *  load, so Just Added, New Releases and New This Season are current, and the other channels have it from tomorrow.
+     *  Best effort and silent: on any error the guide keeps what it has. */
     suspend fun checkRecentlyAdded() {
         val server = server ?: return
         if (library.isEmpty() || libraryLoading || checkingRecent) return
@@ -1476,13 +1492,14 @@ class AppModel(context: Context, launchArgs: Bundle? = null) {
             val chosen = persisted.selectedLibraryIDs?.let { ids -> librarySections.filter { ids.contains(it.id) } }
             // ponytail: the newest 50 movies and 50 episodes per library; a bigger import waits for the next full load.
             val recent = server.recentlyAdded(chosen, limit = 50)
+            val found = recent + freshItems   // the finds so far too: a big import pushes them out of the newest 50
             val seen = recent.map { "${it.id}|${Duplicates.key(it) ?: ""}" }
             if (gen != libraryGen || libraryLoading || seen == lastRecent) return
             val known = library.mapTo(HashSet()) { it.id }
             var fresh = emptyList<MediaItem>()
-            if (recent.any { it.id !in known }) {   // else nothing is new: no merge (it's the whole library)
+            if (found.any { it.id !in known }) {   // else nothing is new: no merge (it's the whole library)
                 // The library first: a copy of a film here isn't new. Among the new, a 4K copy only if there's no other.
-                fresh = merged(library + Duplicates.merge(recent, Duplicates.lastResort(librarySections))).filter { it.id !in known }
+                fresh = merged(library + Duplicates.merge(found, Duplicates.lastResort(librarySections))).filter { it.id !in known }
             }
             if (gen != libraryGen || libraryLoading) return
             lastRecent = seen
