@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
         // every Back is the app's (Back on the drifting guide opens Options, like the edge swipe).
         // Portrait's Lineup is the top of a phone app (no Options menu to open), so Back there leaves, as on TV.
         remote = RemoteCapture(isActive = { model.editingField == null }, passBack = { (Platform.isTV || model.portrait) && model.backExitsApp }, onCommand = { model.press(it) },
+            selectHold = { model.selectHold },
             // A break counts as paused for the separate Play and Pause keys: Play there is "watch it again", and Pause has
             // nothing to hold (sent on as the one Play/Pause key, it started the program over). So does the stand-by card,
             // where Play is "Try again".

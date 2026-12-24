@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import android.os.Build
 import android.provider.Settings
 import android.view.TextureView
@@ -83,6 +84,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -93,6 +95,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.offset
@@ -165,8 +169,9 @@ fun GuideScreen() {
             else if (model.noFavorites) {
                 Column(Modifier.size(sw.dp, 1080.dp), Arrangement.spacedBy(18.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                     Txt("No favorites yet", t.body(32), t.dim)
-                    Para("Open any program’s info and choose Add to favorites. " + if (Platform.isTV) "Press Left for Options › Guide to see every channel." else "Open Options › Guide to see every channel.",
-                        t.body(26).copy(textAlign = TextAlign.Center, color = t.dim), Modifier.widthIn(max = 1200.dp))
+                    Para((if (Platform.isTV) "Hold the center button on" else "Press and hold") + " a program and choose Add to favorites, or turn on Favorite under Options › Channels.\n" +
+                        if (Platform.isTV) "Press Left for Options › Guide to see every channel." else "Open Options › Guide to see every channel.",
+                        t.body(26).copy(textAlign = TextAlign.Center, color = t.dim), Modifier.widthIn(max = 1400.dp))
                 }
             }
             else {
@@ -855,19 +860,33 @@ private fun Glyph(name: String, s: Float, color: Color) {
     }
 }
 
-/** The favorite mark: a filled five-point star in accent (no icon library here). */
+/** The favorite mark: a filled five-point star in accent, or `color` on a focused row (no icon library here). */
 @Composable
-internal fun Star(size: Float) {
-    val c = LocalTheme.current.accent
+internal fun Star(size: Float, color: Color = LocalTheme.current.accent) {
     Canvas(Modifier.size(size.dp)) {
         val w = this.size.width; val h = this.size.height
         drawPath(Path().apply {
             STAR.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x * w, y * h) else lineTo(x * w, y * h) }
             close()
-        }, c)
+        }, color)
     }
 }
 private val STAR = listOf(.5f to 0f, .618f to .338f, .976f to .345f, .69f to .562f, .794f to .905f, .5f to .7f, .206f to .905f, .31f to .562f, .024f to .345f, .382f to .338f)
+
+/** A channel's name (`maxLines` 2) over its tag; a name too long for one line gets two, and the tag goes. The guide's channel
+ *  column (Late Show) and the Channels list. It measures when its row is laid out, never as the guide drifts (only the
+ *  rows' layer moves). */
+@Composable
+internal fun NameOverTag(modifier: Modifier = Modifier, name: @Composable () -> Unit, tag: @Composable () -> Unit) =
+    Layout({ name(); tag() }, modifier) { (nm, tm), c ->
+        val loose = c.copy(minWidth = 0, minHeight = 0)
+        val n = nm.measure(loose)
+        val g = if (nm.maxIntrinsicWidth(Constraints.Infinity) <= c.maxWidth) tm.measure(loose) else null
+        val y = n.height + 2.dp.roundToPx()
+        layout(c.constrainWidth(max(n.width, g?.width ?: 0)), c.constrainHeight(if (g == null) n.height else y + g.height)) {
+            n.place(0, 0); g?.place(0, y)
+        }
+    }
 
 /** The number pill, name and tag of a channel: the info panel's channel line, reused by the attract panel. */
 @Composable
@@ -1089,7 +1108,8 @@ private fun GuideRow(ch: Channel, row: Int, ws: Instant, now: Instant, gf: Progr
                 val k = ProgramKey(ch.id, s.start)
                 val focused = gf == k
                 GuideCell(s, l, r, (s.start < ws), (s.end > we), now, focused, cut,
-                    Modifier.zIndex(if (focused) 3f else 1f).at(left + inset, 0, max(0f, cw - shrink), cellH).onTouch { model.tapGuide(row, k) })
+                    Modifier.zIndex(if (focused) 3f else 1f).at(left + inset, 0, max(0f, cw - shrink), cellH)
+                        .onTouch(hold = { model.tapGuide(row, k, info = true) }) { model.tapGuide(row, k) })
             }
         }
     }
@@ -1099,25 +1119,22 @@ private fun GuideRow(ch: Channel, row: Int, ws: Instant, now: Instant, gf: Progr
 private fun ChannelCell(ch: Channel, modifier: Modifier) {
     val t = LocalTheme.current
     val fav = LocalModel.current.isFavorite(ch.id)
+    val spoken = Modifier.semantics { if (fav) contentDescription = "${ch.name}, favorite" }
     if (t.mm) {
         Row(modifier.background(t.panel).padding(horizontal = 20.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
             Column(Modifier.widthIn(min = 60.dp), Arrangement.spacedBy(2.dp), Alignment.End) {
                 Txt(ch.number.toString(), t.body(46, FontWeight.ExtraBold).copy(textAlign = TextAlign.End), t.accent)
                 if (fav) Star(16f)
             }
-            Txt(ch.name.uppercase(), t.heading(30, FontWeight.Bold).copy(letterSpacing = 0.05.em), t.ink, maxLines = 2)
+            Txt(ch.name.uppercase(), t.heading(30, FontWeight.Bold).copy(letterSpacing = 0.05.em), t.ink, spoken, maxLines = 2)
         }
     } else {
         Row(modifier, Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
-            Txt(ch.number.toString(), t.body(26, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End), t.accent,
-                Modifier.width(48.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Txt(ch.name, t.heading(32, FontWeight.SemiBold), t.ink, maxLines = 1)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (fav) Star(18f)
-                    Txt(ch.tag, t.body(24), t.dim, maxLines = 1)
-                }
+            Column(Modifier.width(48.dp), Arrangement.spacedBy(2.dp), Alignment.End) {
+                Txt(ch.number.toString(), t.body(26, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum"), t.accent)
+                if (fav) Star(16f)
             }
+            NameOverTag(name = { Txt(ch.name, t.heading(32, FontWeight.SemiBold), t.ink, spoken, maxLines = 2) }) { Txt(ch.tag, t.body(24), t.dim, maxLines = 1) }
         }
     }
 }

@@ -113,7 +113,7 @@ fun PortraitGuide() {
             if (model.visibleChannels.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     if (model.libraryLoading) RerunLoader(width = 160f, delay = 1.0)
-                    else if (model.noFavorites) PText("No favorites yet. Open any program and choose Add to favorites, or tap the title to switch guides.",
+                    else if (model.noFavorites) PText("No favorites yet. Press and hold a program and choose Add to favorites, or turn on Favorite under Channels. Tap the title to switch guides.",
                         t.pBody(17).copy(textAlign = TextAlign.Center), t.dim)
                     else PText(model.libraryError ?: "Nothing to schedule yet. Try Settings › Rebuild.", t.pBody(17),
                         if (model.libraryError == null) t.dim else t.accent)
@@ -169,7 +169,7 @@ fun PortraitHeader() {
 }
 
 /** Portrait lineup: a show on now becomes the selected channel (the preview switches to it) and a second tap, like a tap
- *  on the preview, watches it; any other show opens Program info. */
+ *  on the preview, watches it; any other show opens Program info, as holding any does. */
 fun AppModel.tapPortrait(k: ProgramKey) {
     closeEntry()
     val pr = program(k) ?: return
@@ -323,7 +323,8 @@ private fun PortraitGrid(gi: GuideInfo, modifier: Modifier) {
                         val v = if (dragging) vt.calculateVelocity() else androidx.compose.ui.unit.Velocity.Zero
                         s.fling = Offset(-v.x / density, -v.y / density); s.flungAt = clockNow(); s.coasts++
                     } finally {   // also a touch the system took: the drift resumes as after any other
-                        s.dragFrom = null; s.swallow = false; s.resume = clockNow() + model.settings.idleSeconds   // the cell's tap ran first
+                        s.dragFrom = null; s.swallow = false   // the cell's tap ran first
+                        if (model.overlay == null) s.resume = clockNow() + model.settings.idleSeconds   // a hold opened Program info: still until it closes
                     }
                 }
             }
@@ -353,7 +354,7 @@ private fun PortraitGrid(gi: GuideInfo, modifier: Modifier) {
                         .background(Brush.verticalGradient(listOf(t.accent, t.accent.copy(alpha = 0.12f)))).clearAndSetSemantics { })
                     if (n > 0) for (row in first until first + count) key(row) {
                         TrackRow(list[((row % n) + n) % n], gi, lo, hi, slotW, rowH, { px.value },
-                            Modifier.offset { IntOffset((-p.value.x).dp.roundToPx(), (row * rowH - p.value.y).dp.roundToPx()) }) { k ->
+                            Modifier.offset { IntOffset((-p.value.x).dp.roundToPx(), (row * rowH - p.value.y).dp.roundToPx()) }, hold = { k -> if (!s.swallow) model.openInfo(k) }) { k ->
                             if (!s.swallow) model.tapPortrait(k)
                         }
                     }
@@ -427,7 +428,7 @@ private fun ChannelCell(ch: Channel, modifier: Modifier) {
 /** One channel's programs in half hours `lo until hi` of the 3 days, at their places on the track. A row reads its
  *  programs in time order. */
 @Composable
-private fun TrackRow(ch: Channel, gi: GuideInfo, lo: Int, hi: Int, slotW: Float, rowH: Float, scrollX: () -> Float, modifier: Modifier, tap: (ProgramKey) -> Unit) {
+private fun TrackRow(ch: Channel, gi: GuideInfo, lo: Int, hi: Int, slotW: Float, rowH: Float, scrollX: () -> Float, modifier: Modifier, hold: (ProgramKey) -> Unit, tap: (ProgramKey) -> Unit) {
     val model = LocalModel.current
     val block = GuideGenerator.blockLength
     val ws = gi.ws; val we = ws.plusSeconds((block * BLOCKS).toLong())
@@ -440,7 +441,7 @@ private fun TrackRow(ch: Channel, gi: GuideInfo, lo: Int, hi: Int, slotW: Float,
             val k = ProgramKey(ch.id, s.start)
             // The cell's left edge in the view, rounded as its offset and the row's are, so a pinned title holds still.
             PortraitCell(ch, s, l, r, s.start < ws, gi.now, gi.key == k, { (x + 3).dp.roundToPx() + (-scrollX()).dp.roundToPx() },
-                Modifier.offset((x + 3).dp, 0.dp).size(max(0f, w - 6).dp, (rowH - 4).dp), tap)
+                Modifier.offset((x + 3).dp, 0.dp).size(max(0f, w - 6).dp, (rowH - 4).dp), hold, tap)
         }
     }
 }
@@ -449,7 +450,7 @@ private fun TrackRow(ch: Channel, gi: GuideInfo, lo: Int, hi: Int, slotW: Float,
  *  A cell that starts left of the view (`left`, its edge in the view in px, read while placing) keeps its title at the
  *  view's edge until the cell is too narrow to hold it. */
 @Composable
-private fun PortraitCell(ch: Channel, slot: Slot, l: Instant, r: Instant, contL: Boolean, now: Instant, focused: Boolean, left: Density.() -> Int, modifier: Modifier, tap: (ProgramKey) -> Unit) {
+private fun PortraitCell(ch: Channel, slot: Slot, l: Instant, r: Instant, contL: Boolean, now: Instant, focused: Boolean, left: Density.() -> Int, modifier: Modifier, hold: (ProgramKey) -> Unit, tap: (ProgramKey) -> Unit) {
     val model = LocalModel.current
     val t = LocalTheme.current
     val st = GuideGenerator.status(slot, now)
@@ -477,7 +478,7 @@ private fun PortraitCell(ch: Channel, slot: Slot, l: Instant, r: Instant, contL:
         .then(if (focused && !t.mm) Modifier.shadow(12.dp, shape) else Modifier)
         .clip(shape)
         .background(Brush.horizontalGradient(0f to fillColor, fill to fillColor, fill to base, 1f to base))
-        .onTouch { tap(k) }
+        .onTouch(hold = { hold(k) }) { tap(k) }
         .clearAndSetSemantics {
             contentDescription = model.portraitLabel(ch, slot, now); role = Role.Button; selected = focused
             customActions = buildList {
@@ -525,8 +526,9 @@ private fun PortraitList(gi: GuideInfo) {
         }
         items(model.visibleChannels, key = { it.id }) { ch ->
             val s = model.slotOnAir(ch, gi.now) ?: return@items
-            OnNowRow(ch, s, gi.now, Modifier.padding(horizontal = 16.dp), selected = gi.ch.id == ch.id, next = model.slotOnAir(ch, s.end)) {
-                model.tapPortrait(ProgramKey(ch.id, s.start))
+            val k = ProgramKey(ch.id, s.start)
+            OnNowRow(ch, s, gi.now, Modifier.padding(horizontal = 16.dp), selected = gi.ch.id == ch.id, next = model.slotOnAir(ch, s.end), onHold = { model.openInfo(k) }) {
+                model.tapPortrait(k)
             }
         }
         item { Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(110.dp)) }   // clear of the tab bar

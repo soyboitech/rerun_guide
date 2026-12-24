@@ -17,7 +17,7 @@ data class SettingsRow(val key: Key?, val label: String, val value: String = "",
 /** The channel editor's detail fields, in order (the prototype's F array). The Swift `name` case is `title` (Kotlin
  *  reserves `name` on enums); `ChannelField(rawValue: i)` → `ChannelField.entries.getOrNull(i)`, `rawValue` → `ordinal`. */
 @Suppress("EnumEntryName")
-enum class ChannelField { title, number, order, breaks, tune, show, delete }
+enum class ChannelField { title, number, order, breaks, tune, show, favorite, delete }
 
 /* Profiles, Settings and the Channel editor (port of the prototype's k_profiles, k_settings/setRows, k_channels/commitNum/chIdx). */
 
@@ -44,10 +44,19 @@ val AppModel.Companion.version: String
 val AppModel.Companion.profilePalette: List<String> get() = listOf("#f0a33a", "#7d97ff", "#7fd39a", "#c9a0ff", "#ff8a80")
 
 /** Actions in the row Play/Pause opens under a tile: Rename, and Delete while another profile remains. */
-val AppModel.profileActions: List<String> get() = if (persisted.profiles.size > 1) listOf("Rename", "Delete") else listOf("Rename")
+val AppModel.profileActions: List<String>
+    get() = if (persisted.profiles.size > 1) listOf("Rename", if (deleteArmed == null) "Delete" else "${Platform.verb} again to delete") else listOf("Rename")
+
+/** What deletes for good asks for a second press, as Sign out does: `id` (a channel or a profile) waits five seconds for
+ *  it. Any press, and leaving the page (`go`, `tune`), calls it off. */
+private fun AppModel.armDelete(id: String) {
+    deleteArmed = id
+    later("delete", seconds = 5.0) { deleteArmed = null }
+}
 
 fun AppModel.pressProfiles(cmd: RemoteCommand) {
-    val profiles = persisted.profiles
+    val profiles = persisted.profiles; val armed = deleteArmed
+    deleteArmed = null
     val m = profileMenu
     if (m != null) {
         when (cmd) {
@@ -55,9 +64,10 @@ fun AppModel.pressProfiles(cmd: RemoteCommand) {
                 profileMenuIndex = max(0, min(profileActions.size - 1, profileMenuIndex + (if (cmd == RemoteCommand.right) 1 else -1)))
             RemoteCommand.back -> profileMenu = null
             RemoteCommand.select -> {
-                profileMenu = null
-                if (profileMenuIndex == 0) { editingField = "profileName"; return }
+                if (profileMenuIndex == 0) { profileMenu = null; editingField = "profileName"; return }
                 val p = profiles[m]
+                if (armed != p.id) { armDelete(p.id); return }
+                profileMenu = null
                 persisted = persisted.copy(profiles = persisted.profiles.filterIndexed { i, _ -> i != m })
                 if (p.id == persisted.currentProfileID) { switchProfile(persisted.profiles[0].id); guideReset() } else save()
                 focusIndex = min(focusIndex, persisted.profiles.size)
@@ -200,7 +210,8 @@ fun AppModel.channelMove(n: Int) {
 }
 
 fun AppModel.pressChannels(cmd: RemoteCommand) {
-    val list = channels; val idx = channelIndex
+    val list = channels; val idx = channelIndex; val armed = deleteArmed
+    deleteArmed = null
     // Either column: watch the selected channel, hidden or not (it was picked by hand). Not on "New channel".
     if (cmd == RemoteCommand.play) { selectedChannel?.let { watchChannel(it) }; return }
     if (channelColumn == 0) {
@@ -235,7 +246,10 @@ fun AppModel.pressChannels(cmd: RemoteCommand) {
             it.copy(tuneMode = if (it.tuneMode == null) TuneMode.live else if (it.tuneMode == TuneMode.live) TuneMode.start else null)
         }
         ChannelField.show -> setHidden(ch.id, !isHidden(ch.id))
+        ChannelField.favorite -> setFavorite(ch.id, !isFavorite(ch.id))
         ChannelField.delete -> {
+            // Nothing to lose on an automatic channel without edits: Reset runs at once.
+            if (armed != ch.id && (ch.isCustom || (persisted.channelEdits[ch.id] ?: ChannelEdit()) != ChannelEdit())) { armDelete(ch.id); return }
             if (ch.isCustom) {
                 val next = if (idx < list.size) list[idx] else if (idx >= 2) list[idx - 2] else null
                 deleteCustomChannel(ch.id); channelColumn = 0; channelSelection = next?.id
@@ -260,7 +274,9 @@ fun AppModel.fieldText(field: ChannelField, ch: Channel): Pair<String, String> =
     ChannelField.breaks -> "Trailer breaks" to (if (ch.trailerBreaks) "On" else "Off")
     ChannelField.tune -> "When you tune in" to AppModel.tuneLabel(ch.definition.tuneMode, settings.tuneMode)
     ChannelField.show -> "Show in ${profile.name}’s guide" to (if (isHidden(ch.id)) "Off" else "On")
-    ChannelField.delete -> (if (ch.isCustom) "Delete channel" else "Reset to automatic") to ""
+    ChannelField.favorite -> "Favorite" to (if (isFavorite(ch.id)) "On" else "Off")
+    ChannelField.delete -> (if (ch.isCustom) "Delete channel" else "Reset to automatic") to
+        (if (deleteArmed == ch.id) "${Platform.verb} again to ${if (ch.isCustom) "delete" else "reset"}" else "")
     ChannelField.title -> "Name" to ch.name
 }
 

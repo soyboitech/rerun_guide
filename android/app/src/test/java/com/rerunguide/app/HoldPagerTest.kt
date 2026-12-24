@@ -2,10 +2,12 @@ package com.rerunguide.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A held Up / Down pages 500 ms after its press, then every 400 ms, never twice for one repeat, and only from the
- *  repeats of the key that armed it, until that key comes up. */
+ *  repeats of the key that armed it, until that key comes up. The center button's hold is one such page: let go before it,
+ *  it was a press. */
 class HoldPagerTest {
     private val up = 19; private val down = 20   // KeyEvent.KEYCODE_DPAD_UP / _DOWN
 
@@ -42,5 +44,19 @@ class HoldPagerTest {
         assertFalse(p.repeat(down, 3450))
         p.arm(null)                                            // any other key ends the hold
         assertFalse(p.repeat(down, 4000))
+    }
+
+    @Test fun aReleaseBeforeTheFirstPageIsAPress() {
+        val p = HoldPager(); val center = 23   // KEYCODE_DPAD_CENTER
+        p.arm(center, 1000)
+        assertFalse(p.repeat(center, 1450))                    // held, but not for long enough
+        assertFalse(p.release(down))                           // another key's release is not its own
+        assertTrue(p.release(center))
+        assertFalse(p.release(center))                         // once
+        p.arm(center, 2000)
+        assertTrue(p.repeat(center, 2500))                     // the hold: letting go after it is nothing more
+        assertFalse(p.release(center))
+        p.arm(center, 3000); p.arm(null)                       // called off by another key, or by the app losing the keys
+        assertFalse(p.release(center))
     }
 }

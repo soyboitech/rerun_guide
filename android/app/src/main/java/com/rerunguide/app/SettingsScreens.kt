@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.TextStyle
@@ -257,7 +259,7 @@ fun ChannelsScreen() {
                     key(ch.id) {
                         ChannelRow(ch.number.toString(), ch.name.ifEmpty { "Untitled" }, ch.definition.rule.joinToString(" · ") { it.label },
                             if (model.isHidden(ch.id)) "Hidden" else if (ch.isCustom) "Custom" else "Auto", rowState(i + 1), spec,
-                            Modifier.at(0, (i + 1) * 96, 760, 88).tapSelects(model) { model.channelSelection = ch.id; model.channelColumn = 0 })
+                            Modifier.at(0, (i + 1) * 96, 760, 88).tapSelects(model) { model.channelSelection = ch.id; model.channelColumn = 0 }, fav = model.isFavorite(ch.id))
                     }
                 }
             }
@@ -271,18 +273,21 @@ fun ChannelsScreen() {
 private enum class ChannelRowState { plain, selected, focused }
 
 @Composable
-private fun ChannelRow(n: String, name: String, tag: String, badge: String, state: ChannelRowState, spec: AnimationSpec<Color>, modifier: Modifier) {
+private fun ChannelRow(n: String, name: String, tag: String, badge: String, state: ChannelRowState, spec: AnimationSpec<Color>, modifier: Modifier, fav: Boolean = false) {
     val t = LocalTheme.current
     val f = state == ChannelRowState.focused
     val sc by animateColorAsState(if (f) t.focusDim else if (state == ChannelRowState.selected) t.mute else t.dim, spec, label = "rowSub")
     val bg by animateColorAsState(if (f) t.focusBg else if (state == ChannelRowState.selected) t.panel2 else t.panel, spec, label = "rowBg")
     val fg by animateColorAsState(if (f) t.focusInk else t.ink, spec, label = "rowInk")
-    val nc by animateColorAsState(if (f) t.focusInk else t.accent, spec, label = "rowNumber")
+    val nc by animateColorAsState(if (f) t.focusInk else t.accent, spec, label = "rowNumber")   // the star's too: Midnight Movie's focused row is the accent itself
     ListRow(bg, 88, 28, modifier) {
-        BasicText(n, Modifier.width(64.dp), t.body(34, FontWeight.Bold).copy(color = nc, textAlign = TextAlign.End, fontFeatureSettings = "tnum"),
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Column(Modifier.weight(1f).padding(start = 22.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BasicText(t.heading(name), Modifier.swiftHeight(t.body(32)), t.body(32, FontWeight.SemiBold).copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.width(64.dp), Arrangement.spacedBy(2.dp), Alignment.End) {
+            BasicText(n, style = t.body(34, FontWeight.Bold).copy(color = nc, fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (fav) Star(16f, nc)
+        }
+        NameOverTag(Modifier.weight(1f).padding(start = 22.dp), name = {
+            BasicText(t.heading(name), Modifier.swiftHeight(t.body(32)).semantics { if (fav) contentDescription = "$name, favorite" }, t.body(32, FontWeight.SemiBold).copy(color = fg), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }) {
             // tvOS lays out an empty Text("") 14 pt tall, not a full 32 pt line: a tagless row (a new channel with no rule
             // yet) has its title 9 pt lower than a tagged one (measured on an Apple TV screenshot).
             BasicText(tag, if (tag.isEmpty()) Modifier.height(14.dp) else Modifier.swiftHeight(t.body(24)),
@@ -318,8 +323,8 @@ private fun ChannelDetail(channel: Channel) {
     Column(Modifier.at(920, 240, 904, 784).wrapContentHeight(Alignment.Top, unbounded = true), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.height(96.dp).wrapContentHeight(unbounded = true), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             BasicText(ch.number.toString(), Modifier.alignByBaseline().swiftHeight(t.heading(96)), t.heading(96).copy(color = t.accent, fontFeatureSettings = "tnum"))
-            BasicText(t.heading(ch.name.ifEmpty { "Untitled" }), Modifier.alignByBaseline().weight(1f, fill = false),
-                t.heading(72).copy(color = t.ink, letterSpacing = t.tracking(t.headingTracking)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            PText(t.heading(ch.name.ifEmpty { "Untitled" }), t.heading(72).copy(letterSpacing = t.tracking(t.headingTracking)), t.ink,
+                Modifier.alignByBaseline().weight(1f, fill = false), minScale = 0.35f)   // to 25, the page's smallest type
         }
         // ponytail: chips never wrap; add a FlowRow if a rule ever has more than ~3 chips.
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -346,14 +351,14 @@ private fun ChannelDetail(channel: Channel) {
                 val isName = field == ChannelField.title
                 val (label, value) = model.fieldText(field, ch)
                 val strong = isName || field == ChannelField.number
-                ListRow(if (f) t.focusBg else t.panel, 72, 28,
+                ListRow(if (f) t.focusBg else t.panel, 62, 28,
                     Modifier.tapSelects(model) { model.channelColumn = 1; model.channelFieldIndex = field.ordinal }) {
                     BasicText(label, Modifier.weight(1f).swiftHeight(t.body(30)), t.body(30, FontWeight.SemiBold).copy(color = if (f) t.focusInk else t.ink))
                     // SwiftUI's HStack offers the plain value Text half the row before the maxWidth: .infinity label takes the rest:
-                    // a long value wraps (spilling past the 72-high row) instead of squeezing the label.
+                    // a long value is cut there, to the one line the row has room for, instead of squeezing the label.
                     BasicText(value, Modifier.widthIn(max = ((904 - 56) / 2).dp).padding(start = 24.dp).swiftHeight(t.body(30)), t.body(30, FontWeight.Medium)
-                        .copy(color = if (strong) (if (f) t.focusInk else t.ink) else (if (f) t.focusDim else t.dim)),
-                        overflow = TextOverflow.Visible)
+                        .copy(textAlign = TextAlign.End, color = if (strong) (if (f) t.focusInk else t.ink) else (if (f) t.focusDim else t.dim)),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -381,8 +386,8 @@ private val hourMinuteFormats = HashMap<Boolean, DateTimeFormatter>()
 // MARK: - Helpers
 
 /** SwiftUI ceils a text's height to whole points (24 pt Hanken: 31.27 → 32) where Compose rounds ascent and descent
- *  (→ 31); in stacks that shifted everything below by a point per text, and centered in a row (30 pt in a 72 row: 40 → 16
- *  above, 39 → 16.5 → 17) it sat a point low. */
+ *  (→ 31); in stacks that shifted everything below by a point per text, and centered in a row (30 pt in a 62 row: 40 → 11
+ *  above, 39 → 11.5 → 12) it sat a point low. */
 internal fun Modifier.swiftHeight(style: TextStyle) = heightIn(min = ceil(style.fontSize.value * style.lineEm()).dp)
 
 /** `Text(s).lineSpacing(n)` for a wrapping paragraph: lines `natural + n` apart, each snapped to the pixel as tvOS draws

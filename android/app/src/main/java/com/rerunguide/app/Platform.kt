@@ -4,7 +4,9 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,6 +58,14 @@ object Platform {
 fun Modifier.onTouch(action: () -> Unit): Modifier =
     if (Platform.isTV) this
     else clickable(interactionSource = null, indication = null, role = Role.Button, onClick = action)
+
+/** The same for a program in the guide: a touch (or a click) held on it runs `hold`, Program info, instead of the tap.
+ *  shortcut: on the drifting guide a hold on a cell's last few points is lost, as the cell moves out from under the finger;
+ *  stop the drift under a finger if that shows. */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.onTouch(hold: (() -> Unit)?, action: () -> Unit): Modifier =
+    if (Platform.isTV) this
+    else combinedClickable(interactionSource = null, indication = null, role = Role.Button, onLongClickLabel = "open Program info", onLongClick = hold, onClick = action)
 
 /** A tap on empty space (a scrim, the picture). Elements on top keep their own taps. */
 fun Modifier.backgroundTap(action: () -> Unit): Modifier =

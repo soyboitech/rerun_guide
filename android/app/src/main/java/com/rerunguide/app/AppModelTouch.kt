@@ -13,7 +13,7 @@ import java.time.Instant
 fun Modifier.tapSelects(model: AppModel, focus: () -> Unit = {}): Modifier = onTouch { focus(); model.press(RemoteCommand.select) }
 
 /** Up / Down from drags and the scroll wheel; never on the player, where they would flip channels. On Channels they
- *  scroll the channel list even with the editor's fields focused (seven rows that never scroll), where the remote's
+ *  scroll the channel list even with the editor's fields focused (eight rows that never scroll), where the remote's
  *  Up / Down would move between fields. */
 fun AppModel.scroll(cmd: RemoteCommand) {
     noteInput()

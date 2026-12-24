@@ -68,7 +68,7 @@ data class Profile(
     val colorHex: String,
     val theme: ThemeID,
     val hiddenChannelIDs: Set<String>,
-    /** Starred channels (Program info › Add to favorites), for the Favorites guide. */
+    /** Starred channels (Program info › Add to favorites, or Favorite in the channel's editor), for the Favorites guide. */
     val favoriteChannelIDs: Set<String> = emptySet(),
 ) {
     /** `name.prefix(1)`: the first Character (grapheme cluster, so a flag, toned or ZWJ emoji, or accent stays whole). */
@@ -578,6 +578,8 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
     // Navigation state for confirmations, return paths and cancellable loads (owned by the screen handlers that use it).
     /** Settings › Sign out needs a second press within a few seconds. */
     var signOutArmed by mutableStateOf(false)
+    /** Deleting a channel or a profile, and resetting an edited channel, need one too (`armDelete`): the id that waits for it. */
+    var deleteArmed by mutableStateOf<String?>(null)
     /** Where the Libraries screen returns to: null = first-run onboarding (welcome), .settings = re-pick from Settings. */
     var librariesOrigin by mutableStateOf<Screen?>(null)
     /** Profiles screen: index of the tile whose Rename / Delete row is open, with `profileMenuIndex` as the focused action. */
@@ -889,7 +891,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         authSerial += 1; authBusy = false                                   // a sign-in step in flight belongs to the screen being left
         if (to != Screen.libraries && to != Screen.building) librariesOrigin = null   // Settings' re-pick ends off them
         cancelTimer("banner"); closeEntry(); sleep = null   // silently: a sign-out's own toast stays
-        screen = to; overlay = null; focusIndex = 0; editingField = null; fullScreen = false
+        screen = to; overlay = null; focusIndex = 0; editingField = null; fullScreen = false; deleteArmed = null
         if (to == Screen.link) startLink()
         if (to == Screen.building) startBuild()
         if (to == Screen.address && foundServers.isEmpty()) startDiscovery()
@@ -935,8 +937,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
     }
 
     /** A page up or down (RemoteCapture's `onHold`: Up / Down held), after the press's own row. Only the held guide and
-     *  the Channels list page: the player's Up / Down change channels, the editor's fields end at Delete, which needs no
-     *  confirmation, and the rest are short. */
+     *  the Channels list page: the player's Up / Down change channels, and the rest, the editor's fields too, are short. */
     fun page(cmd: RemoteCommand) {
         noteInput()
         if (overlay != null || editingField != null || portrait || (cmd != RemoteCommand.up && cmd != RemoteCommand.down)) return
@@ -1048,7 +1049,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         if (rewind != null) later("rewind", Rewind.length) { rewind = null }
         val prev = playback?.channelID
         if (prev != null && prev != channelID) { persisted = persisted.copy(lastChannelID = prev); save() }
-        screen = Screen.watch; overlay = null; focusIndex = 0
+        screen = Screen.watch; overlay = null; focusIndex = 0; deleteArmed = null
         playback = pb
         // Now, not when WatchScreen next runs: TalkBack's line is built a frame before that, and a flip from one break
         // to another would name the last channel's trailer.

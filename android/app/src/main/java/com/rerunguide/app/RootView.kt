@@ -43,7 +43,7 @@ fun RootView() {
                     onEdgeSwipe = { model.edgeSwipe() })
             }, videoTop = if (portrait) PORTRAIT_VIDEO_TOP else null) { width ->
                 Box(Modifier.fillMaxSize()
-                    .then(if (portrait) Modifier else Modifier.remoteCapture(focusDescription = model.accessibilityDescription, onCommand = { model.press(it) }))
+                    .then(if (portrait) Modifier else Modifier.remoteCapture(focusDescription = model.accessibilityDescription, selectHold = { model.selectHold }, onCommand = { model.press(it) }))
                     .background(background)) {
                     // `width` is 1920 except on a phone wider than 16:9. The guide, overlays and toast spread across it;
                     // every other screen keeps its 1920-wide layout, centered.

@@ -212,7 +212,7 @@ private fun PortraitTabs(modifier: Modifier) {
 /** A channel and what's on it now: number, title, "Gumshoe · 46 min in" (or the break), a small progress bar. Now
  *  playing's Also on now; the lineup's large-font list adds what's next. */
 @Composable
-internal fun OnNowRow(ch: Channel, slot: Slot, now: Instant, modifier: Modifier = Modifier, selected: Boolean = false, next: Slot? = null, onTap: () -> Unit) {
+internal fun OnNowRow(ch: Channel, slot: Slot, now: Instant, modifier: Modifier = Modifier, selected: Boolean = false, next: Slot? = null, onHold: (() -> Unit)? = null, onTap: () -> Unit) {
     val t = LocalTheme.current
     val model = LocalModel.current
     val fav = model.isFavorite(ch.id)
@@ -223,7 +223,7 @@ internal fun OnNowRow(ch: Channel, slot: Slot, now: Instant, modifier: Modifier 
     val line = "${t.heading(ch.name)} · " + if (brk) until else "$minutes min in"
     val sub = if (selected) t.focusDim else t.dim
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).background(if (selected) t.focusBg else t.panel, t.pCell)
-        .onTouch(onTap)
+        .onTouch(onHold, onTap)
         .clearAndSetSemantics {
             role = Role.Button; this.selected = selected
             contentDescription = "Channel ${ch.number}, ${ch.name}${if (fav) ", favorite" else ""}. ${slot.item.displayTitle}. " +
@@ -418,7 +418,7 @@ private fun PortraitChannels() {
         }
         items(model.channels, key = { it.id }) { c ->
             ChannelRow(c.number.toString(), c.name.ifEmpty { "Untitled" }, c.definition.rule.joinToString(" · ") { it.label },
-                if (model.isHidden(c.id)) "Hidden" else if (c.isCustom) "Custom" else "Auto") {
+                if (model.isHidden(c.id)) "Hidden" else if (c.isCustom) "Custom" else "Auto", model.isFavorite(c.id)) {
                 model.channelSelection = c.id; model.channelColumn = 1; model.channelFieldIndex = 0
             }
         }
@@ -427,14 +427,17 @@ private fun PortraitChannels() {
 }
 
 @Composable
-private fun ChannelRow(n: String, name: String, tag: String, badge: String, action: () -> Unit) {
+private fun ChannelRow(n: String, name: String, tag: String, badge: String, fav: Boolean = false, action: () -> Unit) {
     val t = LocalTheme.current
     Row(Modifier.widthIn(max = 700.dp).fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 60.dp).background(t.panel, t.pCell)
         .onTouch(action).semantics(mergeDescendants = true) { }
         .padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        PText(n, t.pBody(17, FontWeight.Bold).copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End), t.accent, Modifier.widthIn(min = 30.dp))
+        Column(Modifier.widthIn(min = 30.dp), Arrangement.spacedBy(2.dp), Alignment.End) {
+            PText(n, t.pBody(17, FontWeight.Bold).copy(fontFeatureSettings = "tnum"), t.accent)
+            if (fav) Star(11f)
+        }
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            PText(t.heading(name), t.pBody(16, FontWeight.SemiBold), t.ink, maxLines = 2)
+            PText(t.heading(name), t.pBody(16, FontWeight.SemiBold), t.ink, Modifier.semantics { if (fav) contentDescription = "$name, favorite" }, maxLines = 2)
             if (tag.isNotEmpty()) PText(tag, t.pBody(13), t.dim, maxLines = 2)
         }
         if (badge.isNotEmpty()) PText(badge, t.pBody(13, FontWeight.SemiBold), t.dim)
@@ -452,7 +455,7 @@ private fun PortraitChannelEditor(ch: Channel) {
         horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 700.dp).fillMaxWidth()) {
             Row(Modifier.padding(start = 16.dp, top = 4.dp).height(36.dp).background(t.panel, t.pShape)
-                .onTouch { model.channelColumn = 0 }.clearAndSetSemantics { contentDescription = "Back to Channels"; role = Role.Button }
+                .onTouch { model.press(RemoteCommand.back) }.clearAndSetSemantics { contentDescription = "Back to Channels"; role = Role.Button }
                 .padding(start = 10.dp, end = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 BarType {
                     PText("‹", t.pBody(24), t.accent)
@@ -475,7 +478,7 @@ private fun PortraitChannelEditor(ch: Channel) {
                 for (f in ChannelField.entries) {
                     val (label, value) = model.fieldText(f, ch)
                     PRow(label, value, first = f == ChannelField.title, tint = if (f == ChannelField.delete) t.accent else null, chevron = f != ChannelField.delete,
-                        toggle = f == ChannelField.breaks || f == ChannelField.show) {
+                        toggle = f in listOf(ChannelField.breaks, ChannelField.show, ChannelField.favorite)) {
                         model.channelColumn = 1; model.channelFieldIndex = f.ordinal; model.press(RemoteCommand.select)
                     }
                 }

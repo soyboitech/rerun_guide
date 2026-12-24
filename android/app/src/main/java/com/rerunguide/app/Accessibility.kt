@@ -105,7 +105,7 @@ private val AppModel.focusDescription: String
             Screen.guide -> {
                 val k = guideKey()
                 val pr = k?.let { program(it) } ?: return if (libraryLoading) "Loading your library"
-                    else if (noFavorites) "No favorites yet. Open any program’s info and choose Add to favorites. " +
+                    else if (noFavorites) "No favorites yet. Open any program’s info and choose Add to favorites, or turn on Favorite in Options, Channels. " +
                         (if (Platform.isTV) "Left opens Options" else "Open Options, then Guide, to see every channel")
                     else "Nothing to schedule yet"
                 return describe(pr.channel, pr.slot)
@@ -137,18 +137,9 @@ private val AppModel.focusDescription: String
                 val watch = if (Platform.isTV) ". Play Pause watches it" else ""   // touch: the Watch now pill
                 val field = ChannelField.entries.getOrNull(channelFieldIndex)
                 if (channelColumn != 1 || field == null) {
-                    return "$head, ${if (isHidden(ch.id)) "Hidden" else if (ch.isCustom) "Custom" else "Auto"}$watch"
+                    return "$head${if (isFavorite(ch.id)) ", favorite" else ""}, ${if (isHidden(ch.id)) "Hidden" else if (ch.isCustom) "Custom" else "Auto"}$watch"
                 }
-                val row = when (field) {
-                    ChannelField.title -> "Name, ${ch.name}"
-                    ChannelField.number -> "Channel number, ${numberDraft ?: ch.number.toString()}"
-                    ChannelField.order -> "Order, ${AppModel.orderLabel(ch)}"
-                    ChannelField.breaks -> "Trailer breaks, ${if (ch.trailerBreaks) "On" else "Off"}"
-                    ChannelField.tune -> "When you tune in, ${AppModel.tuneLabel(ch.definition.tuneMode, default = settings.tuneMode)}"
-                    ChannelField.show -> "Show in ${profile.name}’s guide, ${if (isHidden(ch.id)) "Off" else "On"}"
-                    ChannelField.delete -> if (ch.isCustom) "Delete channel" else "Reset to automatic"
-                }
-                return "$head. $row$watch"
+                return "$head. ${fieldText(field, ch).toList().filter { it.isNotEmpty() }.joinToString(", ")}$watch"
             }
             Screen.search -> {
                 val e = searchSelection ?: run {

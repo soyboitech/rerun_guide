@@ -106,11 +106,20 @@ private fun AppModel.guideSelect() {
     }
 }
 
+/** What holding the center button does, for `RemoteCapture`: on a program in the guide it opens Program info, what's on now
+ *  too, which a press tunes to. null: a press is all there is, and acts as the button goes down. */
+val AppModel.selectHold: (() -> Unit)?
+    get() {
+        if (screen != Screen.guide || overlay != null || channelEntry != null || attracting) return null
+        val k = guideKey() ?: return null
+        return { noteInput(); openInfo(k) }
+    }
+
 // MARK: Touch / mouse
 
 /** A tap on a guide cell on raw row `row`: the first takes the remote there (the grid stays put, no grab jump), a tap on
- *  the focused cell is Select. */
-fun AppModel.tapGuide(row: Int, key: ProgramKey) {
+ *  the focused cell is Select. `info`: a hold instead, which takes the remote there and opens Program info. */
+fun AppModel.tapGuide(row: Int, key: ProgramKey, info: Boolean = false) {
     closeEntry()   // a tap moves the focus as the remote's arrows would
     if (attracting) { attractReset(); return }
     val pr = program(key) ?: return
@@ -120,7 +129,7 @@ fun AppModel.tapGuide(row: Int, key: ProgramKey) {
     guideScroll.focusTime = maxOf(pr.slot.start, windowStart(now))
     focused = key
     guideBump()
-    if (again) guideSelect()
+    if (info) openInfo(key) else if (again) guideSelect()
 }
 
 /** The info panel's hint pills and preview window: act on the program the panel shows, without the grab a remote

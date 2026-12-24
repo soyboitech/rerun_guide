@@ -67,20 +67,26 @@ fun remoteDigit(e: KeyEvent): Int? {
 }
 
 /** When a held Up or Down pages, from the key's repeats (no timer, so nothing can run on once they stop): the first page
- *  once the key has been down [holdDelay], then one each [holdRepeat], at most one per repeat. A hold is the key that
- *  armed it, not its down time: HDMI-CEC sends each repeat with a down time of its own. Its release, another key's
- *  press or the app losing the keys ends it. Pure, for its JVM test.
- *  ponytail: a remote that sends no repeats (some phone remote apps) never pages; a timer from down to up would cover it. */
+ *  once the key has been down [holdDelay], then one each [holdRepeat], at most one per repeat. The center button's hold
+ *  (`RemoteCapture`'s `selectHold`) is a first page and no more. A hold is the key that armed it, not its down time:
+ *  HDMI-CEC sends each repeat with a down time of its own. Its release, another key's press or the app losing the keys
+ *  ends it. Pure, for its JVM test.
+ *  ponytail: a remote that sends no repeats (some phone remote apps) never pages, and its center button is always a press;
+ *  a timer from down to up would cover it. */
 class HoldPager {
     private var key: Int? = null   // the held key's code
     private var last = 0L          // when it last paged, or was pressed
     private var paged = false
 
-    /** A press-down at `at`: an Up or Down's key code arms a hold, null (any other key) ends one. */
+    /** A press-down at `at`: the key code of one that can be held arms a hold, null (any other key) ends one. */
     fun arm(keyCode: Int?, at: Long = 0) { key = keyCode; last = at; paged = false }
 
-    /** A key coming up: the end of the hold when it is the held one. */
-    fun release(keyCode: Int) { if (keyCode == key) key = null }
+    /** A key coming up: the end of the hold when it is the held one; true when that came before its first page. */
+    fun release(keyCode: Int): Boolean {
+        if (keyCode != key) return false
+        key = null
+        return !paged
+    }
 
     /** A repeat of `keyCode` at `eventTime`; true when it is a page. */
     fun repeat(keyCode: Int, eventTime: Long): Boolean {
@@ -98,15 +104,19 @@ class HoldPager {
 
 /** The key side of RemoteCaptureUIView: owns the remote while `isActive` (the text-entry dialog takes the keys
  *  meanwhile). One command per press, sent on press-down, exactly like UIKit's pressesBegan: a held key never repeats
- *  and a long press is just a press (its auto-repeats are swallowed); a held Up or Down only adds pages after its own
- *  row (`onHold`). `passBack` hands a Back press to the system (which returns to the Home screen) at the app's top
- *  level. Keys that are not a command keep their system meaning.
+ *  and a long press is just a press (its auto-repeats are swallowed), but for two: a held Up or Down adds pages after
+ *  its own row (`onHold`), and the center button waits where it can be held (`selectHold`). `passBack` hands a Back
+ *  press to the system (which returns to the Home screen) at the app's top level. Keys that are not a command keep
+ *  their system meaning.
  *  From MainActivity: `override fun dispatchKeyEvent(e: KeyEvent) = remote.dispatchKeyEvent(e) || super.dispatchKeyEvent(e)`
  *  and `remote.install(this)` in onCreate. */
 class RemoteCapture(
     private val isActive: () -> Boolean,
     private val passBack: () -> Boolean,
     private val onCommand: (RemoteCommand) -> Unit,
+    /** What holding the center button (or Enter) does at the moment. Asked as it goes down: with an answer the button
+     *  waits, for its coming up (a press) or the hold; null, and everywhere but the guide, it is a press at once. */
+    private val selectHold: () -> (() -> Unit)? = { null },
     /** Number keys, 0–9 (`remoteDigit`), taken like commands. */
     private val onDigit: (Int) -> Unit = {},
     /** A page up or down: the D-pad's (or a keyboard's) Up or Down held. Not a command of its own, as `onDigit`. */
@@ -123,6 +133,8 @@ class RemoteCapture(
     /** Keys whose press-down was taken here; their repeats and release are taken too. Everything else is the system's. */
     private val held = mutableSetOf<Int>()
     private val pager = HoldPager()
+    /** The center button is down and waits: what its hold does. */
+    private var selectHeld: (() -> Unit)? = null
 
     /** The keys a hold pages with: the D-pad's Up and Down (a keyboard's arrows too). Never CH+ / CH−. */
     private fun arrow(e: KeyEvent) = when (e.keyCode) {
@@ -135,7 +147,9 @@ class RemoteCapture(
     fun dispatchKeyEvent(e: KeyEvent): Boolean = when (e.action) {
         KeyEvent.ACTION_DOWN -> if (e.repeatCount > 0) {
             val a = arrow(e)
-            if (a != null && isActive() && pager.repeat(e.keyCode, e.eventTime)) onHold(a)
+            if (isActive() && pager.repeat(e.keyCode, e.eventTime)) {
+                if (a != null) onHold(a) else { pager.arm(null); selectHeld?.invoke() }   // once, and its coming up is nothing more
+            }
             e.keyCode in held
         } else {
             // KEYCODE_BACK itself is left to `install`'s callback: on Android 16 the key's press-down still arrives here
@@ -143,10 +157,12 @@ class RemoteCapture(
             val paused = playerPaused()
             val digit = if (isActive()) remoteDigit(e) else null
             val cmd = if (isActive() && e.keyCode != KeyEvent.KEYCODE_BACK) remoteCommand(e, inPlayer = paused != null) else null
-            pager.arm(if (cmd != null && arrow(e) != null) e.keyCode else null, e.eventTime)   // any other press ends a hold
+            selectHeld = if (cmd == RemoteCommand.select) selectHold() else null
+            pager.arm(if (cmd != null && arrow(e) != null || selectHeld != null) e.keyCode else null, e.eventTime)   // any other press ends a hold
             // Remotes that send separate Play and Pause keys (HDMI-CEC, phone remote apps) get only what the key names: Play
-            // while playing and Pause while paused (or off the player) are taken and dropped, not toggled.
-            val noop = (e.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && paused == false) || (e.keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE && paused != false)
+            // while playing and Pause while paused (or off the player) are taken and dropped, not toggled. A center button
+            // that waits sends nothing yet either: it is a press only if it comes up before the hold.
+            val noop = selectHeld != null || (e.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && paused == false) || (e.keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE && paused != false)
             // CH± / ⏩ / ⏪ off the player are taken and dropped too, rather than reaching another app's media session.
             val tvKey = e.keyCode in tvOnlyKeys && isActive()
             if (digit != null) { held += e.keyCode; onDigit(digit); true }
@@ -157,12 +173,15 @@ class RemoteCapture(
             }
             else if (cmd == null && tvKey) { held += e.keyCode; true } else false
         }
-        KeyEvent.ACTION_UP -> { pager.release(e.keyCode); held.remove(e.keyCode) }
+        KeyEvent.ACTION_UP -> {
+            if (pager.release(e.keyCode) && arrow(e) == null && !e.isCanceled) onCommand(RemoteCommand.select)
+            held.remove(e.keyCode)
+        }
         else -> false
     }
 
     /** The window lost the keys (the text-entry dialog, the system's own panels, the app leaving): a key still held when
-     *  they come back pages no more. */
+     *  they come back pages no more, and a center button that waited is no press. */
     fun endHold() = pager.arm(null)
 
     /** Back that never arrives as a key: the gesture-navigation swipe, and on Android 16+ (targetSdk 36) every Back.
@@ -181,8 +200,9 @@ class RemoteCapture(
 
 /** The accessibility side of RemoteCaptureUIView, on the stage's root Box: TalkBack's one element on both TV and
  *  phone. It reads `focusDescription` (announced whenever it changes) with the Swift hint, double-tap is Select,
- *  scrolling is Up / Down, and the custom actions are Left / Right / Play. */
-fun Modifier.remoteCapture(focusDescription: String, onCommand: (RemoteCommand) -> Unit): Modifier = composed {
+ *  scrolling is Up / Down, and the custom actions are Left / Right / Play and, while it can be held (`selectHold`), what
+ *  holding the center button does: a double-tap is always a press. */
+fun Modifier.remoteCapture(focusDescription: String, selectHold: () -> (() -> Unit)?, onCommand: (RemoteCommand) -> Unit): Modifier = composed {
     val command by rememberUpdatedState(onCommand)
     if (focusDescription.isEmpty()) return@composed Modifier
     Modifier.semantics {
@@ -194,7 +214,8 @@ fun Modifier.remoteCapture(focusDescription: String, onCommand: (RemoteCommand) 
         verticalScrollAxisRange = ScrollAxisRange(value = { 1f }, maxValue = { 2f })   // always room both ways
         scrollBy { _, y -> command(if (y > 0) RemoteCommand.down else RemoteCommand.up); true }
         customActions = listOf("Previous program" to RemoteCommand.left, "Next program" to RemoteCommand.right, "Play/Pause" to RemoteCommand.play)
-            .map { (name, cmd) -> CustomAccessibilityAction(name) { command(cmd); true } }
+            .map { (name, cmd) -> CustomAccessibilityAction(name) { command(cmd); true } } +
+            listOfNotNull(selectHold()?.let { CustomAccessibilityAction("Program info") { selectHold()?.invoke(); true } })
     }
 }
 
