@@ -82,6 +82,8 @@ extension AppModel {
         if cmd == .back { go(.welcome); focusIndex = [ServerKind.plex, .jellyfin, .emby].firstIndex(of: serviceKind) ?? 0; return }
         guard cmd == .select else { return }
         let i = focusIndex
+        // Another row takes over: whatever is still being asked is dropped. The pick's own row, while it is asked, waits.
+        if i < continueIndex, !(authBusy && pickedIndex == i - 1) { authSerial += 1; authBusy = false }
         if i == 0 { editingField = "addr" }
         else if i < continueIndex {
             let s = foundServers[i - 1]
@@ -98,7 +100,7 @@ extension AppModel {
 
     private func continueFromAddress() {
         address = Self.normalized(address)
-        guard let url = URL(string: address), url.host != nil else { authError = "Enter an address like 192.168.1.20:32400"; return }
+        guard let url = URL(string: address), url.host != nil else { authError = "Enter an address like 192.168.1.20:\(serviceKind == .plex ? 32400 : 8096)"; return }
         authError = nil
         switch serviceKind {
         case .plex:
@@ -112,12 +114,42 @@ extension AppModel {
                 defer { if authSerial == serial { authBusy = false } }
                 if let s = await plexServer(at: url, account: token, serial: serial) { connectPlex(s, account: token) }
             }
-        case .jellyfin: go(.link)
+        case .jellyfin: checkAddress(url)
         case .emby:
             if let s = foundServers.first(where: { $0.baseURL.absoluteString == address && !$0.accessToken.isEmpty }), let user = pendingToken {
                 connectEmby(s, connectUserID: user)
-            } else { go(.login) }
+            } else { checkAddress(url) }
         default: go(.login)
+        }
+    }
+
+    /// A typed Jellyfin or Emby address: on to the next page only once a server answers there, `address` then being where
+    /// it did (`JellyfinClient.answering`). Quick Connect switched off has no code to show: straight to the password.
+    private func checkAddress(_ url: URL) {
+        guard !authBusy else { return }
+        authBusy = true; authSerial += 1
+        let serial = authSerial, emby = serviceKind == .emby, addresses = JellyfinClient.addresses(address)
+        Task { [self] in
+            defer { if authSerial == serial { authBusy = false } }
+            var asked = Date.now, found = await JellyfinClient.answering(addresses, deviceID: Self.deviceID)
+            // Off TV the first LAN request fails at once while the system asks for local-network permission
+            // (`PlexAuth.bestAddress`): asked again for as long as one answer may take, from when that question is gone.
+            while found == nil, !Platform.isTV, authSerial == serial, Date.now.timeIntervalSince(asked) < 4 {
+                try? await Task.sleep(for: .seconds(1))
+                if UIApplication.shared.applicationState != .active { asked = .now }
+                found = await JellyfinClient.answering(addresses, deviceID: Self.deviceID)
+            }
+            guard authSerial == serial else { return }   // Back or another row meanwhile
+            guard let found else {
+                authError = "Nothing answered at \([url.host, url.port.map(String.init)].compactMap { $0 }.joined(separator: ":")). Check the address, and that the server is on."
+                    + (url.scheme?.lowercased() == "https" ? " Over https, its certificate must be one this device trusts." : "")
+                    + Self.localNetwork
+                return
+            }
+            let password = emby ? true : await JellyfinClient.quickConnectIsOff(baseURL: found, deviceID: Self.deviceID)
+            guard authSerial == serial else { return }
+            address = found.absoluteString
+            go(password ? .login : .link)
         }
     }
 
@@ -129,6 +161,7 @@ extension AppModel {
 
     /// UDP-broadcast for servers of `serviceKind` while the address screen has nothing to list (go(.address) calls this).
     func startDiscovery() {
+        guard LocalDiscovery.canSearch else { return }   // iPhone, iPad: typed addresses only
         discovering = true
         Task { [self] in
             let found = await LocalDiscovery.find(kind: serviceKind)
@@ -159,7 +192,7 @@ extension AppModel {
             guard current() else { return nil }
             let host = url.host ?? "that address"
             switch error {
-            case PlexAuth.AddressError.noServer: authError = "No Plex server answered at \(host). Check the address."
+            case PlexAuth.AddressError.noServer: authError = "No Plex server answered at \(host). Check the address." + Self.localNetwork
             case PlexAuth.AddressError.notOnAccount: authError = "\(host) is a Plex server, but not one on this Plex account."
             case PlexAuth.AddressError.unreachable:
                 authError = "That’s your server, but no address Plex lists for it answered. On a VPN or proxy? Add it to the server’s Custom server access URLs."
@@ -195,9 +228,11 @@ extension AppModel {
 
     /// What the list says when none of `servers` answered: selecting one asks it again (`pickPlex`).
     private static func noAnswer(_ servers: [PlexServer]) -> String {
-        servers.count == 1 ? "\(servers[0].name) didn’t answer. Check that it’s on, then select it to try again."
-            : "None of your servers answered. Check that one is on, then select it to try again."
+        (servers.count == 1 ? "\(servers[0].name) didn’t answer. Check that it’s on, then select it to try again."
+            : "None of your servers answered. Check that one is on, then select it to try again.") + localNetwork
     }
+    /// Off TV a server at home is silent too while the system's Local Network permission is missing.
+    private static let localNetwork = Platform.isTV ? "" : " At home, Rerun Guide also needs Local Network turned on in Settings."
 
     /// `account`: the plex.tv account token, kept so a server that moves (new LAN or public address) can be found again.
     private func connectPlex(_ s: PlexServer, account: String? = nil) {
@@ -212,16 +247,17 @@ extension AppModel {
     /// An Emby Connect server (`EmbyConnect.servers`): trade its access key for a sign-in, then pick libraries.
     private func connectEmby(_ s: PlexServer, connectUserID: String) {
         guard !authBusy else { return }
-        authBusy = true; authError = nil
+        authBusy = true; authError = nil; authSerial += 1
+        let serial = authSerial
         Task { [self] in
-            defer { authBusy = false }
+            defer { if authSerial == serial { authBusy = false } }
             do {
                 let c = try await JellyfinClient.connectExchange(s, connectUserID: connectUserID, deviceID: Self.deviceID)
-                guard screen == .address || screen == .link else { return }
+                guard authSerial == serial else { return }   // moved on meanwhile
                 connect(c, config: ServerConfig(kind: .emby, baseURL: c.baseURL, name: c.serverName, userID: c.userID), token: c.token)
                 go(.libraries)
             } catch {
-                guard screen == .address || screen == .link else { return }
+                guard authSerial == serial else { return }
                 authError = "Couldn’t sign in to \(s.name): \(error.localizedDescription)"
                 if screen == .link { linked = false; focusIndex = 0 }
             }

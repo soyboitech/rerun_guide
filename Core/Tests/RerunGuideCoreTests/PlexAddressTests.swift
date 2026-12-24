@@ -108,6 +108,12 @@ final class PlexAddressTests: XCTestCase {
         let attic = try await server("http://192.168.1.4:32400")
         XCTAssertEqual(attic.baseURL.absoluteString, "http://192.168.1.4:32400")
         XCTAssertEqual(attic.addresses.map(\.url.absoluteString), ["https://attic.invalid:32400", "http://192.168.1.4:32400"])
+
+        // Copied from a browser; and without a port, asked at Plex's own too.
+        let pasted = try await server("http://192.168.1.5:32400/web/index.html#!/")
+        XCTAssertEqual(pasted.id, "m1")
+        Stub.seen = []; _ = try? await server("http://192.168.1.250")
+        XCTAssertEqual(Set(Stub.seen.map { $0.url?.port }), [nil, 32400])
     }
 
     func testOtherAddressesAreTurnedDown() async {

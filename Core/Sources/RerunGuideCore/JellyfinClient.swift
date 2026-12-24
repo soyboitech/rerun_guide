@@ -62,10 +62,39 @@ public final class JellyfinClient: MediaServer, Sendable {
         guard baseURL.scheme?.lowercased() == "http", var c = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return baseURL }
         c.scheme = "https"
         guard let https = c.url else { return baseURL }
+        return await answers(https, deviceID: deviceID) ? https : baseURL
+    }
+
+    /// `secureBase`'s question: whether a server itself answers at `base`, within 4 seconds.
+    private static func answers(_ base: URL, deviceID: String) async -> Bool {
         struct Info: Decodable { let Id: String }
-        var p = anonymous(baseURL: https, deviceID: deviceID).request("/System/Info/Public")
+        var p = anonymous(baseURL: base, deviceID: deviceID).request("/System/Info/Public")
         p.timeoutInterval = 4
-        return (try? await HTTP.json(p, as: Info.self, redirects: false)) != nil ? https : baseURL
+        return (try? await HTTP.json(p, as: Info.self, redirects: false)) != nil
+    }
+
+    /// The servers a typed or pasted address can mean, best first. A page's address is cut down to its server: no query,
+    /// no fragment, nothing from /web (the web client) on. Any other path stays, a proxy's prefix. A typed port is the
+    /// only one tried, over https before http; without one, https on 443 and 8920 come before http on 8096 and 80. A typed
+    /// https:// is never tried over http; a typed http:// is still tried over https first (`secureBase`).
+    public static func addresses(_ typed: String) -> [URL] {
+        var s = String(typed.trimmingCharacters(in: .whitespacesAndNewlines).prefix { $0 != "?" && $0 != "#" })
+        if !s.contains("://") { s = "http://" + s }
+        guard var c = URLComponents(string: s), c.host?.isEmpty == false else { return [] }
+        c.percentEncodedPath = c.percentEncodedPath.split(separator: "/").prefix { $0.lowercased() != "web" }.map { "/" + $0 }.joined()
+        let https = c.scheme?.lowercased() == "https"
+        let ways: [(scheme: String, port: Int?)] = if let p = c.port { [("https", p), ("http", p)] }
+            else { [("https", nil), ("https", 8920), ("http", 8096), ("http", nil)] }
+        return ways.filter { !https || $0.scheme == "https" }.compactMap { c.scheme = $0.scheme; c.port = $0.port; return c.url }
+    }
+
+    /// The best of `addresses` (they come best first) that a server answers at, or nil. All are asked at the same time;
+    /// a better one is waited for, a worse one never.
+    public static func answering(_ addresses: [URL], deviceID: String) async -> URL? {
+        let asks = addresses.map { url in Task { await answers(url, deviceID: deviceID) } }
+        defer { asks.forEach { $0.cancel() } }
+        for (url, ask) in zip(addresses, asks) where await ask.value { return url }
+        return nil
     }
 
     /// Jellyfin Quick Connect (Jellyfin only): show `code`, user approves it in Settings › Quick Connect, poll, then exchange.
@@ -82,6 +111,14 @@ public final class JellyfinClient: MediaServer, Sendable {
         do { s = try await HTTP.json(anon.request("/QuickConnect/Initiate", method: "POST")) }
         catch MediaServerError.http(405, _) { s = try await HTTP.json(anon.request("/QuickConnect/Initiate")) } // 10.8 only routes GET
         return QuickConnectSession(code: s.Code, secret: s.Secret, baseURL: anon.baseURL)
+    }
+
+    /// Whether the server says Quick Connect is switched off. No answer is a no: the Quick Connect page then asks for
+    /// itself, and says what went wrong.
+    public static func quickConnectIsOff(baseURL: URL, deviceID: String) async -> Bool {
+        var r = anonymous(baseURL: baseURL, deviceID: deviceID).request("/QuickConnect/Enabled")
+        r.timeoutInterval = 4
+        return (try? await HTTP.json(r, as: Bool.self)) == false
     }
 
     /// true once the user has approved the code. Throws `notFound` when the code has expired.

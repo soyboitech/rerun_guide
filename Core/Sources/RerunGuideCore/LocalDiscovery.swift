@@ -6,8 +6,14 @@ import Foundation
 /// Never throws: no entitlement (sendto EPERM), no reply, or no network → []. BSD sockets on purpose: NWConnection
 /// cannot send to 255.255.255.255, and Jellyfin only answers the broadcast. On iPhone and iPad the broadcast needs the
 /// Multicast Networking entitlement, which Apple grants on request (developer.apple.com/contact/request/networking-multicast);
-/// until project.yml has it, the address screen there takes typed addresses only.
+/// until project.yml has it, the address screen there takes typed addresses only (`canSearch`).
 public enum LocalDiscovery {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    public static let canSearch = false
+    #else
+    public static let canSearch = true
+    #endif
+
     public static func find(kind: ServerKind) async -> [PlexServer] {
         let port: UInt16, probe: String
         switch kind {

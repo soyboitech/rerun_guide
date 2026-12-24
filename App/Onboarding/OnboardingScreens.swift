@@ -75,7 +75,8 @@ struct AddressScreen: View {
         let account = model.foundServers.contains { !$0.accessToken.isEmpty }   // rows from the account, not ones found on the network
         let source = account ? "On your \(model.serviceKind.displayName) account" : "Spotted on your network"
         FormScreen(kicker: model.serviceKind.displayName, title: "Which server?",
-                   sub: account ? "Pick the server your lineup comes from. Select connects." : "Type the address you use on other devices, or pick one spotted on your network.") {
+                   sub: account ? "Pick the server your lineup comes from. Select connects."
+                       : LocalDiscovery.canSearch ? "Type the address you use on other devices, or pick one spotted on your network." : "Type the address you use on other devices.") {
             FormRow(label: "Server address", focused: model.focusIndex == 0) {
                 if model.inlineEditing == "addr" { EditField(name: "addr", placeholder: "http://") }
                 else { ValueText(model.typedAddress, placeholder: "http://", focused: model.focusIndex == 0) }

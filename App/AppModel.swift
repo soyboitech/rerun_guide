@@ -306,8 +306,8 @@ final class AppModel {
     var discovering = false
     /// The account the link signed in, while its servers are listed: the plex.tv token, or the Emby Connect user id.
     var pendingToken: String? = nil
-    /// Moved on by go() and by each sign-in step: a step still in flight when the viewer leaves (even for the same screen
-    /// again) is dropped, result, error and busy flag alike.
+    /// Moved on by go(), by each sign-in step and by a press that drops one (`pressAddress`): a step still in flight when
+    /// the viewer leaves (even for the same screen again) is dropped, result, error and busy flag alike.
     @ObservationIgnored var authSerial = 0
     var librarySelection: Set<String> = []
     var builtCount = 0
@@ -633,8 +633,7 @@ final class AppModel {
         if screen == .guide && to != .guide { guidePark() }
         if screen == .link && to != .link { stopLink() }   // a PIN / Quick Connect poll never outlives its screen
         if screen == .login && to != .login { password = "" }   // typed passwords don't wait around in memory
-        authSerial += 1                                           // a sign-in step in flight belongs to the screen being left
-        if screen == .address || screen == .login || screen == .libraries { authBusy = false }
+        authSerial += 1; authBusy = false                         // a sign-in step in flight belongs to the screen being left
         if to != .libraries && to != .building { librariesOrigin = nil }   // Settings' re-pick ends off them
         cancelTimer("banner"); closeEntry(); sleep = nil   // silently: a sign-out's own toast stays
         screen = to; overlay = nil; focusIndex = 0; editingField = nil; fullScreen = false

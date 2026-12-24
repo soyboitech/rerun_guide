@@ -134,8 +134,20 @@ public enum PlexAuth {
     /// usually the plex.direct one, whose certificate is the server's own). No token is sent to the typed host unless
     /// plex.tv lists it, so a typo, or a LAN device claiming to be the server, gets nothing.
     public static func server(at url: URL, token: String, clientID: String) async throws -> PlexServer {
-        let probe = plexRequest(plexURL(url, "/identity"), token: nil, clientID: clientID, timeout: 8)
-        guard let id = (try? await HTTP.json(probe, as: Identity.self))?.MediaContainer.machineIdentifier else { throw AddressError.noServer }
+        // An address copied from a browser is cut before /web; one without a port is asked at Plex's own too (the first
+        // to answer does: it only names the machine).
+        guard var at = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw AddressError.noServer }
+        at.percentEncodedPath = at.percentEncodedPath.split(separator: "/").prefix { $0.lowercased() != "web" }.map { "/" + $0 }.joined()
+        var bases = [at.url]
+        if at.port == nil, at.scheme?.lowercased() == "http" { at.port = 32400; bases.append(at.url) }
+        let found = await withTaskGroup(of: String?.self) { group -> String? in
+            for base in bases.compactMap({ $0 }) {
+                group.addTask { (try? await HTTP.json(plexRequest(plexURL(base, "/identity"), token: nil, clientID: clientID, timeout: 8), as: Identity.self))?.MediaContainer.machineIdentifier }
+            }
+            for await id in group { if let id { group.cancelAll(); return id } }
+            return nil
+        }
+        guard let id = found else { throw AddressError.noServer }
         let resources: [Resource] = try await HTTP.json(plexRequest(resourcesURL, token: token, clientID: clientID))
         guard let r = resources.first(where: { $0.clientIdentifier == id && $0.provides.split(separator: ",").contains("server") }),
               let serverToken = r.accessToken else { throw AddressError.notOnAccount }   // no token of its own: never send it the account's
