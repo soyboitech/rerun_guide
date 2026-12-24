@@ -92,6 +92,8 @@ class PlexAddressTests {
         val a = server(attic)
         assertEquals(attic, a.baseURL)
         assertEquals(listOf("https://attic.invalid:32400", attic), a.addresses.map { it.url })
+
+        assertEquals("m1", server("$den/web/index.html#!/").id)   // copied from a browser
     }
 
     @Test fun testOtherAddressesAreTurnedDown() {

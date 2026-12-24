@@ -206,9 +206,17 @@ object PlexAuth {
      * plex.tv lists it, so a typo, or a LAN device claiming to be the server, gets nothing.
      */
     suspend fun server(at: String, token: String, clientID: String): PlexServer {
-        val probe = plexRequest(plexURL(at, "/identity"), token = null, clientID = clientID, timeout = 8.0)
-        val id = runCatchingNonCancel {
-            HTTP.json(probe) { (it as JSONObject).getJSONObject("MediaContainer").stringOrNull("machineIdentifier") }
+        // An address copied from a browser is cut before /web; one without a port is asked at Plex's own too (the first
+        // to answer does: it only names the machine).
+        val u = java.net.URL(at)
+        val path = u.path.split("/").filter { it.isNotEmpty() }.takeWhile { !it.equals("web", ignoreCase = true) }.joinToString("") { "/$it" }
+        val bases = listOf("${u.protocol}://${u.authority}$path") + if (u.port == -1 && u.protocol == "http") listOf("http://${u.authority}:32400$path") else emptyList()
+        val id = coroutineScope {
+            val answers = AnswerChannel<String?>(bases.size)
+            val asks = bases.map { base -> launch { answers.send(runCatchingNonCancel {
+                HTTP.json(plexRequest(plexURL(base, "/identity"), token = null, clientID = clientID, timeout = 8.0)) { (it as JSONObject).getJSONObject("MediaContainer").stringOrNull("machineIdentifier") }
+            }) } }
+            bases.firstNotNullOfOrNull { answers.receive() }.also { asks.forEach { ask -> ask.cancel() } }
         } ?: throw AddressError.noServer()
         val r = resources(token, clientID).firstOrNull { it.clientIdentifier == id && it.provides.split(",").contains("server") }
             ?: throw AddressError.notOnAccount()

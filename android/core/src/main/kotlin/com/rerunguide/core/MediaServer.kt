@@ -99,6 +99,8 @@ sealed class MediaServerError(val errorDescription: String) : Exception(errorDes
 
 /** `URLRequest`, as much of it as the clients use. */
 class URLRequest(var url: String, var timeoutInterval: Double = 60.0) {
+    /** A shorter wait for the connect alone; null: `timeoutInterval`, which covers it in URLRequest. */
+    var connectTimeout: Double? = null
     var httpMethod = "GET"
     var httpBody: ByteArray? = null
     /** false: a 3xx is the answer (so it throws), for a question only the asked address may answer. Swift passes
@@ -162,9 +164,8 @@ object HTTP {
         repeat(16) {
             val conn = url.openConnection() as HttpURLConnection
             current.set(conn)
-            val timeout = (request.timeoutInterval * 1000).toInt()
-            conn.connectTimeout = timeout   // URLRequest's one timeoutInterval covers the connect too
-            conn.readTimeout = timeout
+            conn.connectTimeout = ((request.connectTimeout ?: request.timeoutInterval) * 1000).toInt()
+            conn.readTimeout = (request.timeoutInterval * 1000).toInt()
             conn.requestMethod = method
             conn.instanceFollowRedirects = false
             for ((k, v) in request.headers) conn.setRequestProperty(k, v)

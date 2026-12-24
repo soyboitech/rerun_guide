@@ -227,7 +227,9 @@ private fun textEntryDialog(context: Context, model: AppModel, field: String): A
     }
     val pad = (24 * context.resources.displayMetrics.density).toInt()
     return AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)   // the iOS app is dark-only
-        .setTitle(title(field))
+        // On a phone held sideways (sign-in always is) the keyboard leaves no room for a title: it squeezed the text out of
+        // sight. The hint names the field.
+        .setTitle(if (Platform.device == "phone" && !model.portrait) null else title(field))
         .setView(FrameLayout(context).apply { setPadding(pad, pad / 3, pad, 0); addView(edit) })
         .setNegativeButton("Cancel") { _, _ -> cancel(model, original) }
         .setPositiveButton("OK") { _, _ -> commit(model, field, edit.text.toString()) }

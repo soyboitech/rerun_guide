@@ -20,7 +20,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 
 /** `HTTP.data` never follows https → http: the token header would go out in the clear. With `followsRedirects` off it
- *  follows none: that is how a sign-in first asks a typed address over https. */
+ *  follows none: that is how a typed address is asked for a server, and how a sign-in first asks it over https. */
 class HTTPRedirectTests {
     /** A TLS server with a throwaway certificate for 127.0.0.1 (made by the test JDK's own keytool, trusted while
      *  `block` runs) and a plain one, both started and without handlers. */
@@ -70,6 +70,40 @@ class HTTPRedirectTests {
             assertEquals("http://$s/hop", JellyfinClient.secureBase("http://$s/hop", "d"))
             try { HTTP.data(URLRequest("https://$s/hop").apply { followsRedirects = false }); fail("followed the redirect") }
             catch (e: MediaServerError.http) { assertEquals("moved", e.body) }
+        }
+    }
+
+    /** What a typed or pasted address can mean, best first: a page's address is cut down to its server, a proxy's prefix
+     *  stays, a typed port is the only one, https comes before http. */
+    @Test fun testTypedAddresses() {
+        fun tried(typed: String, vararg want: String) = assertEquals(typed, want.toList(), JellyfinClient.addresses(typed))
+        tried(" 192.168.1.20/ ", "https://192.168.1.20", "https://192.168.1.20:8920", "http://192.168.1.20:8096", "http://192.168.1.20")
+        tried("http://nas:8096/web/index.html#!/home", "https://nas:8096", "http://nas:8096")
+        tried("https://example.com/jellyfin/web/", "https://example.com/jellyfin", "https://example.com:8920/jellyfin")
+        tried("HTTPS://web.example.com:8443/webmail?next=/web", "https://web.example.com:8443/webmail")
+        tried("nas:/Web/", "https://nas", "https://nas:8920", "http://nas:8096", "http://nas")
+        tried("http://")
+    }
+
+    /** All of them are asked at the same time and the best server wins, waited for if it is slower, without a wait for a
+     *  worse one. A page that isn't a server's counts for nothing. Quick Connect is off only when the server says so. */
+    @Test fun testBestAnsweringAddress() = servers { secure, plain ->
+        fun answer(x: HttpExchange, body: String) { val b = body.toByteArray(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }
+        secure.createContext("/") { Thread.sleep(300); answer(it, """{"Id":"s1"}""") }
+        secure.createContext("/slow") { Thread.sleep(1500); answer(it, """{"Id":"s1"}""") }
+        plain.createContext("/") { answer(it, """{"Id":"s2"}""") }
+        plain.createContext("/page") { answer(it, "<html>") }
+        plain.createContext("/QuickConnect") { answer(it, "true") }
+        plain.createContext("/off/QuickConnect") { answer(it, "false") }
+        val s = "https://127.0.0.1:${secure.address.port}"; val p = "http://127.0.0.1:${plain.address.port}"
+        runBlocking {
+            assertEquals(p, JellyfinClient.answering(JellyfinClient.addresses("$p/web/index.html#!/home"), "d"))
+            assertEquals(s, JellyfinClient.answering(listOf(s, p), "d"))
+            val start = System.nanoTime()
+            assertEquals(p, JellyfinClient.answering(listOf("$p/page", p, "$s/slow"), "d"))
+            assertTrue("waited for a worse one", System.nanoTime() - start < 1_000_000_000)
+            assertEquals(null, JellyfinClient.answering(listOf("$p/page"), "d"))
+            assertEquals(listOf(true, false, false), listOf("$p/off", p, "$p/page").map { JellyfinClient.quickConnectIsOff(it, "d") })
         }
     }
 

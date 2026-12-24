@@ -435,8 +435,8 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
     var discovering by mutableStateOf(false)
     /** The account the link signed in, while its servers are listed: the plex.tv token, or the Emby Connect user id. */
     var pendingToken by mutableStateOf<String?>(null)
-    /** Bumped by go() and by each sign-in step: a step still in flight when the viewer leaves (even for the same screen
-     *  again) is dropped, result, error and busy flag alike. */
+    /** Bumped by go(), by each sign-in step and by a press that drops one (`pressAddress`): a step still in flight when the
+     *  viewer leaves (even for the same screen again) is dropped, result, error and busy flag alike. */
     var authSerial = 0
     var librarySelection by mutableStateOf<Set<String>>(emptySet())
     var builtCount by mutableIntStateOf(0)
@@ -857,8 +857,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         if (screen == Screen.guide && to != Screen.guide) guidePark()
         if (screen == Screen.link && to != Screen.link) linkTask?.cancel()   // a PIN / Quick Connect poll never outlives its screen
         if (screen == Screen.login && to != Screen.login) password = ""   // typed passwords don't wait around in memory
-        authSerial += 1                                                     // a sign-in step in flight belongs to the screen being left
-        if (screen == Screen.address || screen == Screen.login || screen == Screen.libraries) authBusy = false
+        authSerial += 1; authBusy = false                                   // a sign-in step in flight belongs to the screen being left
         if (to != Screen.libraries && to != Screen.building) librariesOrigin = null   // Settings' re-pick ends off them
         cancelTimer("banner"); closeEntry(); sleep = null   // silently: a sign-out's own toast stays
         screen = to; overlay = null; focusIndex = 0; editingField = null; fullScreen = false

@@ -111,17 +111,45 @@ class JellyfinClient(
         internal suspend fun secureBase(baseURL: String, deviceID: String): String {
             if (!baseURL.startsWith("http://", ignoreCase = true)) return baseURL
             val https = "https://" + baseURL.substring(7)
-            val probe = anonymous(https, deviceID).request("/System/Info/Public")
+            return if (answers(https, deviceID)) https else baseURL
+        }
+
+        /** `secureBase`'s question: whether a server itself answers at `base`, within 4 seconds. */
+        private suspend fun answers(base: String, deviceID: String): Boolean {
+            val probe = anonymous(base, deviceID).request("/System/Info/Public")
             // Android's HttpURLConnection tries every address a name resolves to in turn, each with the full
             // connect timeout (the JDK's tries one): 2 seconds apiece, so a silent first address (a dead IPv6 route)
             // still leaves time for the next, and 4 for the whole question.
-            // ponytail: each read wait (the TLS handshake, the answer) gets the same 2 seconds, so an https side that
-            // stalls once for longer is taken as no; give URLRequest its own connect timeout if that turns up.
-            probe.timeoutInterval = 2.0
+            probe.connectTimeout = 2.0; probe.timeoutInterval = 4.0
             probe.followsRedirects = false
             // `is String`: Android's getString would read a number or an object as text.
-            val answered = withTimeoutOrNull(4_000) { runCatchingNonCancel { HTTP.json(probe) { (it as JSONObject).opt("Id") is String } } }
-            return if (answered == true) https else baseURL
+            return withTimeoutOrNull(4_000) { runCatchingNonCancel { HTTP.json(probe) { (it as JSONObject).opt("Id") is String } } } == true
+        }
+
+        /**
+         * The servers a typed or pasted address can mean, best first. A page's address is cut down to its server: no query,
+         * no fragment, nothing from /web (the web client) on. Any other path stays, a proxy's prefix. A typed port is the
+         * only one tried, over https before http; without one, https on 443 and 8920 come before http on 8096 and 80. A
+         * typed https:// is never tried over http; a typed http:// is still tried over https first (`secureBase`).
+         */
+        fun addresses(typed: String): List<String> {
+            var s = typed.trim().takeWhile { it != '?' && it != '#' }
+            if (!s.contains("://")) s = "http://$s"
+            val u = runCatching { java.net.URL(s) }.getOrNull()?.takeIf { it.host.isNotEmpty() } ?: return emptyList()
+            val host = (u.userInfo?.let { "$it@" } ?: "") + u.host
+            val path = u.path.split("/").filter { it.isNotEmpty() }.takeWhile { !it.equals("web", ignoreCase = true) }.joinToString("") { "/$it" }
+            val ways = if (u.port != -1) listOf("https" to ":${u.port}", "http" to ":${u.port}")
+                else listOf("https" to "", "https" to ":8920", "http" to ":8096", "http" to "")
+            return ways.filter { u.protocol != "https" || it.first == "https" }.map { (scheme, port) -> "$scheme://$host$port$path" }
+        }
+
+        /** The best of `addresses` (they come best first) that a server answers at, or null. All are asked at the same time;
+         *  a better one is waited for, a worse one never. */
+        suspend fun answering(addresses: List<String>, deviceID: String): String? = coroutineScope {
+            val asks = addresses.map { it to async { answers(it, deviceID) } }
+            val best = asks.firstOrNull { (_, ask) -> ask.await() }?.first
+            asks.forEach { (_, ask) -> ask.cancel() }
+            best
         }
 
         suspend fun quickConnectStart(baseURL: String, deviceID: String): QuickConnectSession {
@@ -134,6 +162,14 @@ class JellyfinClient(
                 if (e.code != 405) throw e
                 HTTP.json(anon.request("/QuickConnect/Initiate"), start)   // 10.8 only routes GET
             }
+        }
+
+        /** Whether the server says Quick Connect is switched off. No answer is a no: the Quick Connect page then asks for
+         *  itself, and says what went wrong. */
+        suspend fun quickConnectIsOff(baseURL: String, deviceID: String): Boolean {
+            val r = anonymous(baseURL, deviceID).request("/QuickConnect/Enabled")
+            r.timeoutInterval = 4.0
+            return runCatchingNonCancel { HTTP.json(r) { it as Boolean } } == false
         }
 
         /** true once the user has approved the code. Throws `notFound` when the code has expired. */

@@ -111,6 +111,8 @@ fun AppModel.pressAddress(cmd: RemoteCommand) {
     }
     if (cmd != RemoteCommand.select) return
     val i = focusIndex
+    // Another row takes over: whatever is still being asked is dropped. The pick's own row, while it is asked, waits.
+    if (i < continueIndex && !(authBusy && pickedIndex == i - 1)) { authSerial += 1; authBusy = false }
     if (i == 0) editingField = "addr"
     else if (i < continueIndex) {
         val s = foundServers[i - 1]
@@ -129,7 +131,7 @@ fun AppModel.pressAddress(cmd: RemoteCommand) {
 private fun AppModel.continueFromAddress() {
     address = AppModel.normalized(address)
     val host = hostOf(address)
-    if (host == null) { authError = "Enter an address like 192.168.1.20:32400"; return }
+    if (host == null) { authError = "Enter an address like 192.168.1.20:${if (serviceKind == ServerKind.plex) 32400 else 8096}"; return }
     authError = null
     when (serviceKind) {
         ServerKind.plex -> {
@@ -144,13 +146,36 @@ private fun AppModel.continueFromAddress() {
                 finally { if (authSerial == serial) authBusy = false }
             }
         }
-        ServerKind.jellyfin -> go(Screen.link)
+        ServerKind.jellyfin -> checkAddress(URL(address))
         ServerKind.emby -> {
             val s = foundServers.firstOrNull { it.baseURL == address && it.accessToken.isNotEmpty() }
             val user = pendingToken
-            if (s != null && user != null) connectEmby(s, user) else go(Screen.login)
+            if (s != null && user != null) connectEmby(s, user) else checkAddress(URL(address))
         }
         else -> go(Screen.login)
+    }
+}
+
+/** A typed Jellyfin or Emby address: on to the next page only once a server answers there, `address` then being where it
+ *  did (`JellyfinClient.answering`). Quick Connect switched off has no code to show: straight to the password. */
+private fun AppModel.checkAddress(url: URL) {
+    if (authBusy) return
+    authBusy = true; authSerial += 1
+    val serial = authSerial; val emby = serviceKind == ServerKind.emby; val addresses = JellyfinClient.addresses(address)
+    scope.launch {
+        try {
+            val found = JellyfinClient.answering(addresses, AppModel.deviceID)
+            if (authSerial != serial) return@launch   // Back or another row meanwhile
+            if (found == null) {
+                authError = "Nothing answered at ${url.host}${if (url.port == -1) "" else ":${url.port}"}. Check the address, and that the server is on." +
+                    if (url.protocol == "https") " Over https, its certificate must be one this device trusts." else ""
+                return@launch
+            }
+            val password = emby || JellyfinClient.quickConnectIsOff(found, AppModel.deviceID)
+            if (authSerial != serial) return@launch
+            address = found
+            go(if (password) Screen.login else Screen.link)
+        } finally { if (authSerial == serial) authBusy = false }
     }
 }
 
@@ -240,22 +265,21 @@ private fun AppModel.connectPlex(s: PlexServer, account: String? = null) {
 /** An Emby Connect server (`EmbyConnect.servers`): trade its access key for a sign-in, then pick libraries. */
 private fun AppModel.connectEmby(s: PlexServer, connectUserID: String) {
     if (authBusy) return
-    authBusy = true; authError = null
+    authBusy = true; authError = null; authSerial += 1
+    val serial = authSerial
     scope.launch {
         try {
             val c = JellyfinClient.connectExchange(s, connectUserID, AppModel.deviceID)
-            if (screen != Screen.address && screen != Screen.link) return@launch
+            if (authSerial != serial) return@launch   // moved on meanwhile
             connect(c, ServerConfig(ServerKind.emby, c.baseURL, c.serverName, userID = c.userID), c.token)
             go(Screen.libraries)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (screen != Screen.address && screen != Screen.link) return@launch
+            if (authSerial != serial) return@launch
             authError = "Couldn’t sign in to ${s.name}: ${errorText(e)}"
             if (screen == Screen.link) { linked = false; focusIndex = 0 }
-        } finally {
-            authBusy = false
-        }
+        } finally { if (authSerial == serial) authBusy = false }
     }
 }
 
