@@ -526,7 +526,7 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
                     val src = server.trailer(m, "watch")
                     if (src != null) { result = Loaded(key, src.url, false, 0.0, m, false, tries = t); break }
                 } catch (e: CancellationException) { throw e
-                } catch (e: Exception) { model.serverFailed(e) }   // a sign-out or a server to look for, then the others: no toast for a trailer
+                } catch (e: Exception) { model.serverFailed(e) }   // a sign-in to check or a server to look for, then the others: no toast for a trailer
                 if (!currentCoroutineContext().isActive || model.server == null) return
             }
         }
@@ -541,7 +541,10 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
         for (first in listOf(true, false)) {   // no answer: once more, a moment later (a network that is just waking up)
             try { tracks = server.tracks(key.slot.item); unanswered = null; offline = false
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { unanswered = e as? IOException; offline = AppModel.isOffline(e) }
+            } catch (e: Exception) {
+                unanswered = e as? IOException; offline = AppModel.isOffline(e)
+                if (e is MediaServerError.unauthorized) model.serverFailed(e)   // a sign-in to check: a Plex stream is asked for by the player, which can't tell
+            }
             if (first && unanswered != null) delay(3000)
             if (!currentCoroutineContext().isActive) return
             if (unanswered == null || model.backgrounded || model.server == null) break   // away, the link may be dropped: no second token to its address
@@ -581,7 +584,7 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
     // A fresh stream while paused (a track pick, the subtitle retry, the way back from Home): Play needs no second one.
     model.playback?.let { if (it.paused && result.url != null) model.playback = it.copy(startedAt = Instant.now()) }
     val e = result.error
-    if (e != null && model.server != null && !told) model.toast(e)   // a 401 already toasted on its way to Welcome
+    if (e != null && model.server != null && !told) model.toast(e)   // none: signed out or dropped meanwhile
 }
 
 /** A stream with no first frame this long after it attached: "Still waiting on the server…". */

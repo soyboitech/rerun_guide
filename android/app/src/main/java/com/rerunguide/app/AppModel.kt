@@ -410,6 +410,9 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
     private var lineupDay: Instant? = null
     /** When the app last went looking for a Plex server that stopped answering (at most once a minute). */
     private var lastPlexRecovery: Instant? = null
+    /** The check a refused request started (`checkSignIn`), while it runs, and when one last found the sign-in good. */
+    private var signInCheck: Job? = null
+    private var signInGood: Instant? = null
     /** The network last reported ("" offline, null before the first report, which is the one the app started on). */
     private var network: String? = null
     /** Bumped by every address pick: one that finishes after a newer one started (Wi-Fi off then on) changes nothing. */
@@ -1234,7 +1237,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
 
     fun connect(server: MediaServer, config: ServerConfig, token: String) {
         username = ""; password = ""   // a shared TV mustn't offer the next person this sign-in
-        launchLoad = false   // the new link builds its own library
+        launchLoad = false; signInGood = null   // the new link builds its own library, and has its own sign-in
         Keychain.set(token, "token")
         persisted = persisted.copy(serverConfig = config); save()
         libraryGen += 1; freshItems = emptyList(); lists = emptyMap(); autoLists = null   // the new link reads its own (`loadLibrary`)
@@ -1359,7 +1362,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         libraryGen += 1; launchLoad = false
         Keychain.delete("token"); Keychain.delete("plexAccount")
         persisted = persisted.copy(serverConfig = null, selectedLibraryIDs = null); save()
-        server = null; library = emptyList(); channels = emptyList(); librarySections = emptyList(); freshItems = emptyList()
+        server = null; library = emptyList(); channels = emptyList(); librarySections = emptyList(); freshItems = emptyList(); libraryLoading = false
         username = ""; password = ""; pendingToken = null; foundServers = emptyList()   // the plex.tv token and server tokens too
         LibraryCache.clear(); ListCache.clear(); lists = emptyMap(); autoLists = null
         RemoteImages.cache.evictAll()   // artwork fetched with the old token (memory only; nothing of it is on disk)
@@ -1429,10 +1432,14 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
             if (!retried && isUnreachable(e) && recoverPlexAddress()) {   // the server moved: try once at its new address
                 loadLibrary(force = true, retried = true); return
             }
-            libraryLoading = false   // before serverFailed: a dead token signs out and lands on Welcome
-            libraryError = serverFailed(e)
-            val err = libraryError
-            if (channels.isNotEmpty() && err != null) toast(err)   // the cache is on screen, so the guide's empty-state line never shows
+            val line = serverFailed(e)
+            if (e is MediaServerError.unauthorized) {   // the line waits for the check: the sign-in may be renewed, or over
+                signInCheck?.join()
+                if (gen != libraryGen) return
+                if (!inUse(server)) { loadLibrary(force = true, retried = true); return }
+            }
+            libraryError = line
+            if (channels.isNotEmpty()) toast(line)   // the cache is on screen, so the guide's empty-state line never shows
         }
         libraryLoading = false
     }
@@ -1513,19 +1520,74 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         }
     }
 
-    /** Every server catch routes here: a dead token signs the device out; anything else becomes one short user-safe line. */
+    /** Every server catch routes here, for one short user-safe line. A server that didn't answer is looked for, and a refusal
+     *  has the sign-in checked (`checkSignIn`), both behind the line. */
     fun serverFailed(error: Throwable): String {
         if (isUnreachable(error)) {   // a stream or preview that can't reach the server: look for it, then reload what's on screen
             scope.launch { if (recoverPlexAddress()) { tunes += 1; foregroundSerial += 1 } }
         }
         if (error is MediaServerError.unauthorized) {
-            val msg = "${server?.kind?.displayName ?: "The server"} signed this device out. Sign in again."
-            toast(msg); signOut()
-            return msg
+            checkSignIn()
+            return "${server?.kind?.displayName ?: "The server"} refused this request."
         }
         val line = errorText(error).takeWhile { it !in "\n<{" }
         return line.take(120).trim(' ', ':')
     }
+
+    /** The server refused a request: is it the sign-in, or only that request (`SignInCheck`)? The server is asked for its
+     *  libraries, and plex.tv for the sign-in to a Plex server that refuses those too. One check at a time, and none within
+     *  a minute of one that found the sign-in good. */
+    private fun checkSignIn() {
+        if (signInCheck != null || signInGood?.let { Instant.now().toEpochMilli() - it.toEpochMilli() <= 60_000 } == true) return
+        val server = server ?: return
+        val cfg = persisted.serverConfig ?: return
+        signInCheck = scope.launch {
+            try {
+                val answer = SignInCheck.ask(server)
+                var verdict = SignInCheck.verdict(cfg.kind, answer)
+                if (verdict == SignInCheck.Verdict.askPlexTV) verdict = SignInCheck.verdict(cfg.kind, answer, plexTV = askPlexTV(cfg, server))
+                // Another link by now, or away: a refusal there, or after the way back, asks for itself.
+                if (!inUse(server) || backgrounded) return@launch
+                when (verdict) {
+                    SignInCheck.Verdict.fine -> signInGood = Instant.now()
+                    is SignInCheck.Verdict.renew -> {
+                        signInGood = Instant.now()
+                        Keychain.set(verdict.token, "token"); rebuildServer()
+                        tunes += 1; foregroundSerial += 1   // what's on screen loads again
+                        if (libraryError != null && !libraryLoading) scope.launch { loadLibrary(force = true) }   // still loading: it waits for this, then runs again itself
+                    }
+                    SignInCheck.Verdict.signOut -> {
+                        val msg = "${cfg.kind.displayName} signed this device out. Sign in again."
+                        toast(msg); signOut()
+                        libraryError = msg   // Settings › Rebuild says how its load ended
+                    }
+                    SignInCheck.Verdict.unclear, SignInCheck.Verdict.askPlexTV ->
+                        // Refused, yet plex.tv says nothing against the sign-in: another Plex server may have this one's old address.
+                        if (answer == SignInCheck.Answer.refused && recoverPlexAddress()) { tunes += 1; foregroundSerial += 1 }
+                }
+            } finally { signInCheck = null }
+        }
+    }
+
+    /** plex.tv's word on the sign-in that `client`, a Plex server, refused. A new token is tried at once, at the address in use. */
+    private suspend fun askPlexTV(cfg: ServerConfig, client: MediaServer): SignInCheck.PlexTV {
+        val id = cfg.machineID ?: return SignInCheck.PlexTV.unclear
+        val account = Keychain.get("plexAccount") ?: return SignInCheck.PlexTV.unclear
+        return try {
+            val token = PlexAuth.currentToken(id, account, deviceID) ?: return SignInCheck.PlexTV.gone
+            if (token == (client as? PlexClient)?.token) return SignInCheck.PlexTV.same
+            // Another server may have this one's old address by now, or the address was dropped meanwhile: no token goes there.
+            val there = PlexAuth.bestAddress(listOf(PlexAddress(cfg.baseURL, local = false)), machineID = id, clientID = deviceID)
+            if (there == null || !inUse(client)) return SignInCheck.PlexTV.unclear
+            SignInCheck.PlexTV.new(token, SignInCheck.ask(cfg.makeServer(token, deviceID)))
+        } catch (e: CancellationException) { throw e
+        } catch (e: MediaServerError.unauthorized) { SignInCheck.PlexTV.refused
+        } catch (e: Exception) { SignInCheck.PlexTV.unclear }
+    }
+
+    /** `client` is still the one the app uses: nobody signed out, and it was not dropped or rebuilt (another server,
+     *  address or token). */
+    private fun inUse(client: MediaServer): Boolean = server === client
 
     fun save() = persisted.save()
 }

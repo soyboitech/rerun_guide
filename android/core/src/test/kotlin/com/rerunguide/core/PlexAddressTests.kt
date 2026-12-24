@@ -166,6 +166,17 @@ class PlexAddressTests {
         assertNull(PlexAddress.fromJson(JSONObject("""{"url":"https://barn.invalid:32400","local":true}""")).relay)
     }
 
+    /** The token plex.tv hands out now for one server: null only when plex.tv answered and doesn't list it, so no answer is
+     *  never taken for a server gone from the account. */
+    @Test fun testCurrentToken() = runBlocking {
+        assertEquals("cabin-token", PlexAuth.currentToken("m3", "account-token", "test"))   // its address is down
+        assertNull(PlexAuth.currentToken("m2", "account-token", "test"))                    // not on this account
+        for (broken in listOf("$dead/resources", "$router/identity")) {
+            PlexAuth.resourcesURL = broken
+            try { PlexAuth.currentToken("m3", "account-token", "test"); fail("$broken taken for an answer") } catch (_: Exception) {}
+        }
+    }
+
     /** Only a plain yes from plex.tv counts; no, no answer, no token or an error is "not on its network". */
     @Test fun testOnServerNetworkFailsClosed() = runBlocking {
         assertTrue(PlexAuth.onServerNetwork("m4", "account-token", "test"))

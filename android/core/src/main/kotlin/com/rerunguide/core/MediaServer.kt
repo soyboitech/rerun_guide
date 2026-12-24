@@ -97,6 +97,62 @@ sealed class MediaServerError(val errorDescription: String) : Exception(errorDes
     class refused(val why: String) : MediaServerError(why)
 }
 
+/**
+ * One refused request (`MediaServerError.unauthorized`) is a question, not a verdict: a server can refuse a single trailer
+ * or stream, and Plex refuses everything for a while when it can't reach plex.tv to look the token up. The app asks
+ * (`AppModel.checkSignIn`), and `verdict` says what the answers come to.
+ */
+object SignInCheck {
+    /** The server's answer when it is asked for its libraries, which it owes every sign-in it knows. `unclear`: none, or
+     *  one that says nothing about the sign-in (busy, starting up). */
+    enum class Answer { allowed, refused, unclear }
+    /** plex.tv's answer when it is asked, with the account's token, for the token of a server that refused: it doesn't
+     *  take the account's token, it no longer lists the server for the account, it hands out the same token again, or a
+     *  new one, with the server's own answer to that. `unclear`: no answer, or no account token to ask with. */
+    sealed interface PlexTV {
+        data object refused : PlexTV
+        data object gone : PlexTV
+        data object same : PlexTV
+        class new(val token: String, val answer: Answer) : PlexTV
+        data object unclear : PlexTV
+    }
+    /** `unclear`: nothing changes, and the next refusal asks again. `renew`: go on with this token. */
+    sealed interface Verdict {
+        data object fine : Verdict
+        data object unclear : Verdict
+        data object askPlexTV : Verdict
+        data class renew(val token: String) : Verdict
+        data object signOut : Verdict
+    }
+
+    suspend fun ask(server: MediaServer): Answer = try {
+        server.libraries(); Answer.allowed
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: MediaServerError.unauthorized) {
+        Answer.refused
+    } catch (e: Exception) {
+        Answer.unclear
+    }
+
+    /** `plexTV`: null until it has been asked. The same token again is no reason to sign out: plex.tv stands by it, so the
+     *  server is the one that can't tell, and signing in again would only bring that token back. */
+    fun verdict(kind: ServerKind, server: Answer, plexTV: PlexTV? = null): Verdict = when (server) {
+        Answer.allowed -> Verdict.fine
+        Answer.unclear -> Verdict.unclear
+        Answer.refused -> if (kind != ServerKind.plex) Verdict.signOut else when (plexTV) {
+            null -> Verdict.askPlexTV
+            PlexTV.refused, PlexTV.gone -> Verdict.signOut
+            PlexTV.same, PlexTV.unclear -> Verdict.unclear
+            is PlexTV.new -> when (plexTV.answer) {
+                Answer.allowed -> Verdict.renew(plexTV.token)
+                Answer.refused -> Verdict.signOut
+                Answer.unclear -> Verdict.unclear
+            }
+        }
+    }
+}
+
 /** `URLRequest`, as much of it as the clients use. */
 class URLRequest(var url: String, var timeoutInterval: Double = 60.0) {
     /** A shorter wait for the connect alone; null: `timeoutInterval`, which covers it in URLRequest. */
@@ -189,7 +245,7 @@ object HTTP {
             val data = (if (code in 200 until 400) conn.inputStream else conn.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
             if (code !in 200 until 300) {
                 // 401 only: a 403 refuses a good token (a Jellyfin access schedule, remote access off, a proxy's block), and
-                // `unauthorized` signs the device out and drops its link. Emby's parental controls refuse with a 401 of
+                // `unauthorized` puts the sign-in in question (`SignInCheck`). Emby's parental controls refuse with a 401 of
                 // their own, marked X-Application-Error-Code: ParentalControl.
                 if (code == 401 && conn.getHeaderField("X-Application-Error-Code") != "ParentalControl") throw MediaServerError.unauthorized()
                 throw MediaServerError.http(code, String(data, Charsets.UTF_8))

@@ -76,6 +76,23 @@ class RefusalTests {
         catch (e: MediaServerError.refused) { assertEquals("The server is at its stream limit. Try again in a moment.", e.localizedMessage) }
     }
 
+    /** A refused request (401) and what it comes to, for every combination of answers (`SignInCheck`): only a sign-in that
+     *  is really dead signs the device out. */
+    @Test fun testRefusedSignIn() {
+        val allowed = SignInCheck.Answer.allowed; val refused = SignInCheck.Answer.refused; val unclear = SignInCheck.Answer.unclear
+        for (kind in listOf(ServerKind.plex, ServerKind.jellyfin, ServerKind.emby)) {
+            assertEquals(SignInCheck.Verdict.fine, SignInCheck.verdict(kind, allowed))
+            assertEquals(SignInCheck.Verdict.unclear, SignInCheck.verdict(kind, unclear))
+            assertEquals(if (kind == ServerKind.plex) SignInCheck.Verdict.askPlexTV else SignInCheck.Verdict.signOut, SignInCheck.verdict(kind, refused))
+        }
+        for ((says, want) in listOf(
+            SignInCheck.PlexTV.refused to SignInCheck.Verdict.signOut, SignInCheck.PlexTV.gone to SignInCheck.Verdict.signOut,
+            SignInCheck.PlexTV.same to SignInCheck.Verdict.unclear, SignInCheck.PlexTV.unclear to SignInCheck.Verdict.unclear,
+            SignInCheck.PlexTV.new("t2", allowed) to SignInCheck.Verdict.renew("t2"),
+            SignInCheck.PlexTV.new("t2", refused) to SignInCheck.Verdict.signOut, SignInCheck.PlexTV.new("t2", unclear) to SignInCheck.Verdict.unclear,
+        )) assertEquals("$says", want, SignInCheck.verdict(ServerKind.plex, refused, says))
+    }
+
     /** Plex Relay: at most 1.5 Mbps at 480p whatever Settings says, the preview included. Off the relay, as before. */
     @Test fun testRelayCapsTheStream() {
         fun cap(kbps: Int, session: String = "watch", relay: Boolean) =

@@ -151,6 +151,16 @@ object PlexAuth {
     }
 
     /**
+     * The token plex.tv hands out now for the server `machineID`, asked with the account `token` (`SignInCheck.PlexTV`);
+     * null when it no longer lists that server for the account. `servers(only)` can't tell that from a server that doesn't
+     * answer. A listed server without a token throws, like any other answer that settles nothing.
+     */
+    suspend fun currentToken(machineID: String, token: String, clientID: String): String? {
+        val r = resources(token, clientID, timeout = 8.0).firstOrNull { it.clientIdentifier == machineID } ?: return null
+        return r.accessToken ?: throw MediaServerError.invalidResponse("no token for the server")
+    }
+
+    /**
      * Whether plex.tv sees this device on `machineID`'s network (`publicAddressMatches`), asked with the account
      * `token`. Phones and tablets trust a plain-http address only then. No token, an error or no answer: false.
      * 8 s, not 30: a plain-http link waits on this at launch. ponytail: it means "same public IP", which a shared exit
