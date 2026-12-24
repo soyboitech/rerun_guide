@@ -78,7 +78,7 @@ final class ListChannelTests: XCTestCase {
 
     /// Plex: the video playlists and a library's collections, and what one holds, page after page from where the last one
     /// ended (a page may come back short before the end): with `totalSize` until it is reached, without it until a page
-    /// comes back empty. A show is a show; a season is left out.
+    /// comes back empty. A show is a show; a season is left out. An older server's sizes are text.
     func testPlex() async throws {
         func films(_ r: Range<Int>) -> String {
             r.map { #"{"ratingKey":"f\#($0)","type":"movie","title":"F\#($0)","year":1990,"duration":6000000}"# }.joined(separator: ",")
@@ -87,7 +87,7 @@ final class ListChannelTests: XCTestCase {
             "plex.test/playlists": #"{"MediaContainer":{"size":1,"Metadata":[{"ratingKey":"7","title":"Bond","type":"playlist","leafCount":501}]}}"#,
             "plex.test/playlists#1": #"{"MediaContainer":{"size":0}}"#,
             "plex.test/library/sections/1/collections": #"""
-                {"MediaContainer":{"size":2,"totalSize":2,"Metadata":[{"ratingKey":"9","title":"Pixar","childCount":12},
+                {"MediaContainer":{"size":2,"totalSize":2,"Metadata":[{"ratingKey":"9","title":"Pixar","childCount":"12"},
                  {"ratingKey":"10","title":"Empty","childCount":0}]}}
                 """#,
             "plex.test/playlists/7/items#0": #"{"MediaContainer":{"size":500,"totalSize":801,"Metadata":["# + films(0..<500) + "]}}",

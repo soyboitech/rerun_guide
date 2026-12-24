@@ -339,8 +339,8 @@ public final class PlexClient: MediaServer, Sendable {
         /// This account's own rating, 0 to 10; absent = not rated.
         let userRating: LenientDouble?
         /// In a playlist or collection: "movie", "episode", "show", "season". A playlist's size is `leafCount`, a collection's
-        /// `childCount`.
-        let type: String?, leafCount: Int?, childCount: Int?
+        /// `childCount`. Lenient: an older server sends them as text.
+        let type: String?, leafCount: LenientDouble?, childCount: LenientDouble?
         var genres: [String] { Genre?.map(\.tag) ?? [] }
         var directors: [String] { Director?.map(\.tag) ?? [] }
         var actors: [String] { (Role ?? []).prefix(6).map(\.tag) }
@@ -543,7 +543,10 @@ public final class PlexClient: MediaServer, Sendable {
         case .collection: for d in try await directories(sections) { found += try await list("/library/sections/\(d.key)/collections", []) }
         default: break
         }
-        return found.map { ChannelBuilder.Candidate(name: $0.title ?? "Untitled", id: $0.ratingKey, count: $0.leafCount ?? $0.childCount ?? 0) }
+        return found.map {
+            ChannelBuilder.Candidate(name: $0.title ?? "Untitled", id: $0.ratingKey,
+                                     count: ($0.leafCount?.value ?? $0.childCount?.value).flatMap { Int(exactly: $0) } ?? 0)
+        }
     }
 
     /// Films and episodes as items, shows as shows. Only the id and what `Duplicates.key` reads matter here, so an episode
