@@ -1,7 +1,9 @@
 package com.rerunguide.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -88,5 +90,21 @@ class TrailerTriesTests {
         assertEquals(setOf("a"), ids(listOf(film("a", "PG-13")), 1) { library }.toSet())
         assertEquals(6, ids(listOf(film("a", "PG-13")), 1, safe = true) { library }.size)   // the library's films for kids: whatever their rating
         assertEquals(setOf("r", "pg", "none", "g", "18"), ids(emptyList(), 1) { library }.toSet())
+    }
+
+    /** PG-13 and below in the ways the servers write it. A film without a rating could be anything. */
+    @Test fun testUpTo13() {
+        for (r in listOf("G", "PG", "PG-13", "TV-Y", "TV-Y7-FV", "TV-G", "TV-PG", "tv-pg", "gb/U", "gb/PG", "gb/12A", "FSK-0", "DE-12", "nl/AL", "FR-TP", "fr/Tous publics", "it/T", "se/Btl", "br/L", "br/Livre", "dk/A", "ES-Ai", "FI-S", "IN-UA", "kr/All", "mx/B", "no/11 \u00E5r", "nz/R13", "Rated PG for mild language"))
+            assertTrue(r, TrailerTries.upTo13(r))
+        for (r in listOf(null, "", "R", "TV-14", "TV-MA", "NC-17", "X", "NR", "Not Rated", "Unrated", "18+", "gb/15", "FSK-16", "au/M", "TV-MA-L", "in/A", "ca/A", "MX-C", "MX-B-15", "UA-R", "Rated R for language (parts 1 & 2)", "Approved", "99999999999999999999"))
+            assertFalse(r, TrailerTries.upTo13(r))
+    }
+
+    /** Ages 12 and up: no film with such a rating is one for kids, however the server writes it. */
+    @Test fun testFrom12() {
+        for (r in listOf("PG-13", "TV-14", "gb/12A", "gb/15", "FSK-16", "R", "ca/R", "Rated R", "Rated R for language (parts 1 & 2)", "TV-MA", "TV-MA-L", "au/M", "X", "NC-17"))
+            assertTrue(r, TrailerTries.from12(r))
+        for (r in listOf(null, "", "G", "PG", "TV-Y7", "TV-PG", "gb/U", "FSK-6", "PT-M/6", "se/7 \u00E5r", "ar/ATP", "Not Rated", "Approved"))
+            assertFalse(r, TrailerTries.from12(r))
     }
 }

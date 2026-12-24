@@ -89,9 +89,6 @@ data class Profile(
     }
 }
 
-/** The numbers in a content rating, such as the 15 in gb/15: a film for kids has none of 12 or more. */
-private val ratingNumber = Regex("[0-9]+")
-
 /** Which channels the guide shows. */
 enum class GuideFilter { all, movies, tv, favorites }
 /** The guide's title after "Rerun Guide · "; null for every channel. */
@@ -377,11 +374,13 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
     private var libraryState by mutableStateOf<List<MediaItem>>(emptyList())
     var library: List<MediaItem>
         get() = libraryState
-        set(v) { libraryState = v; movies = v.filter { it.kind == MediaItem.Kind.movie }; kidsMovies = movies.filter { isKidsFilm(it) }; searchIndex = null }
+        set(v) { libraryState = v; movies = v.filter { it.kind == MediaItem.Kind.movie }; kidsMovies = movies.filter { isKidsFilm(it) }; moviesTo13 = movies.filter { TrailerTries.upTo13(it.contentRating) }; searchIndex = null }
     /** The library's films, kept with it: trailer breaks pick from these after the channel's own. */
     private var movies: List<MediaItem> = emptyList()
     /** Those made for children (`isKidsFilm`): after a kids' program or film a break takes only these from the library. */
     private var kidsMovies: List<MediaItem> = emptyList()
+    /** Those rated PG-13 or below: what a channel without films takes after a program rated so too. */
+    private var moviesTo13: List<MediaItem> = emptyList()
     var librarySections by mutableStateOf<List<LibrarySection>>(emptyList())
     private var channelsState by mutableStateOf<List<Channel>>(emptyList())
     /** Every channel, sorted by number, hidden ones included. */
@@ -1219,9 +1218,9 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
 
     /** The films whose trailers fill a break, in turn: that one, then the others (`TrailerTries.candidates`). First the
      *  channel's own films, then the library's: with a rating those have, or any for a channel without films (every TV
-     *  channel). After a kids' program or a film for kids only the library's films for kids. The holiday channel stays
-     *  with its holiday's films while it has any. None on the demo, which has no trailers: its guide must not name one its
-     *  player never shows. */
+     *  channel), though after a program rated PG-13 or below (TV-PG, TV-G) only films rated so too. After a kids' program or
+     *  a film for kids only the library's films for kids. The holiday channel stays with its holiday's films while it has
+     *  any. None on the demo, which has no trailers: its guide must not name one its player never shows. */
     fun breakTrailerCandidates(channel: Channel, slot: Slot, limit: Int = 16): List<MediaItem> {
         if (server?.kind == ServerKind.demo) return emptyList()
         val own = breakFilms(channel, slot)
@@ -1229,25 +1228,25 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         val kids = isKidsProgram(item) || (item.kind == MediaItem.Kind.movie && isKidsFilm(item))
         return TrailerTries.candidates(own, safe = kids, StableHash.fnv1a("${channel.id}|${slot.start.epochSecond}"), limit) {
             if (own.isNotEmpty() && RuleChip.holiday in channel.definition.rule) emptyList()
-            else (if (kids) kidsMovies else movies).filter { it.id != item.id }
+            else (if (kids) kidsMovies else if (own.isEmpty() && TrailerTries.upTo13(item.contentRating)) moviesTo13 else movies).filter { it.id != item.id }
         }
     }
 
-    /** Made for children, as a break after it counts a program: tagged Children or Kids, rated TV-Y or TV-Y7, or
-     *  tagged Family and rated TV-G. (`ChannelBuilder.isForKids` takes either of those two alone, so grown-up sitcoms.) */
+    /** Made for children, as a break after it counts a program: tagged Children or Kids, rated TV-Y or TV-Y7, or rated
+     *  TV-G and a cartoon or tagged Family. (`ChannelBuilder.isForKids` takes that rating or tag alone, so grown-up sitcoms.) */
     private fun isKidsProgram(item: MediaItem): Boolean {
         val r = item.contentRating?.uppercase()
         val g = item.genres.map { it.lowercase() }
-        return "children" in g || "kids" in g || r in setOf("TV-Y", "TV-Y7", "TV-Y7-FV") || (r == "TV-G" && "family" in g)
+        return "children" in g || "kids" in g || r in setOf("TV-Y", "TV-Y7", "TV-Y7-FV") || (r == "TV-G" && ("family" in g || "animation" in g))
     }
 
     /** A film whose trailer may follow a kids' program: tagged Children, Kids or Family, rated G, TV-G, TV-Y or TV-Y7, or a
-     *  cartoon rated PG or TV-PG. Never one rated R or TV-MA, or for ages 12 and up (PG-13, TV-14, gb/15, FSK-16); and a
+     *  cartoon rated PG or TV-PG. Never one for ages 12 and up (`TrailerTries.from12`: PG-13, R, TV-MA, gb/15, au/M); and a
      *  cartoon with no rating, or another country's, needs one of those tags. */
     private fun isKidsFilm(m: MediaItem): Boolean {
         val r = m.contentRating?.uppercase() ?: ""
         val g = m.genres.map { it.lowercase() }.toSet()
-        if (r == "R" || r == "TV-MA" || ratingNumber.findAll(r).any { (it.value.toIntOrNull() ?: Int.MAX_VALUE) >= 12 }) return false
+        if (TrailerTries.from12(r)) return false
         return g.any { it in setOf("children", "kids", "family") } || r in setOf("G", "TV-G", "TV-Y", "TV-Y7", "TV-Y7-FV")
             || ("animation" in g && r in setOf("PG", "TV-PG"))
     }

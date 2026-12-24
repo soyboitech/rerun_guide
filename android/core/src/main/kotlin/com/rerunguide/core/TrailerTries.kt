@@ -65,5 +65,35 @@ data class TrailerTries(val tried: List<String> = emptyList(), val since: Instan
             }
             return out.values.toList()
         }
+
+        /** Whether `rating` is PG-13 or below: no age in it over 13 (PG-13, TV-Y7, FSK-12, gb/12A) or, with no age in it, a
+         *  word that says so in any country (TV-PG, gb/U, nl/AL) or in its own (br/L, mx/B: elsewhere L and A mark adult
+         *  ones too). Never TV-14, R, TV-MA, Not Rated or no rating.
+         *  shortcut: Approved and Passed (old US films, some rated R since) and other countries' words (ar/ATP, gr/K) count as
+         *  no rating: a film with one gets no trailer after such a program, and after a program with one any film can come.
+         *  Add them with their country. */
+        fun upTo13(rating: String?): Boolean {
+            val (words, ages) = parts(rating)
+            if (ages.isNotEmpty()) return ages.all { it <= 13 }
+            return words.any { it in setOf("G", "PG", "U", "Y", "T", "AL", "TP", "BTL", "TOUS", "TOUT", "LIVRE") } ||
+                words.joinToString("-") in setOf("BR-L", "DK-A", "ES-A", "ES-AI", "ES-APTA", "FI-S", "IN-UA", "KR-ALL", "MX-A", "MX-AA", "MX-B", "NO-A")
+        }
+
+        /** Whether `rating` is for ages 12 and up: an age in it says so (PG-13, TV-14, gb/15, FSK-16) or, with no age in it, a
+         *  word (R, TV-MA, au/M, X). Not Rated and no rating don't. */
+        fun from12(rating: String?): Boolean {
+            val (words, ages) = parts(rating)
+            return if (ages.isEmpty()) words.any { it in setOf("R", "MA", "M", "X") } else ages.any { it >= 12 }
+        }
+
+        /** The words and the ages in a rating: TV-MA is TV and MA, FSK-16 is FSK and 16. Of a whole sentence (Rated R for
+         *  language (parts 1 & 2)) only those before its "for". */
+        private fun parts(rating: String?): Pair<List<String>, List<Int>> {
+            val r = rating?.uppercase()?.substringBefore(" FOR ") ?: ""
+            return word.findAll(r).map { it.value }.toList() to number.findAll(r).map { it.value.toIntOrNull() ?: Int.MAX_VALUE }.toList()
+        }
+
+        private val number = Regex("[0-9]+")
+        private val word = Regex("[\\p{L}\\p{M}]+")
     }
 }
