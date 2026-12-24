@@ -335,7 +335,7 @@ extension AppModel {
     // MARK: Soyboi spot
 
     /// The bundled spots, in the order they take turns. Each is 30 s, 1080p H.264 + AAC.
-    static let spotURLs = ["beacon-they-live", "beacon-rental", "beacon-trail", "beacon-cafe"].compactMap { Bundle.main.url(forResource: $0, withExtension: "mp4") }
+    static let spotURLs = ["beacon-they-live", "beacon-rental", "beacon-trail", "beacon-cafe", "beacon-followed-home", "beacon-protest"].compactMap { Bundle.main.url(forResource: $0, withExtension: "mp4") }
     static let spotLength: TimeInterval = 30
 
     /// The spot this break opens with, or nil. One trailer break in 15 with room for a whole spot (counted once per
