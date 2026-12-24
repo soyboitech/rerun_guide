@@ -1084,7 +1084,8 @@ private final class PlayerUIView: UIView {
         let v = playerLayer.videoRect, r = v.isEmpty ? bounds : v   // no picture yet: as if it filled the view
         let top = end.map { r.isEmpty ? 52 : Int(min(52, 100 * ($0 * bounds.height - r.minY - min(r.width, r.height) / 8) / r.height)) }
         guard item.textStyleRules?.first?.textMarkupAttributes[Self.cueTop] as? Int != top else { return }
-        item.textStyleRules = top.flatMap { AVTextStyleRule(textMarkupAttributes: [Self.cueTop: $0]) }.map { [$0] }
+        // Never nil: on a plain file (a film, a house spot), AVPlayer crashes taking the rules away. An empty list clears them too.
+        item.textStyleRules = top.flatMap { AVTextStyleRule(textMarkupAttributes: [Self.cueTop: $0]) }.map { [$0] } ?? []
         // A tick past where it is (a seek to that very time is skipped); only once the picture is up, so a load's own seek
         // to its offset is never undone. Nor a skip's on its way: that one draws the frame anew where it lands.
         // On the way up, not playing rather than paused: a held player is asked to play and waits, and its cue has to

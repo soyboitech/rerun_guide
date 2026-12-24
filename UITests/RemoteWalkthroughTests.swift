@@ -241,7 +241,10 @@ final class RemoteWalkthroughTests: XCTestCase {
         app.launchArguments += ["-tuneOverride", "2", "-spotOverride", "YES"]
         app.launch(); Thread.sleep(forTimeInterval: 12); shot("85-house-spot")
         XCTAssertTrue(focusDescription(["Ad, Message"]).hasPrefix("Ad, Message from Soyboi"), "the spot should be described as an ad")
-        Thread.sleep(forTimeInterval: 30); shot("86-after-spot")
+        // Left brings the banner up for 6 s. The spot is a plain file, where AVPlayer crashes if its text style rules go to nil.
+        press(.left); Thread.sleep(forTimeInterval: 8)
+        XCTAssertTrue(focusDescription(["Ad, Message"]).hasPrefix("Ad, Message from Soyboi"), "the app should outlive the banner over the spot")
+        Thread.sleep(forTimeInterval: 22); shot("86-after-spot")
         XCTAssertTrue(focusDescription(["Ad, Message"]).isEmpty, "the spot should have ended by itself")
         // Menu back out to the Home screen (banner hidden, watch → the drifting guide, guide → Options, Options → Home), so
         // both the program's and the guide preview's streams are stopped on the server before the runner kills the app.
