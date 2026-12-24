@@ -169,8 +169,7 @@ final class HolidayTests: XCTestCase {
         XCTAssertTrue(Holiday.halloween.has(film("Terrifier 3", 2024, "Horror", "Five years after the Halloween massacre, it is Christmas.")))
     }
 
-    /// The channel follows the new arrivals, and only when some holiday has enough films. The channels right behind it step
-    /// up to make room; every other keeps its number.
+    /// The channel follows the new arrivals, and only when some holiday has enough films. Every other keeps its number.
     func testLineup() throws {
         let now = date(2026, 12, 1)
         let base = DemoMediaServer.items.filter { !$0.genres.contains("Horror") }   // the demo's horror is Halloween's
@@ -181,14 +180,8 @@ final class HolidayTests: XCTestCase {
         XCTAssertEqual([h.id, h.name, h.tag], ["holiday", "Holiday Special", "Films for the nearest holiday"])
         XCTAssertEqual(h.rule, [.holiday])
         XCTAssertEqual(h.rule.map(\.label), ["Nearest holiday"])
-        XCTAssertEqual(festive.filter { $0.id != "holiday" }.map(\.id), plain.map(\.id))
+        XCTAssertEqual(festive.filter { $0.id != "holiday" }.map { [$0.id, String($0.number)] }, plain.map { [$0.id, String($0.number)] })
         XCTAssertEqual(festive[i - 1].id, plain.last { ["lead:new-movies", "lead:new-tv", "lead:just-added", "lead:unwatched", "lead:just-added-tv"].contains($0.id) }?.id)
-        XCTAssertEqual(h.number, festive[i - 1].number + 1)
-        XCTAssertTrue(zip(festive, festive.dropFirst()).allSatisfy { $0.number < $1.number })
-        XCTAssertEqual(festive[..<i].map(\.number), plain[..<i].map(\.number))
-        let moved = zip(festive[(i + 1)...], plain[i...]).prefix { $0.number != $1.number }.count
-        XCTAssertEqual(festive[(i + 1 + moved)...].map(\.number), plain[(i + moved)...].map(\.number))
-        XCTAssertLessThan(moved, 8)
         let ch = ChannelBuilder.channels([h], in: base + films, now: now)[0]
         XCTAssertEqual(ch.items.count, films.count)   // every holiday's films, Groundhog Day too; the day picks
         XCTAssertFalse(ch.items.contains { $0.kind == .episode })

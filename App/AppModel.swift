@@ -988,7 +988,7 @@ final class AppModel {
             if let v = e.trailerBreaks { defs[i].trailerBreaks = v }
             if let v = e.tuneMode { defs[i].tuneMode = v }
         }
-        // A new title can renumber most of the automatic lineup, onto a number the viewer gave to another channel.
+        // A new automatic channel can come with a number the viewer gave to another.
         defs = ChannelBuilder.numberedOnce(defs, taken: Set(custom.map(\.number) + [scrambled(edits[Channel.scrambledID]).number]),
                                            kept: Set(edits.filter { $0.value.number != nil }.keys))
         for i in auto.indices where edits[auto[i].id]?.number == nil { auto[i].number = defs[i].number }   // what a reset goes back to

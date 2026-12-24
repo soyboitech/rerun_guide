@@ -4,20 +4,21 @@ import Foundation
 public enum ChannelBuilder {
     /// The automatic channel lineup. Up front, when the library has enough for them: New Releases (films from this year and last),
     /// New This Season (TV from this year and last), Just Added (anything added in the last 60 days), Unwatched (films the
-    /// signed-in user hasn't seen), then the classic shelves (TV and films from before 1970). After that every genre shelf,
-    /// marathon, director, actor and year channel, scattered with a fixed seed so the lineup feels like cable rather than an
-    /// alphabetical list, yet is identical on every device.
+    /// signed-in user hasn't seen), the holiday's films, then the classic shelves (TV and films from before 1970). After that
+    /// every genre shelf, marathon, director, actor and year channel, scattered (`place`) so the lineup feels like cable rather
+    /// than an alphabetical list, yet is identical on every device.
     /// Genre shelves get retro names ("Studio Audience", "Gumshoe", "Toon Block"); unknown genres keep their own name.
     /// No channel mixes films and TV: a genre gets a films shelf with ≥ `minItems` films and a TV shelf with ≥ `minItems`
     /// episodes, and director, actor and year channels are films. Only the biggest groups make the lineup (`maxSeries`
     /// marathons, `maxPeople` directors and actors, 3 years), by the titles that were there when the day began: one added
     /// today takes no other channel off the dial before tomorrow. A channel whose episodes are all one show's plays In
-    /// order, like a marathon (`isOneShow`). `lists` (`automaticLists`) end it, a channel each, In order as the list is.
+    /// order, like a marathon (`isOneShow`). The viewer's favorites and `lists` (`automaticLists`, a channel each, In order as
+    /// the list is) end it.
     public static func automaticChannels(from library: [MediaItem], minItems: Int = 4, maxSeries: Int = 24, maxPeople: Int = 12,
                                          now: Date = .now, lists: [RuleChip] = []) -> [ChannelDefinition] {
         let now = Calendar.current.startOfDay(for: now)   // the same lineup all day
         func def(_ id: String, _ name: String, _ tag: String, _ rule: [RuleChip], order: PlayOrder = .shuffle) -> ChannelDefinition {
-            ChannelDefinition(id: id, number: 0, name: name, tag: tag, rule: rule, order: order)
+            ChannelDefinition(id: id, number: place(id), name: name, tag: tag, rule: rule, order: order)
         }
         func span(_ items: [MediaItem]) -> [RuleChip] {
             let years = items.compactMap(\.year)
@@ -99,11 +100,8 @@ public enum ChannelBuilder {
         let actors = biggest(byActor, maxPeople).map { def("actor:\($0)", $0, "Actor", [.actor($0), .movies]) }
         let years = biggest(byYear, 3).map { def("year:\($0)", "Class of ’" + String(format: "%02d", $0 % 100), "Films from \($0)", [.year($0), .movies]) }
 
-        // Scatter the rest with a fixed seed: same channels → same order on every device and launch.
-        var rng = SeededGenerator(seed: "retro-binge-dial")
-        let rest = (genres + themes + series + directors + actors + years).sorted { $0.id < $1.id }.shuffled(using: &rng)
-        var all = lead + rest
-        // Last, so they renumber nothing: the viewer's favorites (`MediaItem.favorite`), films and TV.
+        var all = lead + genres + themes + series + directors + actors + years
+        // The viewer's favorites (`MediaItem.favorite`), films and TV.
         for (id, name, tag, rule) in [("favorites:movies", "Viewer’s Choice", "Your favorite films", [RuleChip.favorite, .movies]),
                                       ("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", [RuleChip.favorite, .tv])] {
             let items = library.filter { i in rule.allSatisfy { matches($0, i, now: now) } }
@@ -116,23 +114,25 @@ public enum ChannelBuilder {
             default: break
             }
         }
-        var n = 0
-        for i in all.indices {
-            n = i == 0 ? 2 : n + 1 + Int(StableHash.fnv1a(all[i].id) % 3)
-            if n == Channel.scrambledNumber { n += 1 }   // 99 belongs to the scrambled channel
-            all[i].number = n
-        }
-        // Films for the nearest holiday, picked day by day (`Holiday`), after the new arrivals. The tag stays put: a lineup
-        // built on February 1 can still be up on the 2nd. Added once the rest are numbered, so only the few channels right
-        // behind it step up.
+        // Films for the nearest holiday, picked day by day (`Holiday`). The tag stays put: a lineup built on February 1 can
+        // still be up on the 2nd.
         if Holiday.airs(library, from: max(minItems, Holiday.minFilms)) {
-            let at = all.prefix { $0.id.hasPrefix("lead:") && !$0.id.hasPrefix("lead:classic") }.count
-            var holiday = def("holiday", "Holiday Special", "Films for the nearest holiday", [.holiday])
-            holiday.number = at == 0 ? 2 : all[at - 1].number + 1
-            all.insert(holiday, at: at)
-            all = numberedOnce(all, taken: [Channel.scrambledNumber], kept: [])
+            all.append(def("holiday", "Holiday Special", "Films for the nearest holiday", [.holiday]))
         }
-        return all
+        return numberedOnce(all.sorted { $0.id < $1.id }, taken: [Channel.scrambledNumber], kept: []).sorted { $0.number < $1.number }
+    }
+
+    /// The channels up front, in order.
+    private static let front = ["lead:new-movies", "lead:new-tv", "lead:just-added", "lead:unwatched", "lead:just-added-tv", "holiday",
+                                "lead:classic-tv", "lead:classic-movies"]
+
+    /// An automatic channel's number, from its id alone: 2 to 9 up front, 10 to 309 for the rest, 400 to 499 for the viewer's
+    /// favorites and lists. So a channel that comes or goes leaves the others theirs, but for the few beside it that met on
+    /// one number and stepped on (`numberedOnce`): of 130 channels 0.4 on average.
+    private static func place(_ id: String) -> Int {
+        if let i = front.firstIndex(of: id) { return 2 + i }
+        let own = Int(StableHash.fnv1a(id) % 300)
+        return ["favorites:", "playlist:", "collection:"].contains { id.hasPrefix($0) } ? 400 + own % 100 : 10 + own
     }
 
     /// How many titles a show, a person or a year has, and how many of them were there when the day began.
@@ -602,7 +602,7 @@ public enum GuideGenerator {
 
     /// The lineup by tier, in it the viewer's own channels last, then by id, hidden channels and channel 99 included. What a
     /// channel airs can move only the channels after it, so the ones whose items differ by device or by user go last (`tier`).
-    /// Never by number: one new channel gives most of the others another.
+    /// Never by number: a new channel can take another's.
     static func dependencyOrder(_ channels: [Channel]) -> [Channel] {
         channels.map { (tier($0), $0) }.enumerated().sorted { a, b in
             let (x, y) = (a.element, b.element)

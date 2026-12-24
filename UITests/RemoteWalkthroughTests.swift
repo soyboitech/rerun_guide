@@ -238,7 +238,7 @@ final class RemoteWalkthroughTests: XCTestCase {
     /// The bundled Soyboi spot: forced onto the first load, it plays labeled as an ad with its Skip chip, then hands back
     /// to the program by itself when it ends.
     func testHouseSpot() {
-        app.launchArguments += ["-tuneOverride", "2", "-spotOverride", "YES"]
+        app.launchArguments += ["-tuneOverride", "4", "-spotOverride", "YES"]
         app.launch(); Thread.sleep(forTimeInterval: 12); shot("85-house-spot")
         XCTAssertTrue(focusDescription(["Ad, Message"]).hasPrefix("Ad, Message from Soyboi"), "the spot should be described as an ad")
         // Left brings the banner up for 6 s. The spot is a plain file, where AVPlayer crashes if its text style rules go to nil.
@@ -289,7 +289,7 @@ final class RemoteWalkthroughTests: XCTestCase {
     /// itself: no press in between. The hold ends when the picture really plays again, so the demo's sample has to load
     /// (the network): without it the last check fails though the app did nothing wrong.
     func testCallHoldsTheProgram() {
-        app.launchArguments += ["-tuneOverride", "2", "-interruptOverride", "12"]
+        app.launchArguments += ["-tuneOverride", "4", "-interruptOverride", "12"]
         app.launch()
         let start = Date.now
         // A break holds nothing (its spot neither): Play/Pause is its program again, before the call comes.
@@ -312,7 +312,7 @@ final class RemoteWalkthroughTests: XCTestCase {
     /// Music the viewer starts over a program (a stand-in: the call above, whose sound plays on 10 s longer): the program is
     /// held past the point where the call alone would have let it go, and plays on by itself once the music stops.
     func testMusicHoldsTheProgram() {
-        app.launchArguments += ["-tuneOverride", "2", "-interruptOverride", "12", "-otherAudioOverride", "22"]
+        app.launchArguments += ["-tuneOverride", "4", "-interruptOverride", "12", "-otherAudioOverride", "22"]
         app.launch()
         let start = Date.now
         while Date.now < start.addingTimeInterval(10) {   // a break holds nothing: its program first, as above
@@ -334,7 +334,7 @@ final class RemoteWalkthroughTests: XCTestCase {
     /// The spot's Skip chip: Select does nothing during the 5 s countdown, then ends the spot the way its own end does
     /// (the program, or a break's trailers / station card, takes over).
     func testSkipHouseSpot() {
-        app.launchArguments += ["-tuneOverride", "2", "-spotOverride", "YES"]
+        app.launchArguments += ["-tuneOverride", "4", "-spotOverride", "YES"]
         app.launch()
         let ad = ["Ad, Message"], until = Date.now.addingTimeInterval(20)
         while focusDescription(ad).isEmpty, Date.now < until { Thread.sleep(forTimeInterval: 0.25) }
@@ -346,7 +346,7 @@ final class RemoteWalkthroughTests: XCTestCase {
         XCTAssertTrue(focusDescription(ad).contains("Select to skip"))
         press(.select); Thread.sleep(forTimeInterval: 4); shot("89-spot-skipped")
         XCTAssertTrue(focusDescription(ad).isEmpty, "Select after the countdown should end the spot")
-        XCTAssertFalse(focusDescription(["Channel 2 "]).isEmpty, "the channel should follow the spot")
+        XCTAssertFalse(focusDescription(["Channel 4 "]).isEmpty, "the channel should follow the spot")
         for _ in 0..<6 where app.state == .runningForeground { press(.menu); Thread.sleep(forTimeInterval: 2) }   // as testHouseSpot
         XCTAssertNotEqual(app.state, .runningForeground)
     }
@@ -371,7 +371,7 @@ final class RemoteWalkthroughTests: XCTestCase {
     /// Paused: the banner, then the pause bar alone, then the program's art 15 s in; Back with the art up puts the art
     /// away and stays paused on the player.
     func testPauseArt() {
-        app.launchArguments += ["-tuneOverride", "2"]
+        app.launchArguments += ["-tuneOverride", "4"]
         app.launch(); Thread.sleep(forTimeInterval: 12)
         press(.playPause)
         if focusDescription(["Paused"]).isEmpty { press(.playPause) }   // a break: Play/Pause restarted the program, this pauses it
@@ -408,7 +408,7 @@ final class RemoteWalkthroughTests: XCTestCase {
     /// Out to the Home screen mid-program and back: the app stops its stream on the way out (watch the server's session
     /// count meanwhile to confirm) and plays again on return, banner up, without a second tune-in card.
     func testBackgroundAndReturn() {
-        app.launchArguments += ["-tuneOverride", "2"]
+        app.launchArguments += ["-tuneOverride", "4"]
         app.launch(); Thread.sleep(forTimeInterval: 12); shot("100-watching")
         remote.press(.home); Thread.sleep(forTimeInterval: 12)
         app.activate(); Thread.sleep(forTimeInterval: 8); shot("101-back-from-home")
@@ -590,9 +590,9 @@ final class RemoteWalkthroughTests: XCTestCase {
         openOptions(); press(.down, 5)                                             // Guide(1) → Go to channel(6)
         XCTAssertTrue(focusDescription(["Options"]).hasSuffix("Go to channel, type a channel number"))
         press(.select); Thread.sleep(forTimeInterval: 1); shot("161-go-to-channel-field")
-        typeInField("2")
+        typeInField("4")
         press(.menu); Thread.sleep(forTimeInterval: 3); shot("162-go-to-channel-watch")   // Menu closes the keyboard, which commits
-        XCTAssertTrue(watching(2), "Go to channel 2 should land on the player on channel 2")
+        XCTAssertTrue(watching(4), "Go to channel 4 should land on the player on channel 4")
         for _ in 0..<6 where app.state == .runningForeground { press(.menu); Thread.sleep(forTimeInterval: 2) }
     }
 

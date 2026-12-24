@@ -13,10 +13,6 @@ out["now"] = now.timeIntervalSince1970
 
 var g = SeededGenerator(seed: "parity|2026-10-24")
 out["seeded"] = (0..<8).map { _ in String(g.next()) }
-var g2 = SeededGenerator(seed: "shuffle-check")
-out["shuffle20"] = Array(0..<20).shuffled(using: &g2)
-var g3 = SeededGenerator(seed: "bounded")
-out["bounded"] = (0..<12).map { i in Int.random(in: 0..<(i + 3) * 7, using: &g3) }
 out["fnv1a"] = ["", "a", "genre:Comedy:tv", "retro-binge-dial", "Rerun Guide ✓"].map { ["s": $0, "h": String(StableHash.fnv1a($0))] }
 
 // Films: addedAt pinned to `now` as the ports pin it (the demo's follows the wall clock), every third one watched

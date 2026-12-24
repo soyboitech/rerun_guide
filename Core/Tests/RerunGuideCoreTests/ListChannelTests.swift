@@ -46,11 +46,12 @@ final class ListChannelTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let plain = ChannelBuilder.automaticChannels(from: demo, now: now), defs = ChannelBuilder.automaticChannels(from: demo, now: now, lists: chips)
         XCTAssertEqual(Array(defs.dropLast(2)), plain)
-        XCTAssertEqual(defs.suffix(2).map { [$0.id, $0.name, $0.tag] }, [["playlist:a", "A", "Playlist"], ["collection:c", "C", "Collection"]])
+        XCTAssertEqual(ChannelBuilder.automaticChannels(from: demo, now: now, lists: [chips[0]]).last, defs.first { $0.id == "playlist:a" })   // one list gone: the other keeps its number
+        XCTAssertEqual(defs.suffix(2).map { [$0.id, $0.name, $0.tag] }.sorted { $0[1] < $1[1] }, [["playlist:a", "A", "Playlist"], ["collection:c", "C", "Collection"]])
         XCTAssertTrue(defs.suffix(2).allSatisfy { $0.order == .inOrder && !$0.isCustom })
         let table = ["a": rows["a"]!, "c": films]
         let bare = ChannelBuilder.channels(plain, in: demo, now: now), channels = ChannelBuilder.channels(defs, in: demo, now: now, lists: table)
-        XCTAssertEqual(channels[channels.count - 2].items.map(\.id), rows["a"])
+        XCTAssertEqual(channels.first { $0.id == "playlist:a" }?.items.map(\.id), rows["a"])
         for d in 0..<60 {   // one day alone says little: they have to want the same film at the same time
             let day = now.addingTimeInterval(Double(d) * 86_400), after = GuideGenerator.schedule(lineup: channels, day: day)
             for (id, slots) in GuideGenerator.schedule(lineup: bare, day: day) { XCTAssertEqual(after[id], slots, "\(id) on day \(d)") }
