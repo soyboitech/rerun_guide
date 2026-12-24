@@ -87,6 +87,20 @@ final class HolidayTests: XCTestCase {
         XCTAssertEqual(pick(2027, 2, 2, in: two), "Christmas")
     }
 
+    /// A channel that turns up with a holiday's fourth film, today, was not there this morning, whatever it had for other
+    /// holidays: it moves nothing, and airs the film.
+    func testTurnsUpToday() {
+        let old = films.filter { ["christmas0", "christmas1", "christmas2", "halloween0", "halloween1"].contains($0.id) }
+        for d in 1...20 {
+            let day = cal.startOfDay(for: date(2026, 12, d)), new = film("new", "New", overview: "Santa Claus is back.").with(watched: false, addedAt: day, seriesID: nil, favorite: false)
+            let holiday = Channel(definition: ChannelDefinition(id: "holiday", number: 5, name: "Holiday Special", tag: "", rule: [.holiday]), items: old + [new])
+            let other = Channel(id: "other", number: 9, name: "Other", items: old)
+            let out = GuideGenerator.schedule(lineup: [holiday, other], day: day, calendar: cal)
+            XCTAssertEqual(out["other"], GuideGenerator.schedule(for: other, day: day, calendar: cal))
+            XCTAssertTrue(out["holiday"]!.contains { $0.item.id == "new" })
+        }
+    }
+
     /// Romance is Valentine's and horror Halloween's, but not a kids' horror (the `.genre` rule's own exception).
     func testGenres() {
         XCTAssertTrue(Holiday.valentines.has(film("r", "R", genres: ["Romance"])))

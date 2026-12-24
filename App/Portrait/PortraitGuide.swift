@@ -57,7 +57,9 @@ struct PortraitHeader: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        TimelineView(.everyMinute) { ctx in content(now: ctx.date) }
+        TimelineView(.everyMinute) { ctx in
+            content(now: ctx.date).onChange(of: ctx.date, initial: true) { model.dayTurned(ctx.date) }
+        }
     }
 
     private func content(now: Date) -> some View {

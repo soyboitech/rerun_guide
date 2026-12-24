@@ -181,8 +181,8 @@ struct Playback: Equatable {
     /// the program plays on when it does. The viewer's own Play, a skip, another tune, the sleep timer and the
     /// picture-in-picture window starting end it too.
     var held = false
-    /// The slot that was on when we tuned, kept until it ends so a library refresh (which reshuffles lineups) can't
-    /// swap the program under the viewer. nil = derive from the schedule.
+    /// The slot that was on when we tuned, kept until it ends so a library refresh (which can move today's schedule: a
+    /// title is gone, or came before today) can't swap the program under the viewer. nil = derive from the schedule.
     var slot: Slot? = nil
     /// Per-program track override from the banner picker (or the subtitle fallback), for `itemID` only; nil or another
     /// item = resolve from Settings. Kept by a re-tune to the same program (Start over, Back to live); any other tune drops it.
@@ -263,15 +263,17 @@ final class AppModel {
     @ObservationIgnored var listAsk = 0
     @ObservationIgnored var listAsking = false
     @ObservationIgnored private var libraryGen = 0
-    /// Items the open-the-app check (`checkRecentlyAdded`) found since the last full load. Only the "what's new" channels
-    /// (`ChannelBuilder.isFresh`) and the list channels, whose rows name what they air, see them; the next full load folds
-    /// them into `library`.
+    /// Items the open-the-app check (`checkRecentlyAdded`) found since the last full load, which folds them into `library`.
+    /// The channels have them at once: one that shows what's new airs a title the day it is added, the others from the next
+    /// (`GuideGenerator.schedule`).
     @ObservationIgnored var freshItems: [MediaItem] = [] { didSet { searchIndex = nil } }
     @ObservationIgnored private var checkingRecent = false
     /// The newest items the last open-the-app check saw, by id and duplicate key: the same list again has nothing new (a
     /// 4K copy merged away would otherwise look new on every open), but an item the server matched since may be a copy.
     @ObservationIgnored private var lastRecent: [String] = []
     @ObservationIgnored private var rebuildGen = 0
+    /// The day `channels` were made for (`dayTurned`).
+    @ObservationIgnored private var lineupDay: Date?
     /// When the app last went looking for a Plex server that stopped answering (at most once a minute).
     @ObservationIgnored private var lastPlexRecovery: Date?
     #if !os(tvOS)
@@ -885,12 +887,24 @@ final class AppModel {
     /// refresh evaluates every rule chip against thousands of items) and sorted by number.
     func rebuildChannelsAsync() async {
         rebuildGen += 1; let gen = rebuildGen   // a newer rebuild (a full load landing mid-way) must not be overwritten
+        let day = Calendar.current.startOfDay(for: .now)
         var r = await Self.resolveChannels(library, fresh: freshItems, edits: persisted.channelEdits, custom: persisted.customChannels, lists: lists, autoLists: autoLists ?? [])
         guard gen == rebuildGen else { return }
         if migrateGenreIDs(r) { r = await Self.resolveChannels(library, fresh: freshItems, edits: persisted.channelEdits, custom: persisted.customChannels, lists: lists, autoLists: autoLists ?? []) }
         guard gen == rebuildGen else { return }
-        autoDefinitions = r.auto; channels = r.channels
+        // A channel that leaves the lineup takes its program along (`watchInfo`): while it is watched the old lineup stays,
+        // and the guide makes the new one (`dayTurned`).
+        if screen == .watch, let on = playback?.channelID, channel(on) != nil, !r.channels.contains(where: { $0.id == on }) { lineupDay = .distantPast; return }
+        autoDefinitions = r.auto; channels = r.channels; lineupDay = day
         if screen == .guide { holdForLaunch() }   // the lineup came in under the guide's loader
+    }
+
+    /// The guide's clock: the lineup is made for a day (`ChannelBuilder.automaticChannels`), so it is made again once that is
+    /// over. While a program is on it waits for the guide, as `rebuildChannelsAsync` does.
+    func dayTurned(_ now: Date) {
+        guard let day = lineupDay, day != Calendar.current.startOfDay(for: now) else { return }
+        lineupDay = nil
+        Task { await rebuildChannelsAsync() }
     }
 
     /// Carry hidden flags and edits across a genre shelf's split into films + TV or merge back (GenreIDMigration).
@@ -926,11 +940,12 @@ final class AppModel {
         ChannelBuilder.listRows(lists, in: library)
     }
 
-    /// The lineup (which automatic channels exist, and their numbers) comes from `library` and the server's lists, both read
-    /// with a full load, so newly found items never renumber it; `fresh` only adds to the "what's new" channels.
+    /// The lineup (which automatic channels exist, and their numbers) comes from `library`, the server's lists and what of
+    /// `fresh` was there when the day began, so an item found on the day it is added never renumbers it.
     nonisolated static func resolve(_ library: [MediaItem], fresh: [MediaItem] = [], edits: [String: ChannelEdit], custom: [ChannelDefinition],
                                     lists: [String: [String]] = [:], autoLists: [RuleChip] = []) -> (auto: [ChannelDefinition], channels: [Channel]) {
-        var auto = ChannelBuilder.automaticChannels(from: library, lists: autoLists)
+        let today = Calendar.current.startOfDay(for: .now), early = fresh.filter { $0.addedAt.map { $0 < today } ?? true }
+        var auto = ChannelBuilder.automaticChannels(from: library + early, lists: autoLists)
         var defs = auto
         for i in defs.indices {
             guard let e = edits[defs[i].id] else { continue }
@@ -945,7 +960,7 @@ final class AppModel {
                                            kept: Set(edits.filter { $0.value.number != nil }.keys))
         for i in auto.indices where edits[auto[i].id]?.number == nil { auto[i].number = defs[i].number }   // what a reset goes back to
         defs += custom
-        var resolved = ChannelBuilder.channels(defs, in: library, fresh: fresh, lists: lists)
+        var resolved = ChannelBuilder.channels(defs, in: library + fresh, lists: lists)
         if !library.isEmpty { resolved.append(scrambled(edits[Channel.scrambledID])) }   // channel 99 rides along with any real lineup
         return (auto, resolved.sorted { ($0.number, $0.id) < ($1.number, $1.id) })
     }
@@ -961,7 +976,7 @@ final class AppModel {
     /// Replace (or insert) one channel from its definition: one library filter instead of one per definition.
     private func splice(_ d: ChannelDefinition) {
         var next = channels.filter { $0.id != d.id }
-        next += d.id == Channel.scrambledID ? [Self.scrambled(persisted.channelEdits[d.id])] : ChannelBuilder.channels([d], in: library, fresh: freshItems, lists: lists)
+        next += d.id == Channel.scrambledID ? [Self.scrambled(persisted.channelEdits[d.id])] : ChannelBuilder.channels([d], in: library + freshItems, lists: lists)
         next.sort { ($0.number, $0.id) < ($1.number, $1.id) }
         channels = next
     }
@@ -1199,9 +1214,8 @@ final class AppModel {
         let link = persisted.serverConfig?.link ?? ""
         if autoLists == nil, let saved = ListCache.load(link: link) { lists = saved.lists; autoLists = saved.auto }
         if library.isEmpty, let cached = await LibraryCache.load(link: link) {
-            let merged = await Self.merged(cached)   // a cache written before copies were merged
             guard gen == libraryGen else { return }
-            library = merged; await rebuildChannelsAsync(); applyTuneOverride(); applyPendingTune()
+            library = cached; await rebuildChannelsAsync(); applyTuneOverride(); applyPendingTune()
             guard gen == libraryGen else { return }
         }
         guard refresh else { return }
@@ -1282,8 +1296,8 @@ final class AppModel {
     }
 
     /// Opening the app (launch, or back from the Home screen): ask the server for what's been added since the last full
-    /// load, so Just Added, New Releases and New This Season are current. Every other channel keeps today's lineup until
-    /// the next full load. Best effort and silent: on any error the guide keeps what it has.
+    /// load, so Just Added, New Releases and New This Season are current, and the other channels have it from tomorrow. Best
+    /// effort and silent: on any error the guide keeps what it has.
     func checkRecentlyAdded() async {
         guard let server, !library.isEmpty, !libraryLoading, !checkingRecent else { return }
         checkingRecent = true; defer { checkingRecent = false }
@@ -1301,11 +1315,11 @@ final class AppModel {
             let recent = try await server.recentlyAdded(in: chosen, limit: 50)
             let seen = recent.map { "\($0.id)|\(Duplicates.key($0) ?? "")" }
             guard gen == libraryGen, !libraryLoading, seen != lastRecent else { return }
-            let known = Set(library.map(\.id))
+            let known = Set(library.map(\.id)), found = recent + freshItems   // the finds so far too: a big import pushes them out of the newest 50
             var fresh: [MediaItem] = []
-            if recent.contains(where: { !known.contains($0.id) }) {   // else nothing is new: no merge (it's the whole library)
+            if found.contains(where: { !known.contains($0.id) }) {   // else nothing is new: no merge (it's the whole library)
                 // The library first: a copy of a film here isn't new. Among the new, a 4K copy only if there's no other.
-                fresh = await Self.merged(library + Duplicates.merge(recent, lastResort: Duplicates.lastResort(librarySections)))
+                fresh = await Self.merged(library + Duplicates.merge(found, lastResort: Duplicates.lastResort(librarySections)))
                     .filter { !known.contains($0.id) }
             }
             guard gen == libraryGen, !libraryLoading else { return }

@@ -78,6 +78,7 @@ private struct GuideContent: View {
             }
         }
         .frame(width: sw, height: 1080)
+        .onChange(of: now, initial: true) { model.dayTurned(now) }
     }
 }
 

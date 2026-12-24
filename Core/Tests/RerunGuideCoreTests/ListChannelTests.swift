@@ -30,12 +30,6 @@ final class ListChannelTests: XCTestCase {
         XCTAssertFalse(ChannelBuilder.matches(.playlist(id: "pl", title: "Mix"), m3))
         XCTAssertTrue(ChannelBuilder.channels([def], in: demo).isEmpty)   // no row in the table: nothing to air
         XCTAssertEqual(ChannelBuilder.channels([def], in: demo, lists: ["pl": ids]).first?.items.count, ids.count)
-        // A title added since the last full load airs on a list made of it, as on Just Added; not on another custom channel.
-        let new = MediaItem(id: "new", kind: .movie, title: "New", year: 2026, runtime: 6000)
-        let mixed = ChannelBuilder.channels([def], in: demo, fresh: [new], lists: ["pl": ["new"] + ids])
-        XCTAssertEqual(mixed.first?.items.first?.id, "new")
-        let actor = ChannelDefinition(id: "custom:a", number: 61, name: "New", tag: "Actor", rule: [.movies], isCustom: true)
-        XCTAssertFalse(ChannelBuilder.channels([actor], in: demo, fresh: [new]).first?.items.contains { $0.id == "new" } ?? true)
     }
 
     /// The server's lists as channels of their own: the biggest of them, by name; from 4 titles, and the same titles once;
@@ -55,10 +49,12 @@ final class ListChannelTests: XCTestCase {
         XCTAssertEqual(defs.suffix(2).map { [$0.id, $0.name, $0.tag] }, [["playlist:a", "A", "Playlist"], ["collection:c", "C", "Collection"]])
         XCTAssertTrue(defs.suffix(2).allSatisfy { $0.order == .inOrder && !$0.isCustom })
         let table = ["a": rows["a"]!, "c": films]
-        let before = GuideGenerator.schedule(lineup: ChannelBuilder.channels(plain, in: demo, now: now), day: now)
-        let channels = ChannelBuilder.channels(defs, in: demo, now: now, lists: table), after = GuideGenerator.schedule(lineup: channels, day: now)
+        let bare = ChannelBuilder.channels(plain, in: demo, now: now), channels = ChannelBuilder.channels(defs, in: demo, now: now, lists: table)
         XCTAssertEqual(channels[channels.count - 2].items.map(\.id), rows["a"])
-        for (id, slots) in before { XCTAssertEqual(after[id], slots, id) }
+        for d in 0..<60 {   // one day alone says little: they have to want the same film at the same time
+            let day = now.addingTimeInterval(Double(d) * 86_400), after = GuideGenerator.schedule(lineup: channels, day: day)
+            for (id, slots) in GuideGenerator.schedule(lineup: bare, day: day) { XCTAssertEqual(after[id], slots, "\(id) on day \(d)") }
+        }
     }
 
     /// The chips save as `series` does; saved definitions read one at a time skip one with a chip this build cannot read,

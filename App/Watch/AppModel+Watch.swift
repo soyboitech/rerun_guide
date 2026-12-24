@@ -29,7 +29,7 @@ struct WatchInfo {
 extension AppModel {
     func watchInfo(at now: Date = .now) -> WatchInfo? {
         guard let pb = playback, let ch = channel(pb.channelID) ?? visibleChannels.first else { return nil }
-        // The slot tune() snapshotted, unless its channel is gone: a library refresh reshuffles every lineup and the
+        // The slot tune() snapshotted, unless its channel is gone: a library refresh can move today's schedule and the
         // program must not change under the viewer. Live rolls into the current schedule once the snapshot ends.
         let kept = ch.id == pb.channelID ? pb.slot : nil
         if pb.mode == .start, let s = kept ?? slot(ch, startingAt: pb.programStart) ?? slotOnAir(ch, at: now) {

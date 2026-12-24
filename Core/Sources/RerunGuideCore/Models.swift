@@ -47,7 +47,8 @@ public struct MediaItem: Identifiable, Hashable, Codable, Sendable {
     public let actors: [String]
     /// Which `LibrarySection` it came from, when known.
     public let libraryID: String?
-    /// When the server added it to the library (Plex addedAt, Emby/Jellyfin DateCreated). Drives "Just Added".
+    /// When the server added it to the library (Plex addedAt, Emby/Jellyfin DateCreated). Drives "Just Added", and the
+    /// day it joins its channels (`GuideGenerator.schedule`).
     public let addedAt: Date?
     /// The signed-in user has watched it, as the server says (Plex viewCount, Emby/Jellyfin UserData.Played). Drives
     /// "Unwatched". Not optional, so the library cache needs the key: a cache written before it is unreadable and refetched.
@@ -455,8 +456,9 @@ public struct PlaybackSource: Sendable {
 
 /// Process-independent hashing. Swift's `hashValue` is seeded per launch and must never feed anything deterministic.
 public enum StableHash {
-    public static func fnv1a(_ s: String) -> UInt64 {
-        var h: UInt64 = 0xcbf29ce484222325
+    /// `from`: the hash so far of what comes before `s`.
+    public static func fnv1a(_ s: String, _ from: UInt64 = 0xcbf29ce484222325) -> UInt64 {
+        var h = from
         for b in s.utf8 { h ^= UInt64(b); h = h &* 0x100000001b3 }
         return h
     }

@@ -10,10 +10,12 @@ public enum ChannelBuilder {
     /// Genre shelves get retro names ("Studio Audience", "Gumshoe", "Toon Block"); unknown genres keep their own name.
     /// No channel mixes films and TV: a genre gets a films shelf with ≥ `minItems` films and a TV shelf with ≥ `minItems`
     /// episodes, and director, actor and year channels are films. Only the biggest groups make the lineup (`maxSeries`
-    /// marathons, `maxPeople` directors and actors, 3 years). A channel whose episodes are all one show's plays In order,
-    /// like a marathon (`isOneShow`). `lists` (`automaticLists`) end it, a channel each, In order as the list is.
+    /// marathons, `maxPeople` directors and actors, 3 years), by the titles that were there when the day began: one added
+    /// today takes no other channel off the dial before tomorrow. A channel whose episodes are all one show's plays In
+    /// order, like a marathon (`isOneShow`). `lists` (`automaticLists`) end it, a channel each, In order as the list is.
     public static func automaticChannels(from library: [MediaItem], minItems: Int = 4, maxSeries: Int = 24, maxPeople: Int = 12,
                                          now: Date = .now, lists: [RuleChip] = []) -> [ChannelDefinition] {
+        let now = Calendar.current.startOfDay(for: now)   // the same lineup all day
         func def(_ id: String, _ name: String, _ tag: String, _ rule: [RuleChip], order: PlayOrder = .shuffle) -> ChannelDefinition {
             ChannelDefinition(id: id, number: 0, name: name, tag: tag, rule: rule, order: order)
         }
@@ -42,18 +44,20 @@ public enum ChannelBuilder {
             if items.count >= minItems { lead.append(def(id, name, tag, rule, order: isOneShow(items) ? .inOrder : order)) }
         }
 
-        var byGenre: [String: [MediaItem]] = [:], bySeries: [String: (title: String, eps: [MediaItem])] = [:]
-        var byDirector: [String: Int] = [:], byActor: [String: Int] = [:], byYear: [Int: Int] = [:]
+        var byGenre: [String: [MediaItem]] = [:], showTitle: [String: String] = [:], bySeries: [String: Tally] = [:]
+        var byDirector: [String: Tally] = [:], byActor: [String: Tally] = [:], byYear: [Int: Tally] = [:]
         for item in library {
+            let began = item.addedAt.map { $0 < now } ?? true
             for g in item.genres { byGenre[g, default: []].append(item) }
             switch item.kind {
             case .episode:
                 guard let key = item.seriesID ?? item.seriesTitle else { continue }
-                bySeries[key, default: (item.seriesTitle ?? key, [])].eps.append(item)
+                if showTitle[key] == nil { showTitle[key] = item.seriesTitle ?? key }
+                bySeries[key, default: Tally()].add(began)
             case .movie:
-                for d in item.directors { byDirector[d, default: 0] += 1 }
-                for a in item.actors { byActor[a, default: 0] += 1 }
-                if let y = item.year { byYear[y, default: 0] += 1 }
+                for d in item.directors { byDirector[d, default: Tally()].add(began) }
+                for a in item.actors { byActor[a, default: Tally()].add(began) }
+                if let y = item.year { byYear[y, default: Tally()].add(began) }
             }
         }
 
@@ -84,17 +88,16 @@ public enum ChannelBuilder {
             def("theme:monsters", "Creature Feature", "Monster movies",
                 [.movies, .anyGenre(monsterGenres), .keywords(monsterWords)]),
         ].filter { count($0.rule) >= minItems }
-        let series = bySeries.filter { $0.value.eps.count >= minItems }
-            .sorted { ($1.value.eps.count, $0.key) < ($0.value.eps.count, $1.key) }.prefix(maxSeries).map {
-            def("series:\($0.key)", $0.value.title, "Marathon", [.series(id: $0.key, title: $0.value.title)], order: .inOrder)
+        /// The biggest groups, then those that had too few for a channel when the day began.
+        func biggest<K: Comparable>(_ groups: [K: Tally], _ max: Int) -> [K] {
+            func size(_ t: Tally) -> (Int, Int) { t.began >= minItems ? (t.began, 0) : (0, t.all) }
+            let sized = groups.filter { $0.value.all >= minItems }.map { (size: size($0.value), key: $0.key) }   // a step of its own: in one, it takes the compiler 7 s
+            return sized.sorted { a, b in a.size != b.size ? a.size > b.size : a.key < b.key }.prefix(max).map(\.key)
         }
-        func top(_ counts: [String: Int]) -> [String] {
-            counts.filter { $0.value >= minItems }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(maxPeople).map(\.key)
-        }
-        let directors = top(byDirector).map { def("director:\($0)", $0, "Director", [.director($0), .movies]) }
-        let actors = top(byActor).map { def("actor:\($0)", $0, "Actor", [.actor($0), .movies]) }
-        let years = byYear.filter { $0.value >= minItems }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(3)
-            .map { def("year:\($0.key)", "Class of ’" + String(format: "%02d", $0.key % 100), "Films from \($0.key)", [.year($0.key), .movies]) }
+        let series = biggest(bySeries, maxSeries).map { def("series:\($0)", showTitle[$0]!, "Marathon", [.series(id: $0, title: showTitle[$0]!)], order: .inOrder) }
+        let directors = biggest(byDirector, maxPeople).map { def("director:\($0)", $0, "Director", [.director($0), .movies]) }
+        let actors = biggest(byActor, maxPeople).map { def("actor:\($0)", $0, "Actor", [.actor($0), .movies]) }
+        let years = biggest(byYear, 3).map { def("year:\($0)", "Class of ’" + String(format: "%02d", $0 % 100), "Films from \($0)", [.year($0), .movies]) }
 
         // Scatter the rest with a fixed seed: same channels → same order on every device and launch.
         var rng = SeededGenerator(seed: "retro-binge-dial")
@@ -122,7 +125,7 @@ public enum ChannelBuilder {
         // Films for the nearest holiday, picked day by day (`Holiday`), after the new arrivals. The tag stays put: a lineup
         // built on February 1 can still be up on the 2nd. Added once the rest are numbered, so only the few channels right
         // behind it step up.
-        if Holiday.allCases.contains(where: { h in library.lazy.filter(h.has).count >= max(minItems, Holiday.minFilms) }) {
+        if Holiday.airs(library, from: max(minItems, Holiday.minFilms)) {
             let at = all.prefix { $0.id.hasPrefix("lead:") && !$0.id.hasPrefix("lead:classic") }.count
             var holiday = def("holiday", "Holiday Special", "Films for the nearest holiday", [.holiday])
             holiday.number = at == 0 ? 2 : all[at - 1].number + 1
@@ -130,6 +133,12 @@ public enum ChannelBuilder {
             all = numberedOnce(all, taken: [Channel.scrambledNumber], kept: [])
         }
         return all
+    }
+
+    /// How many titles a show, a person or a year has, and how many of them were there when the day began.
+    private struct Tally {
+        var all = 0, began = 0
+        mutating func add(_ early: Bool) { all += 1; if early { began += 1 } }
     }
 
     /// `defs` (the automatic channels, with the viewer's edits on them) with no number twice: a typed number reaches one
@@ -218,6 +227,7 @@ public enum ChannelBuilder {
     /// the list's own order; the rule's other chips still narrow them.
     public static func resolve(_ definition: ChannelDefinition, in library: [MediaItem], now: Date = .now,
                                lists: [String: [String]] = [:]) -> [MediaItem] {
+        let now = Calendar.current.startOfDay(for: now)   // a title leaves an Added chip's days at midnight, not in mid-day
         // A marathon whose show's copies were merged under another library's (`Duplicates`) follows it by title.
         // ponytail: a show gone from the library hands its chip to another of the same name, if any; say so if it bites.
         let rule = definition.rule.map { chip -> RuleChip in
@@ -313,22 +323,16 @@ public enum ChannelBuilder {
     static let monsterGenres = ["Horror", "Science Fiction", "Sci-Fi", "Action", "Adventure"]
 
     /// The "what's new" channels: New Releases, New This Season, Just Added, and any channel with an "Added in the last N
-    /// days" chip. They also see the new items found by the check that runs when the app opens, between full library loads.
+    /// days" chip.
     public static func isFresh(_ d: ChannelDefinition) -> Bool {
         ["lead:new-movies", "lead:new-tv", "lead:just-added", "lead:just-added-tv"].contains(d.id)
             || d.rule.contains { if case .addedWithin = $0 { true } else { false } }
     }
 
-    /// `channels(_:in:now:)`, with `fresh` (newly added items not yet in `library`) given to the `isFresh` channels and to
-    /// the list channels, whose rows name what they air (a list made of new titles airs them at once): every other channel
-    /// keeps resolving from `library`, so its lineup for the day holds still until the next full load.
-    public static func channels(_ definitions: [ChannelDefinition], in library: [MediaItem], fresh: [MediaItem], now: Date = .now,
-                                lists: [String: [String]] = [:]) -> [Channel] {
-        guard !fresh.isEmpty else { return channels(definitions, in: library, now: now, lists: lists) }
-        let wide = { (d: ChannelDefinition) in isFresh(d) || d.listID != nil }
-        return channels(definitions.filter { !wide($0) }, in: library, now: now, lists: lists)
-            + channels(definitions.filter(wide), in: library + fresh, now: now, lists: lists)
-    }
+    /// The channels that air a title from the day it was added: the `isFresh` ones, which are there to show it, and the list
+    /// channels, whose rows name what they air (a list made of new titles airs them at once). On every other channel it
+    /// joins the next day (`GuideGenerator.schedule`).
+    static func airsSameDay(_ d: ChannelDefinition) -> Bool { isFresh(d) || d.listID != nil }
 
     /// Resolve definitions against the library, dropping channels with nothing to air.
     public static func channels(_ definitions: [ChannelDefinition], in library: [MediaItem], now: Date = .now,
@@ -453,7 +457,8 @@ public enum ChannelBuilder {
 /// FNV-1a 64 of a string seeding SplitMix64. Stable across processes and devices, unlike `Hasher`.
 struct SeededGenerator: RandomNumberGenerator {
     private var state: UInt64
-    init(seed: String) { state = StableHash.fnv1a(seed) }
+    init(seed: String) { self.init(state: StableHash.fnv1a(seed)) }
+    init(state: UInt64) { self.state = state }
     mutating func next() -> UInt64 {
         state &+= 0x9e37_79b9_7f4a_7c15
         var z = state
@@ -469,12 +474,19 @@ public enum GuideGenerator {
     public static let blockLength: TimeInterval = 30 * 60
     /// Breathing room so a 28-minute episode isn't jammed into one block: ceil((runtime + 3 min) / 30 min) blocks.
     public static let pad: TimeInterval = 3 * 60
+    /// A channel with fewer titles than this when a day begins (the automatic channels' `minItems`) is a new one.
+    static let few = 4
 
     /// Every channel of `lineup` tiling `day` from local midnight to the next local midnight, by channel id.
+    /// A day depends only on the titles that were there when it began (`MediaItem.addedAt`; one with no date always was):
+    /// a title added during the day joins at midnight, so it moves nothing that is on. Two kinds of channel air it the
+    /// same day: the ones that are there to show it (`ChannelBuilder.airsSameDay`), and those with fewer than `few` titles
+    /// when the day began, or a new library's guide would be empty until midnight. They are scheduled again with it, last,
+    /// and give way to all the others, which gave way to what they aired without it.
     /// In order channels, and Shuffle channels of two or more shows' episodes (the shows take turns), run on a tape that
-    /// carries on across midnight through the calendar year (`Tape`, `tileRun`). The others draw a pool per day: shuffle
-    /// = seeded shuffle (seed = channel.id + yyyy-MM-dd); newest first = the channel's item order rotated by a seeded
-    /// offset (`tile`). Channels are scheduled in `dependencyOrder`, and each passes over a film or episode that a channel
+    /// carries on across midnight through the calendar year (`Tape`, `tileRun`). The others draw a pool per day (`pool`,
+    /// `tile`): shuffle by a draw from channel, date and title; newest first = the channel's item order from the title with
+    /// the smallest draw. Channels are scheduled in `dependencyOrder`, and each passes over a film or episode that a channel
     /// scheduled before it is airing, while anything else will do (`Busy`): a shuffle channel takes its next free item, a
     /// turns channel swaps in another show's next episode. So one can still air on two channels at once: an In order
     /// channel never gives way; a shuffle channel with nothing free airs the first it passed over, opens with its first
@@ -491,17 +503,52 @@ public enum GuideGenerator {
         // Tile by time: a DST day is 23 or 25 hours, never assume 48 blocks.
         // (Start of the next day, not 24h on: where a DST change skips midnight, a day starts at 1:00.)
         let dayEnd = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: dayStart)!)
-        let (year, lengths) = lineup.contains(where: isContinuous) ? dayLengths(dayStart, calendar) : (0, [])
+        // The lineup as the day began, and the channels that air what came since.
+        var began: [Channel] = [], late: [Channel] = []
+        for ch in lineup {
+            let early = there(ch, before: dayStart)
+            // Too few for a channel this morning: of titles, or for the holiday channel of films for any one holiday.
+            let new = early.items.count < few
+                || (ch.definition.rule.contains(.holiday) && early.items.count < ch.items.count && !Holiday.airs(early.items))
+            var today = new || ChannelBuilder.airsSameDay(ch.definition) ? there(ch, before: dayEnd) : early
+            // Nothing all day (a server's clock is ahead, or a day before the channel's first title): all of it, never an empty row.
+            if today.items.isEmpty { today = ch }
+            // An automatic channel with so few was not in the lineup when the day began: nothing gives way to it.
+            if new, !ch.isCustom { late.append(today); continue }
+            began.append(early)
+            if today.items.count > early.items.count { late.append(today) }
+        }
+        let (year, lengths) = (began + late).contains(where: isContinuous) ? dayLengths(dayStart, calendar) : (0, [])
         // On December 31, January 1's length: the tapes look ahead to what they open the new year with (`tileRun`).
         var greg = Calendar(identifier: .gregorian); greg.timeZone = calendar.timeZone
         let jan1 = year != 0 && greg.component(.year, from: dayEnd) != year
             ? epoch(calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: dayEnd)!)) - epoch(dayEnd) : nil
         var busy = Busy(), out: [String: [Slot]] = [:]
-        for ch in dependencyOrder(lineup) {
-            let s = scheduleOne(ch, from: dayStart, to: dayEnd, year: year, lengths: lengths, jan1: jan1, busy: busy, calendar: calendar)
-            out[ch.id] = s; busy.add(s)
+        func place(_ lineup: [Channel]) {
+            for ch in dependencyOrder(lineup) {
+                let s = scheduleOne(ch, from: dayStart, to: dayEnd, year: year, lengths: lengths, jan1: jan1, busy: busy, calendar: calendar)
+                out[ch.id] = s; busy.add(s)
+            }
         }
+        place(began)
+        if late.contains(where: { out[$0.id] != nil }) {   // what those aired without today's titles goes
+            for ch in late { out[ch.id] = nil }
+            busy = Busy(); for s in out.values { busy.add(s) }
+        }
+        place(late)
         return out
+    }
+
+    /// `ch` with the titles added before `time` only. An automatic channel with one show there plays it In order, as it
+    /// did until its second show came (`ChannelBuilder.isOneShow`).
+    /// shortcut: one that the viewer set to Shuffle while it had a single show plays In order too on the day the second
+    /// comes; tell the two apart (the definition would have to say it was edited) if that ever bites.
+    static func there(_ ch: Channel, before time: Date) -> Channel {
+        guard ch.items.contains(where: { $0.addedAt.map { $0 >= time } ?? false }) else { return ch }
+        let day = Channel(definition: ch.definition, items: ch.items.filter { $0.addedAt.map { $0 < time } ?? true })
+        guard !ch.isCustom, ch.order == .shuffle, ChannelBuilder.isOneShow(day.items), takesTurns(ch) else { return day }
+        var one = ch.definition; one.order = .inOrder
+        return Channel(definition: one, items: day.items.sorted(by: ChannelBuilder.episodeOrder))
     }
 
     /// One channel's day on its own (no other channel in the way).
@@ -512,14 +559,13 @@ public enum GuideGenerator {
     static func scheduleOne(_ ch: Channel, from start: Date, to end: Date, year: Int, lengths: [Int], jan1: Int?, busy: Busy, calendar: Calendar) -> [Slot] {
         guard !ch.items.isEmpty else { return [] }
         if isContinuous(ch) {
-            let t = Tape(ch, year: year), day = epoch(end) - epoch(start)
-            var fits: [Int: Int] = [:]
-            for l in lengths + [day] where fits[l] == nil { fits[l] = t.fit(l) }
-            return tileRun(t, from: start, to: end, state: stateAt(t, lengths, fits: fits), fits: fits, busy: busy, swaps: ch.order == .shuffle, jan1: jan1)
+            let t = Tape(ch, yearStart: epoch(start) - lengths.reduce(0, +))
+            return tileRun(t, from: start, to: end, state: stateAt(t, year, lengths), year: year, busy: busy, swaps: ch.order == .shuffle, jan1: jan1)
         }
         // A day opens with one of its pool's first two items (`tile`), so tonight's last slot steers clear of both of
         // tomorrow's without scheduling tomorrow; of the first only when the pool has only two, where both would leave
-        // it nothing. Not an In order holiday channel: its films are the day's own.
+        // it nothing. (A title that joins tomorrow can open it too: it did not air today.) Not an In order holiday
+        // channel: its films are the day's own.
         let tomorrow = pool(ch, end, calendar), two = tomorrow.prefix(2).map(repeatKey)
         let opens = ch.order == .inOrder ? [] : tomorrow.contains { !two.contains(repeatKey($0)) } ? two : Array(two.prefix(1))
         return tile(pool(ch, start, calendar), from: start, to: end, opens: opens, busy: busy)
@@ -533,7 +579,7 @@ public enum GuideGenerator {
     /// Episodes of two or more shows: on Shuffle the shows take turns, each in order. One show's air at random on Shuffle,
     /// so an automatic channel of one show is In order (`ChannelBuilder.isOneShow`).
     public static func takesTurns(_ ch: Channel) -> Bool {
-        ch.items.allSatisfy { $0.kind == .episode } && Set(ch.items.map(showKey)).count >= 2
+        !ch.items.isEmpty && ch.items.allSatisfy { $0.kind == .episode } && !ChannelBuilder.isOneShow(ch.items)
     }
 
     /// Runs on the tape. Never the holiday channel: its films are the day's holiday's.
@@ -542,22 +588,26 @@ public enum GuideGenerator {
     }
 
     /// Who gives way to whom: In order channels never do, then turns channels (they swap), then shuffle and newest first
-    /// (they take the next free item), and last the "what's new" channels, any with an Unwatched or a favorite chip and the
-    /// automatic playlist and collection channels: their items are this device's own finds and the signed-in user's watched
-    /// state, favorites and lists, so a new find, a finished film, a new favorite or a new playlist moves nothing before them.
+    /// (they take the next free item), then the "what's new" channels and any with an Unwatched chip, then Viewer’s Choice,
+    /// and last the automatic playlist and collection channels: their items are this device's own finds and the signed-in
+    /// user's watched state, favorites and lists, so a new find, a finished film, a new favorite or a new playlist moves
+    /// nothing before them.
     static func tier(_ ch: Channel) -> Int {
         let d = ch.definition
-        if ChannelBuilder.isFresh(d) || d.rule.contains(.unwatched) || d.rule.contains(.favorite) || (d.listID != nil && !d.isCustom) { return 3 }
+        if d.listID != nil && !d.isCustom { return 5 }
+        if d.rule.contains(.favorite) { return 4 }
+        if ChannelBuilder.isFresh(d) || d.rule.contains(.unwatched) { return 3 }
         return !isContinuous(ch) ? 2 : ch.order == .inOrder ? 0 : 1
     }
 
-    /// The lineup by (tier, number, id), hidden channels and channel 99 included. What a channel airs can move only the
-    /// channels after it, so the ones whose items differ by device or by user go last (`tier`).
+    /// The lineup by tier, in it the viewer's own channels last, then by id, hidden channels and channel 99 included. What a
+    /// channel airs can move only the channels after it, so the ones whose items differ by device or by user go last (`tier`).
+    /// Never by number: one new channel gives most of the others another.
     static func dependencyOrder(_ channels: [Channel]) -> [Channel] {
         channels.map { (tier($0), $0) }.enumerated().sorted { a, b in
             let (x, y) = (a.element, b.element)
             if x.0 != y.0 { return x.0 < y.0 }
-            if x.1.number != y.1.number { return x.1.number < y.1.number }
+            if x.1.isCustom != y.1.isCustom { return y.1.isCustom }
             if x.1.id != y.1.id { return x.1.id < y.1.id }
             return a.offset < b.offset
         }.map(\.element.1)
@@ -567,91 +617,170 @@ public enum GuideGenerator {
     static func epoch(_ d: Date) -> Int { Int(d.timeIntervalSince1970.rounded()) }
     static func date(_ s: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(s)) }
 
-    /// The channel's items as one endless tape, positions 0, 1, 2... In order: the items as they are, round and round.
-    /// Turns: show A's next episode, then B's, then C's (shows by name), each show in order, wrapping on its own.
-    struct Tape {
-        let items: [MediaItem]
-        /// Per item: slot length and packed length (seconds), whether it shares its half hour, its `repeatKey` as a number.
-        let len: [Int], part: [Int], short: [Bool], keyID: [Int]
-        let shows: [[Int]], showOf: [Int]
-        /// Where January 1 starts, this year and next, seeded by the channel and the year.
-        let p0: Int, nextP0: Int
-        /// The smallest slot of each key.
-        private let keyMin: [Int]
+    /// A title's draw for a channel's year or day, whose hash `seed` is: the smallest of a channel starts, and Shuffle goes
+    /// by it. It is the title's own, so one title more or less changes nobody else's. Through `SeededGenerator`, because
+    /// FNV-1a of ids that differ in their last digits alone comes out close together. 40 bits of it, so that the title's
+    /// index (23 bits, eight million titles) fits below it in one number: those sort fast, and a tie goes by the index.
+    static func draw(_ id: String, _ seed: UInt64) -> Int {
+        var g = SeededGenerator(state: StableHash.fnv1a(id, seed))
+        return Int(g.next() >> 24)
+    }
 
-        init(_ ch: Channel, year: Int) {
-            items = ch.items
-            let n = items.count
-            len = items.map { Int(GuideGenerator.slotLength($0)) }
-            part = items.map { Int(GuideGenerator.partLength($0)) }
-            short = zip(items, len).map { $0.runtime * 2 <= Double($1) }   // tile's packing test
-            var ids: [String: Int] = [:], keyID: [Int] = []
-            for it in items { let k = GuideGenerator.repeatKey(it); if ids[k] == nil { ids[k] = ids.count }; keyID.append(ids[k]!) }
-            self.keyID = keyID
-            var keyMin = Array(repeating: Int.max, count: ids.count)
-            for i in 0..<n { keyMin[keyID[i]] = min(keyMin[keyID[i]], len[i]) }
-            self.keyMin = keyMin
+    /// The channel's items in the order they come round (`order`, by index). In order: as they are, one round. Turns: a
+    /// round per show (shows by name, each in order), and show A's next episode airs, then B's, then C's. How far each
+    /// round is, and what is there to air: `TapeState`.
+    struct Tape {
+        let id: String, items: [MediaItem], order: [Int]
+        /// By place in `order`: slot length and packed length (seconds), whether it shares its half hour, its `repeatKey`
+        /// as a number, its show.
+        let len: [Int], part: [Int], short: [Bool], keyID: [Int], showOf: [Int]
+        /// When the year began, and when each place's item came, above the place (as in `draw`), the earliest first. Those
+        /// there as it began count as one date.
+        let yearStart: Int, arrivals: [Int]
+        /// Airs a title the day it comes (`ChannelBuilder.airsSameDay`).
+        let sameDay: Bool
+
+        init(_ ch: Channel, yearStart: Int) {
+            id = ch.id; sameDay = ChannelBuilder.airsSameDay(ch.definition)
+            let items = ch.items
+            var shows = [Array(items.indices)]
             if ch.order == .shuffle {
                 var groups: [String: [Int]] = [:], firstSeen: [String] = []
-                for i in 0..<n {
+                for i in items.indices {
                     let k = GuideGenerator.showKey(items[i])
                     if groups[k] == nil { firstSeen.append(k) }
                     groups[k, default: []].append(i)
                 }
-                let items = items
                 shows = firstSeen.map { k in (items[groups[k]![0]].seriesTitle ?? "", k) }
                     .sorted { $0 < $1 }
                     .map { groups[$0.1]!.sorted { ChannelBuilder.episodeOrder(items[$0], items[$1]) || (!ChannelBuilder.episodeOrder(items[$1], items[$0]) && $0 < $1) } }
-            } else { shows = [Array(0..<n)] }
-            var showOf = Array(repeating: 0, count: n)
-            for (s, g) in shows.enumerated() { for i in g { showOf[i] = s } }
-            self.showOf = showOf
-            func p0(_ year: Int) -> Int { Int(StableHash.fnv1a(ch.id + "|" + String(year)) % UInt64(n)) }
-            self.p0 = p0(year); nextP0 = p0(year + 1)
+            }
+            self.items = items; order = Array(shows.joined())
+            showOf = shows.enumerated().flatMap { s, g in g.map { _ in s } }
+            len = order.map { Int(GuideGenerator.slotLength(items[$0])) }
+            part = order.map { Int(GuideGenerator.partLength(items[$0])) }
+            short = zip(order, len).map { items[$0].runtime * 2 <= Double($1) }   // tile's packing test
+            var ids: [String: Int] = [:], keyID: [Int] = []
+            for i in order { let k = GuideGenerator.repeatKey(items[i]); if ids[k] == nil { ids[k] = ids.count }; keyID.append(ids[k]!) }
+            self.keyID = keyID
+            self.yearStart = yearStart
+            arrivals = order.enumerated().map { max(yearStart - 1, Int(items[$1].addedAt?.timeIntervalSince1970 ?? 0)) << 23 | $0 }.sorted()
         }
 
-        /// The item at tape position `p` (≥ 0).
-        func at(_ p: Int) -> Int { let s = p % shows.count, g = shows[s]; return g[(p / shows.count) % g.count] }
-
-        /// For a day `length` seconds long: how many keys have something that fits it (0: nothing does).
-        func fit(_ length: Int) -> Int { keyMin.filter { $0 <= length }.count }
+        func item(_ place: Int) -> MediaItem { items[order[place]] }
     }
 
-    /// Where a tape is: the next position, and the key of what aired last (-1: nothing yet).
-    struct TapeState { var p: Int; var last: Int }
+    /// A show's episodes that are there, or the shows with any, in order, and which comes next.
+    struct Round {
+        var list: [Int] = []
+        /// The place of the next in `list`. After the last it stays past the end: the first is next, unless something has
+        /// joined there by the time it is asked for (a new last episode airs before the show starts over).
+        var at = 0
+        var next: Int { list[at < list.count ? at : 0] }
+        mutating func pass() { at = at < list.count ? at + 1 : 1 }
+        /// Newcomers take their places; what is next is still what follows the one that went last.
+        mutating func join(_ new: ArraySlice<Int>) {
+            let gone = at == 0 ? -1 : list[at - 1]
+            list += new; list.sort()
+            at = list.firstIndex { $0 > gone } ?? list.count
+        }
+    }
 
-    /// One day of the tape: the slots it airs (tape positions: the program, then any packed parts) and where it stops.
-    /// An item longer than the day is passed over, the same thing twice running too when anything else fits, and the
-    /// first one that doesn't fit what is left of the day opens the next.
-    static func walk(_ t: Tape, _ state: TapeState, _ day: Int, fit: Int, collect: Bool) -> (plan: [[Int]], state: TapeState) {
-        var p = state.p, last = state.last, used = 0, plan: [[Int]] = []
-        guard fit > 0 else { let i = t.at(p); return ([[p]], TapeState(p: p + 1, last: t.keyID[i])) }   // longer than the whole day: airs cut
+    /// Where a tape is: whose turn it is and each show's next, among the items that are there, and the key of what aired
+    /// last (-1: nothing yet). An item that isn't there yet takes no turn and uses nothing up.
+    struct TapeState {
+        private var shows = Round(), episodes: [Round]
+        var last = -1
+        /// How many items are there: the first of `Tape.arrivals`.
+        private(set) var count = 0
+        /// The shortest slot of them, its key, and the shortest of any other key.
+        private var least = Int.max, leastKey = -1, second = Int.max
+        /// Of the channel's draws for the year.
+        private let seed: UInt64
+
+        init(_ t: Tape, _ year: Int) {
+            episodes = Array(repeating: Round(), count: t.showOf.last! + 1)
+            seed = StableHash.fnv1a("\(t.id)|\(year)|")
+        }
+
+        var next: Int { episodes[shows.next].next }
+        mutating func pass() { episodes[shows.next].pass(); shows.pass() }
+
+        /// For a day `length` seconds long: how many keys have something that fits it (0: nothing does; 2: two or more).
+        func fit(_ length: Int) -> Int { (least <= length ? 1 : 0) + (second <= length ? 1 : 0) }
+
+        /// The items that came before `time` join. January 1's start the channel's year: each show at its smallest `draw`,
+        /// and first the show that holds the smallest of all. So do any that find fewer than `few` there: if a new channel
+        /// began at its first episode, two channels of one new show (its marathon, a genre's) would air the same all year.
+        /// A show that joins others does begin at its first.
+        mutating func join(_ t: Tape, before time: Int) {
+            let start = count < few
+            var new: [Int] = []
+            while count < t.arrivals.count, t.arrivals[count] >> 23 < time {
+                let i = t.arrivals[count] & 0x7fffff
+                count += 1; new.append(i)
+                if t.keyID[i] == leastKey { least = min(least, t.len[i]) }
+                else if t.len[i] < least { second = least; least = t.len[i]; leastKey = t.keyID[i] }
+                else { second = min(second, t.len[i]) }
+            }
+            new.sort()   // show by show
+            var from = 0
+            while from < new.count {
+                let s = t.showOf[new[from]], to = new[from...].firstIndex { t.showOf[$0] != s } ?? new.count
+                if episodes[s].list.isEmpty { shows.join([s]) }
+                episodes[s].join(new[from..<to]); from = to
+            }
+            guard start, !new.isEmpty else { return }
+            var smallest: [Int] = []
+            for s in shows.list {
+                let draws = episodes[s].list.map { draw(t.item($0).id, seed) }
+                episodes[s].at = draws.indices.min { draws[$0] < draws[$1] }!
+                smallest.append(draws[episodes[s].at])
+            }
+            shows.at = smallest.indices.min { smallest[$0] < smallest[$1] }!
+        }
+    }
+
+    /// One day of the tape from `s`, which moves on to where it stops: the slots it airs (the program, then any packed
+    /// parts). An item longer than the day is passed over, the same thing twice running too when anything else fits, and
+    /// the first one that doesn't fit what is left of the day opens the next.
+    @discardableResult
+    static func walk(_ t: Tape, _ s: inout TapeState, _ day: Int, collect: Bool) -> [[Int]] {
+        var used = 0, plan: [[Int]] = [], slot: [Int] = []
+        let fit = s.fit(day)
+        guard fit > 0 else { let i = s.next; s.pass(); s.last = t.keyID[i]; return [[i]] }   // longer than the whole day: airs cut
         while true {
-            let i = t.at(p)
-            if t.len[i] > day { p += 1; continue }
-            if fit >= 2, t.keyID[i] == last { p += 1; continue }
-            if used + t.len[i] > day { break }
-            var slot = [p]; p += 1; used += t.len[i]; last = t.keyID[i]
-            if t.short[i], t.items.count > 1 {
+            let i = s.next
+            if t.len[i] > day { s.pass(); continue }
+            if fit >= 2, t.keyID[i] == s.last { s.pass(); continue }
+            if used + t.len[i] > day { return plan }
+            slot.removeAll(keepingCapacity: true); slot.append(i)   // (one array for the year's walk)
+            s.pass(); used += t.len[i]; s.last = t.keyID[i]
+            if t.short[i] {
                 var room = t.len[i] - t.part[i]
                 while true {
-                    let j = t.at(p)
-                    // Already in this slot: an item comes round every (shows × its show's items) positions, and a slot's are consecutive.
-                    if t.part[j] > room || t.keyID[j] == last || slot.count >= t.shows.count * t.shows[t.showOf[j]].count { break }
-                    slot.append(p); room -= t.part[j]; last = t.keyID[j]; p += 1
+                    let j = s.next
+                    if t.part[j] > room || t.keyID[j] == s.last || slot.contains(j) { break }
+                    slot.append(j); s.pass(); room -= t.part[j]; s.last = t.keyID[j]
                 }
             }
             if collect { plan.append(slot) }
         }
-        return (plan, TapeState(p: p, last: last))
     }
 
-    /// The year so far: January 1 starts at `p0`, and every day since walks on from the one before.
+    /// The tape as the day begins: every day of the year before it (`lengths`) walks on from the one before, each with the
+    /// items that counted on it.
     /// ponytail: the chain re-walks the year on every lineup-day call (an estimated 1 ms per channel on a 2020 TV in
-    /// December, not measured on one); memoize the furthest (day, p, last) per channel if an Order press stalls.
-    static func stateAt(_ t: Tape, _ lengths: [Int], fits: [Int: Int]) -> TapeState {
-        var s = TapeState(p: t.p0, last: -1)
-        for l in lengths { s = walk(t, s, l, fit: fits[l]!, collect: false).state }
+    /// December, not measured on one); memoize the furthest (day, state) per channel if an Order press stalls.
+    static func stateAt(_ t: Tape, _ year: Int, _ lengths: [Int]) -> TapeState {
+        var day = t.yearStart, s = TapeState(t, year)
+        for l in lengths {
+            s.join(t, before: day)
+            day += l
+            if t.sameDay || s.count < few { s.join(t, before: day) }
+            if s.count > 0 { walk(t, &s, l, collect: false) }
+        }
+        s.join(t, before: day); s.join(t, before: .max)   // the day itself: the tape holds only what counts on it (`there`)
         return s
     }
 
@@ -674,43 +803,44 @@ public enum GuideGenerator {
     /// Tiles the day from the tape at `state`. A turns channel (`swaps`) whose next episode is on another channel then
     /// airs another show's next episode from the same round instead; each show stays in order. What the tape can't fit
     /// before midnight is filled by an encore of the longest program aired earlier that day, else the last slot runs on.
-    static func tileRun(_ t: Tape, from start: Date, to end: Date, state: TapeState, fits: [Int: Int], busy: Busy, swaps: Bool, jan1: Int?) -> [Slot] {
+    static func tileRun(_ t: Tape, from start: Date, to end: Date, state: TapeState, year: Int, busy: Busy, swaps: Bool, jan1: Int?) -> [Slot] {
         let s0 = epoch(start), e0 = epoch(end)
-        let w = walk(t, state, e0 - s0, fit: fits[e0 - s0]!, collect: true)
-        var plan = w.plan
-        // What opens tomorrow: the next position. On December 31 (`jan1`: January 1's length) it is what January 1's walk
-        // places first, from the new year's `p0` with nothing aired before it; when tonight's plan ends with that too,
-        // that part goes. In a packed half hour the part before it keeps the rest of the half hour; a program's gap is
-        // filled below with an encore or by the slot before running on (neither repeats it). Not on a day of one entry,
-        // and a turns channel's January 1 can swap in another first episode (below).
-        var opener = t.keyID[t.at(w.state.p)]
+        var after = state
+        var plan = walk(t, &after, e0 - s0, collect: true)
+        // What opens tomorrow: the next one, or a title added today, which did not air. On December 31 (`jan1`: January
+        // 1's length) it is what January 1's walk places first, from the new year's start with nothing aired before it;
+        // when tonight's plan ends with that too, that part goes. In a packed half hour the part before it keeps the rest
+        // of the half hour; a program's gap is filled below with an encore or by the slot before running on (neither
+        // repeats it). Not on a day of one entry, and a turns channel's January 1 can swap in another first episode (below).
+        var opener = t.keyID[after.next]
         if let l = jan1 {
-            opener = t.keyID[t.at(walk(t, TapeState(p: t.nextP0, last: -1), l, fit: t.fit(l), collect: true).plan[0][0])]
-            if plan.count > 1, fits[e0 - s0]! >= 2, t.keyID[t.at(plan[plan.count - 1].last!)] == opener {
+            var newYear = TapeState(t, year + 1); newYear.join(t, before: .max)
+            opener = t.keyID[walk(t, &newYear, l, collect: true)[0][0]]
+            if plan.count > 1, state.fit(e0 - s0) >= 2, t.keyID[plan[plan.count - 1].last!] == opener {
                 if plan[plan.count - 1].count > 1 { plan[plan.count - 1].removeLast() } else { plan.removeLast() }
             }
         }
-        func key(_ i: Int) -> String { repeatKey(t.items[i]) }
+        func key(_ i: Int) -> String { repeatKey(t.item(i)) }
         var cursor = s0, slots: [Slot] = [], whole: [Int] = [], prev = -1, idx = 0
         while idx < plan.count {
-            var first = t.at(plan[idx][0])
+            var first = plan[idx][0]
             // ponytail: a packed half hour never swaps, so two turns cartoon channels sharing a short can overlap for a
             // few minutes. Upgrade: swap whole packs.
-            if swaps, plan[idx].count == 1, busy.conflicts(key(first), Busy.airs(t.items[first], at: cursor)) {
+            if swaps, plan[idx].count == 1, busy.conflicts(key(first), Busy.airs(t.item(first), at: cursor)) {
                 var seen = Set<Int>()   // shows with an entry between idx and u
                 for u in (idx + 1)..<plan.count {
-                    let showsU = Set(plan[u].map { t.showOf[t.at($0)] })
+                    let showsU = Set(plan[u].map { t.showOf[$0] })
                     if showsU.contains(t.showOf[first]) { break }   // never past its own show's next episode
-                    let cand = t.at(plan[u][0])
+                    let cand = plan[u][0]
                     if plan[u].count == 1, !seen.contains(t.showOf[cand]), t.keyID[cand] != t.keyID[first],
-                       !busy.conflicts(key(cand), Busy.airs(t.items[cand], at: cursor)) {
+                       !busy.conflicts(key(cand), Busy.airs(t.item(cand), at: cursor)) {
                         var q = plan; q.swapAt(idx, u)
                         // Each moved entry against what airs before it: the entry before, or for the day's first what
                         // the tape placed last yesterday (`state.last`, nothing on January 1). Yesterday's own swaps and
                         // encore aside: when it ended in one, this can pass a swap that repeats it across midnight, or
                         // refuse a good one, which can leave the blocked episode on two channels.
                         let repeats = [idx, idx + 1, u, u + 1].contains { x in
-                            x < q.count && t.keyID[t.at(q[x][0])] == (x == 0 ? state.last : t.keyID[t.at(q[x - 1].last!)])
+                            x < q.count && t.keyID[q[x][0]] == (x == 0 ? state.last : t.keyID[q[x - 1].last!])
                         }
                         if !repeats, !(u == plan.count - 1 && t.keyID[first] == opener) { plan = q; first = cand; break }
                     }
@@ -718,21 +848,21 @@ public enum GuideGenerator {
                 }
             }
             let slotEnd = min(cursor + t.len[first], e0)
-            let parts = plan[idx].map(t.at)
+            let parts = plan[idx]
             if parts.count == 1, slotEnd - cursor == t.len[first] { whole.append(first) }
             for (m, i) in parts.enumerated() {
                 let partEnd = m == parts.count - 1 ? slotEnd : cursor + t.part[i]
-                slots.append(Slot(item: t.items[i], start: date(cursor), end: date(partEnd))); cursor = partEnd
+                slots.append(Slot(item: t.item(i), start: date(cursor), end: date(partEnd))); cursor = partEnd
             }
             prev = t.keyID[parts.last!]; idx += 1
         }
         if cursor < e0 {   // the time the next one didn't fit
             var encore: Int?
             for i in whole where t.len[i] <= e0 - cursor && t.keyID[i] != prev && t.keyID[i] != opener
-                && !busy.conflicts(key(i), Busy.airs(t.items[i], at: cursor)) {
+                && !busy.conflicts(key(i), Busy.airs(t.item(i), at: cursor)) {
                 if encore.map({ t.len[i] > t.len[$0] }) ?? true { encore = i }   // the longest, the earliest on ties
             }
-            if let e = encore { slots.append(Slot(item: t.items[e], start: date(cursor), end: end)) }   // its leftover is its break
+            if let e = encore { slots.append(Slot(item: t.item(e), start: date(cursor), end: end)) }   // its leftover is its break
             else { let l = slots.removeLast(); slots.append(Slot(item: l.item, start: l.start, end: end)) }
         }
         return slots
@@ -761,17 +891,20 @@ public enum GuideGenerator {
         item.kind == .movie ? "film:\(item.title)|\(item.year ?? 0)" : "item:\(item.id)"
     }
 
-    /// The day's play order, seeded by channel and date. The holiday channel's is the day's holiday's films only.
+    /// The day's play order: every item has its `draw` for the channel and the date. Shuffle goes by it, so an item more or
+    /// less moves only what airs after it; the others keep their order and start at the smallest. The holiday channel's is
+    /// the day's holiday's films only.
     static func pool(_ channel: Channel, _ day: Date, _ device: Calendar) -> [MediaItem] {
         // The date as Gregorian, as Android and the web read it, whatever calendar the device uses (Buddhist, Hebrew...).
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = device.timeZone
         let c = calendar.dateComponents([.year, .month, .day], from: day)
-        var rng = SeededGenerator(seed: channel.id + String(format: "|%04d-%02d-%02d", c.year!, c.month!, c.day!))
+        let seed = StableHash.fnv1a(channel.id + String(format: "|%04d-%02d-%02d|", c.year!, c.month!, c.day!))
         let items = channel.definition.rule.contains(.holiday) ? Holiday.pick(channel.items, on: day, calendar: calendar).films : channel.items
+        let draws = items.indices.map { draw(items[$0].id, seed) << 23 | $0 }
         switch channel.order {
-        case .shuffle: return items.shuffled(using: &rng)
+        case .shuffle: return draws.sorted().map { items[$0 & 0x7fffff] }
         case .inOrder, .newestFirst:
-            let r = Int(rng.next() % UInt64(items.count))
+            let r = draws.min()! & 0x7fffff
             return Array(items[r...] + items[..<r])
         }
     }
@@ -1000,11 +1133,17 @@ public enum Holiday: String, CaseIterable, Sendable {
         return t == w || t.hasPrefix(w + " (")
     }
 
+    /// Whether some holiday has `least` of `films`: what it takes for a holiday channel.
+    static func airs(_ films: [MediaItem], from least: Int = minFilms) -> Bool {
+        allCases.contains { h in films.lazy.filter(h.has).count >= least }
+    }
+
     /// Groundhog Day's own film, any cut of it.
     static func isGroundhogDay(_ item: MediaItem) -> Bool { item.kind == .movie && titled(item, "groundhog day") }
 
     /// What the holiday channel airs on `day`, and its holiday's name: on February 2 the film Groundhog Day if `films` has
-    /// it, else the nearest holiday's films. All of `films` if no holiday has `minFilms` (then there is no channel).
+    /// it, else the nearest holiday's films. All of `films` if no holiday has `minFilms` (then there is no channel, or not
+    /// before today).
     static func pick(_ films: [MediaItem], on day: Date, calendar: Calendar) -> (name: String, films: [MediaItem]) {
         let c = calendar.dateComponents([.year, .month, .day], from: day)
         if c.month == 2, c.day == 2 {

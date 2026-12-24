@@ -29,7 +29,7 @@ public protocol MediaServer: Sendable {
     /// on "Rebuild"; the app caches it.
     func libraryItems(in sections: [LibrarySection]?) async throws -> [MediaItem]
     /// The newest items in `sections` (nil = every library) by date added: at most `limit` movies and `limit` episodes per
-    /// library, cheap enough to ask every time the app opens. Feeds the "what's new" channels between full loads.
+    /// library, cheap enough to ask every time the app opens. Feeds the channels between full loads.
     func recentlyAdded(in sections: [LibrarySection]?, limit: Int) async throws -> [MediaItem]
     /// Stream URL for `item`, starting `offset` seconds in (the guide joins shows mid-stream).
     /// `session` is a caller-chosen label ("preview", "watch") so a backend keeps one server-side stream per purpose.

@@ -96,6 +96,33 @@ out["turns"] = [
     "items": turnItems.map { ["id": $0.id, "title": $0.title, "seriesTitle": $0.seriesTitle!, "seriesID": $0.seriesID!, "season": $0.season!, "episode": $0.episode!, "runtime": $0.runtime] },
     "days": days(2026, 3, 1, 3).map { ["day": $0.timeIntervalSince1970, "slots": rows(GuideGenerator.schedule(for: turns, day: $0, calendar: cal))] },
 ]
+// Titles that come through the year and on the day itself. K had the TV shelf to itself, a marathon, until L came in May
+// (shows taking turns from then on), and gets an episode a week in December; M comes on December 23, with two films. The
+// films begin in June, so the channel of everything is shows taking turns until then and a daily draw after. And the
+// channels that air a title the day it comes: "Added in the last 60 days" and a playlist.
+let since = { (m: Int, d: Int, h: Int) in cal.date(from: DateComponents(year: 2026, month: m, day: d, hour: h))! }
+func dated(_ m: MediaItem, _ at: Date?) -> MediaItem {
+    MediaItem(id: m.id, kind: m.kind, title: m.title, seriesTitle: m.seriesTitle, seriesID: m.seriesID, season: m.season, episode: m.episode,
+              year: m.year, genres: ["G"], runtime: m.runtime, addedAt: at)
+}
+let arrivals = (1...13).map { dated(ep("K", $0, 22), $0 < 10 ? nil : since(12, 2 + ($0 - 10) * 7, 15)) } + (1...6).map { dated(ep("L", $0, 44), since(5, 17, 15)) }
+    + (1...3).map { dated(ep("M", $0, 8), since(12, 23, 16)) }
+    + (1...9).map { n in dated(MediaItem(id: "g\(n)", kind: .movie, title: "G\(n)", year: 1990 + n % 3, runtime: Double(80 + n * 10) * 60), n < 8 ? since(6, n, 12) : since(12, 23, n * 2)) }
+let arrivalRules: [(String, [RuleChip], PlayOrder)] = [
+    ("series:K", [.series(id: "K", title: "K")], .inOrder), ("series:L", [.series(id: "L", title: "L")], .inOrder), ("genre:G:tv", [.genre("G"), .tv], .shuffle),
+    ("genre:G:movies", [.genre("G"), .movies], .shuffle), ("newest", [.movies], .newestFirst), ("custom:all", [.genre("G")], .shuffle),
+    ("custom:new", [.addedWithin(days: 60)], .shuffle), ("playlist:p", [.playlist(id: "p", title: "P")], .inOrder)]
+let arrivalChannels = ChannelBuilder.channels(arrivalRules.enumerated().map { n, r in
+    ChannelDefinition(id: r.0, number: n + 2, name: r.0, tag: "", rule: r.1, order: r.2, isCustom: r.0.hasPrefix("custom:"))
+}, in: arrivals, now: since(12, 23, 20), lists: ["p": ["g1", "K1", "g9", "M1", "L2", "K13"]])
+out["arrivals"] = [
+    "items": arrivals.map { ["id": $0.id, "title": $0.title, "seriesID": $0.seriesID as Any, "episode": $0.episode as Any, "year": $0.year as Any,
+                             "runtime": $0.runtime, "addedAt": $0.addedAt?.timeIntervalSince1970 as Any] },
+    "days": (days(2026, 5, 17, 2) + days(2026, 6, 1, 2) + days(2026, 12, 23, 2) + days(2026, 12, 31, 2)).map { day -> [String: Any] in
+        let all = GuideGenerator.schedule(lineup: arrivalChannels, day: day, calendar: cal)
+        return ["day": day.timeIntervalSince1970, "channels": all.mapValues { $0.map { "\($0.item.id)@\(Int($0.start.timeIntervalSince(day)))" }.joined(separator: " ") }]
+    },
+]
 // One program on one channel at a time: two shuffle channels of the same five films (with four a last slot, clear of the
 // one before and tomorrow's two openers, can be left only the film the other airs), a marathon, and the shelf that
 // holds its show; and the four-show turns channel behind a marathon of nine episodes of its show B (B1 and B2 shared).

@@ -32,6 +32,16 @@ final class DuplicatesTests: XCTestCase {
         XCTAssertNil(Duplicates.merge([film("m1", "The Thing", 1982), film("u1", "The Thing", 1982, lib: "4k", added: 2_000)])[0].addedAt)
     }
 
+    /// A date more than a day ahead (a server's clock is wrong) counts as none; a copy's good one still does. A few hours
+    /// ahead it stays.
+    func testDateFarAhead() {
+        let now = Date(timeIntervalSince1970: 1_000_000), day = 86_400.0
+        let merged = Duplicates.merge([film("a", "Alien", 1979, added: 1_000_000 + 30 * day), film("b", "Big", 1988, added: 1_000_000 + day / 2),
+                                       film("c", "Clue", 1985, added: 1_000_000 + 9 * day), film("d", "Clue", 1985, lib: "4k", added: 1_000)], now: now)
+        XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(merged.map { $0.addedAt?.timeIntervalSince1970 }, [nil, 1_000_000 + day / 2, 1_000])
+    }
+
     /// A copy in a 4K library plays only when no other library has the film; a film only there still airs.
     func testFourKLibraryIsLastResort() {
         let sections = [LibrarySection(id: "4k", title: "4K Movies", kind: .movies), LibrarySection(id: "movies", title: "Movies", kind: .movies),

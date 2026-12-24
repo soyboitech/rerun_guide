@@ -313,19 +313,25 @@ final class GuideGeneratorTests: XCTestCase {
 
     func testNewYearRestartsTheTape() {
         let ch = Channel(id: "nine", number: 2, name: "Nine", items: episodes("N", 9, minutes: 22), order: .inOrder)
-        let t26 = GuideGenerator.Tape(ch, year: 2026), t27 = GuideGenerator.Tape(ch, year: 2027)
-        XCTAssertNotEqual(t26.p0, t27.p0)
+        // The title with the smallest draw for the channel and the year.
+        let start = { (y: Int) in ch.items.map(\.id).min { GuideGenerator.draw($0, StableHash.fnv1a("nine|\(y)|")) < GuideGenerator.draw($1, StableHash.fnv1a("nine|\(y)|")) } }
+        XCTAssertNotEqual(start(2026), start(2027))
         let dec31 = GuideGenerator.schedule(for: ch, day: date(2026, 12, 31), calendar: cal), jan1 = GuideGenerator.schedule(for: ch, day: date(2027, 1, 1), calendar: cal)
         assertTiles(dec31, date(2026, 12, 31)); assertTiles(jan1, date(2027, 1, 1))
-        XCTAssertEqual(jan1[0].item.id, ch.items[t27.at(t27.p0)].id)
-        XCTAssertEqual(GuideGenerator.schedule(for: ch, day: date(2026, 1, 1), calendar: cal)[0].item.id, ch.items[t26.at(t26.p0)].id)
-        // December 31 steers clear of what January 1 opens with: here 2027 starts on the episode 2026 would end on, a
-        // program or the last part of a packed half hour.
+        XCTAssertEqual(jan1[0].item.id, start(2027))
+        XCTAssertEqual(GuideGenerator.schedule(for: ch, day: date(2026, 1, 1), calendar: cal)[0].item.id, start(2026))
+        // December 31 steers clear of what January 1 opens with, also where 2027 starts on the episode 2026 would end on
+        // (its last slot, a program or the last part of a packed half hour, goes, and the one before runs on for it).
         for minutes in [22.0, 8] {
-            let two = Channel(id: "two", number: 2, name: "Two", items: episodes("T", 2, minutes: minutes), order: .inOrder)
-            let eve = GuideGenerator.schedule(for: two, day: date(2026, 12, 31), calendar: cal)
-            assertTiles(eve, date(2026, 12, 31))
-            XCTAssertNotEqual(eve.last!.item.id, GuideGenerator.schedule(for: two, day: date(2027, 1, 1), calendar: cal)[0].item.id, "\(minutes)")
+            var ranOn = 0
+            for n in 0..<8 {
+                let two = Channel(id: "two\(n)", number: 2, name: "Two", items: episodes("T", 2, minutes: minutes), order: .inOrder)
+                let eve = GuideGenerator.schedule(for: two, day: date(2026, 12, 31), calendar: cal)
+                assertTiles(eve, date(2026, 12, 31))
+                XCTAssertNotEqual(eve.last!.item.id, GuideGenerator.schedule(for: two, day: date(2027, 1, 1), calendar: cal)[0].item.id, "\(minutes) \(n)")
+                if eve.last!.duration > eve[eve.count - 3].duration { ranOn += 1 }
+            }
+            XCTAssertTrue((1..<8).contains(ranOn), "\(minutes): \(ranOn)")
         }
     }
 
@@ -441,6 +447,133 @@ final class GuideGeneratorTests: XCTestCase {
         XCTAssertEqual(ChannelBuilder.channels([renamed], in: lib, now: now)[0].order, .inOrder)
     }
 
+    // MARK: New titles: a day depends only on what was there when it began
+
+    /// A film, or episode `n` of `show`, added at `added`.
+    func title(_ id: String, _ show: String? = nil, _ n: Int = 0, minutes: Int = 22, _ added: Date?) -> MediaItem {
+        MediaItem(id: id, kind: show == nil ? .movie : .episode, title: id, seriesTitle: show, seriesID: show, season: show.map { _ in 1 }, episode: show.map { _ in n },
+                  year: 1980 + n, genres: ["G"], runtime: TimeInterval(minutes * 60), addedAt: added)
+    }
+
+    /// Up to 30 titles more, dated from the day's first second on, change no slot of it on any channel but the ones that are
+    /// there to show them, whatever the library: one show or five, a second one that turns a marathon into shows taking
+    /// turns, films, short programs, episodes in the middle of a show. From the day after, a pool is what it would be had
+    /// they always been there, and the tape comes round to each.
+    func testNewTitlesMoveNothingToday() {
+        for seed in 0..<40 {
+            var g = SeededGenerator(seed: "new titles \(seed)")
+            func some(_ r: ClosedRange<Int>) -> Int { Int.random(in: r, using: &g) }
+            let day = [date(2026, 1, 1), date(2026, 3, 8), date(2026, 5, 17), date(2026, 12, 31)][seed % 4], shows = 1 + seed % 5
+            func old() -> Date? { some(0...2) == 0 ? nil : day.addingTimeInterval(-TimeInterval(some(1...300 * 86_400))) }
+            var lib = (0..<some(4...20)).map { title("f\($0)", minutes: some(60...170), old()) }
+            for s in 0..<shows { let m = [7, 22, 44][some(0...2)]; lib += (1...some(4...12)).map { title("S\(s)e\($0)", "S\(s)", $0 * 2, minutes: m, old()) } }
+            var all = lib
+            for k in 0..<some(1...30) {
+                let at = k == 0 ? day : day.addingTimeInterval(TimeInterval(some(0...40 * 3600))), s = "S\(some(0...shows))"
+                all.insert(some(0...1) == 0 ? title("n\(k)", minutes: some(60...170), at) : title("n\(k)", s, some(1...25), minutes: some(5...50), at), at: some(0...all.count))
+            }
+            func lineup(_ lib: [MediaItem]) -> [Channel] {
+                let rules: [(String, [RuleChip], PlayOrder)] = [
+                    ("lead:just-added", [.addedWithin(days: 60), .movies], .shuffle), ("lead:unwatched", [.unwatched, .movies], .shuffle), ("newest", [.movies], .newestFirst),
+                    ("films", [.movies], .shuffle), ("genre:G:tv", [.tv], .shuffle), ("custom:mix", [.genre("G")], .shuffle), ("series:S0", [.series(id: "S0", title: "S0")], .inOrder)]
+                return rules.enumerated().compactMap { n, r in
+                    var d = ChannelDefinition(id: r.0, number: n, name: r.0, tag: "", rule: r.1, order: r.2, isCustom: r.0.hasPrefix("custom:"))
+                    if r.0 == "genre:G:tv", ChannelBuilder.isOneShow(lib.filter { $0.kind == .episode }) { d.order = .inOrder }   // as `automaticChannels` has it
+                    return ChannelBuilder.channels([d], in: lib, now: day.addingTimeInterval(20 * 3600)).first
+                }
+            }
+            let was = GuideGenerator.schedule(lineup: lineup(lib), day: day, calendar: cal), lineup = lineup(all)
+            let today = GuideGenerator.schedule(lineup: lineup, day: day, calendar: cal), later = cal.date(byAdding: .day, value: 2, to: day)!
+            for ch in lineup {
+                assertTiles(today[ch.id]!, day)
+                if ChannelBuilder.airsSameDay(ch.definition) { continue }
+                XCTAssertEqual(today[ch.id], was[ch.id], "\(seed) \(ch.id)")
+                if GuideGenerator.isContinuous(ch) {
+                    let turns = Dictionary(grouping: ch.items, by: \.seriesID).values.map(\.count).max()! * (ch.order == .inOrder ? 1 : shows + 1)
+                    XCTAssertEqual(Set(days(ch, from: later, turns / 24 + 1).joined().map(\.item.id)), Set(ch.items.map(\.id)), "\(seed) \(ch.id)")
+                } else {
+                    let undated = Channel(definition: ch.definition, items: ch.items.map { $0.with(watched: false, addedAt: nil, seriesID: $0.seriesID, favorite: false) })
+                    XCTAssertEqual(days(ch, from: later, 1)[0].map(\.item.id), days(undated, from: later, 1)[0].map(\.item.id), "\(seed) \(ch.id)")
+                }
+            }
+        }
+    }
+
+    /// A new last episode follows the last there was, before the show starts over, from the day after it came: on a marathon
+    /// and where shows take turns, also when the old last one had just aired at midnight.
+    func testNewLastEpisodeAirsInItsPlace() {
+        let day = date(2026, 5, 17)
+        for others in [[], episodes("A", 5, minutes: 22)] {
+            var atTheEnd = 0
+            for n in 4...30 {
+                let eps = (1...n + 1).map { title("N\($0)", "N", $0, $0 > n ? day.addingTimeInterval(15 * 3600) : nil) }, order = eps.map(\.id)
+                let ch = { Channel(id: "n\(n)", number: 2, name: "N", items: others + $0, order: others.isEmpty ? .inOrder : .shuffle) }
+                let three = days(ch(eps), from: day, 3), ids = three.map { $0.filter { $0.item.seriesID == "N" }.map(\.item.id) }
+                XCTAssertEqual(three[0], days(ch(eps.dropLast()), from: day, 1)[0])
+                assertInSequence([ids[0].last!] + ids[1] + ids[2], order)
+                if ids[0].last == order[n - 1] { atTheEnd += 1; XCTAssertEqual(ids[1][0], order[n]) }
+            }
+            XCTAssertGreaterThan(atTheEnd, 0)
+        }
+    }
+
+    /// A new show joins the turns the day after it came, with its first episode; the others go on where they were. So does
+    /// the one show of a channel that turns from a marathon into shows taking turns that way.
+    func testNewShowJoinsTheTurnsNextDay() {
+        let day = date(2026, 5, 17), a = episodes("A", 7, minutes: 22), d = episodes("D", 5, minutes: 22)
+        let c = (1...6).map { title("C\($0)", "C", $0, day.addingTimeInterval(15 * 3600)) }
+        for old in [a + d, a] {
+            let two = days(Channel(id: "t", number: 2, name: "T", items: c + old), from: day, 2)
+            XCTAssertEqual(two[0], days(Channel(id: "t", number: 2, name: "T", items: old, order: old == a ? .inOrder : .shuffle), from: day, 1)[0])
+            for show in [a, d] where old.contains(show[0]) { assertInSequence(two.joined().map(\.item.id).filter(show.map(\.id).contains), show.map(\.id)) }
+            let tomorrow = two[1].map(\.item), next = old == a ? ["A": "C", "C": "A"] : ["A": "C", "C": "D", "D": "A"]
+            for (x, y) in zip(tomorrow, tomorrow.dropFirst()) { XCTAssertEqual(y.seriesID, next[x.seriesID!], "\(x.id) then \(y.id)") }
+            let new = tomorrow.filter { $0.seriesID == "C" }.map(\.id)
+            XCTAssertEqual(new[0], "C1"); assertInSequence(new, c.map(\.id))
+        }
+    }
+
+    /// A server set up today has a full guide today, and goes on from it tomorrow. A channel with fewer than four titles this
+    /// morning airs a new one the same day too, as do the "what's new" channels and the lists; one with four doesn't. And
+    /// two channels of one new show (its marathon, a genre's) don't both begin at its first episode, also when it came one
+    /// episode a day: they would air the same all year.
+    func testNewLibraryAirsToday() {
+        let day = date(2026, 5, 17), now = day.addingTimeInterval(20 * 3600)
+        let lib = (1...8).flatMap { n in [title("f\(n)", minutes: 100, day.addingTimeInterval(Double(n) * 3600)), title("N\(n)", "N", n, day.addingTimeInterval(Double(n) * 3600))] }
+        let chans = ChannelBuilder.channels(ChannelBuilder.automaticChannels(from: lib, now: now), in: lib, now: now), out = GuideGenerator.schedule(lineup: chans, day: day, calendar: cal)
+        XCTAssertGreaterThan(chans.count, 4)
+        for ch in chans { assertTiles(out[ch.id]!, day); XCTAssertGreaterThanOrEqual(Set(out[ch.id]!.map(\.item.id)).count, 4, ch.id) }
+        assertInSequence(days(chans.first { $0.id == "series:N" }!, from: day, 3).joined().map(\.item.id), (1...8).map { "N\($0)" })
+        for (old, rule, airs) in [(3, [], true), (4, [], false), (4, [RuleChip.addedWithin(days: 60)], true), (4, [.playlist(id: "p", title: "P")], true)] {
+            let ch = Channel(definition: ChannelDefinition(id: "c", number: 2, name: "C", tag: "", rule: rule), items: Array(lib.prefix(1)) + (0..<old).map { title("old\($0)", minutes: 100, nil) })
+            XCTAssertEqual(days(ch, from: day, 1)[0].contains { $0.item.id == "f1" }, airs, "\(old) \(rule)")
+            XCTAssertTrue(days(ch, from: day, 2)[1].contains { $0.item.id == "f1" })
+        }
+        let daily = (1...8).map { title("N\($0)", "N", $0, day.addingTimeInterval(Double($0 - 9) * 86_400)) }
+        XCTAssertGreaterThan(Set((0..<20).map { days(Channel(id: "n\($0)", number: 2, name: "N", items: daily, order: .inOrder), from: day, 1)[0][0].item.id }).count, 1)
+    }
+
+    /// A new channel gives most of the others another number (`ChannelBuilder.automaticChannels`). Neither moves what they air.
+    func testNewChannelMovesNothingToday() {
+        let day = date(2026, 5, 17), old = conflictLineup, was = GuideGenerator.schedule(lineup: old, day: day, calendar: cal)
+        let new = Channel(id: "a", number: 2, name: "A", items: old[0].items.prefix(3) + [title("n", minutes: 95, day.addingTimeInterval(36_000))])
+        let now = GuideGenerator.schedule(lineup: [new] + old.enumerated().map { n, ch in
+            var d = ch.definition; d.number = 40 - n
+            return Channel(definition: d, items: ch.items)
+        }, day: day, calendar: cal)
+        for ch in old { XCTAssertEqual(now[ch.id], was[ch.id], ch.id) }
+    }
+
+    /// On Shuffle a film more or less moves only what airs after it that day.
+    func testAFilmMovesOnlyWhatFollows() {
+        let films = (0..<40).map { title("f\($0)", minutes: 60 + $0, nil) }
+        for n in 0..<20 {
+            let two = [films, films.filter { $0.id != "f\(n)" }].map { days(Channel(id: "films", number: 2, name: "F", items: $0), from: date(2026, 5, 17), 1)[0] }
+            let at = two[0].firstIndex { $0.item.id == "f\(n)" } ?? two[0].count - 1   // (the last slot steers clear of tomorrow's openers)
+            XCTAssertEqual(two[0].prefix(at), two[1].prefix(at))
+        }
+    }
+
     // MARK: One program on one channel at a time
 
     /// For every pair of slots on different channels with the same film or episode, the airing windows don't overlap.
@@ -476,9 +609,11 @@ final class GuideGeneratorTests: XCTestCase {
         XCTAssertLessThan(shared * 2, solo, "\(shared) overlaps in the lineup, \(solo) solo")
         // Two In order marathons of one show that start alike both air it: neither gives way.
         let smh = lineup.first { $0.id == "series:smh" }!
-        let p0 = GuideGenerator.Tape(smh, year: 2026).p0
-        let twin = (0..<200).map { "custom:\($0)" }.first { GuideGenerator.Tape(Channel(id: $0, number: 90, name: "", items: smh.items, order: .inOrder), year: 2026).p0 == p0 }!
-        let two = [smh, Channel(id: twin, number: 90, name: "Twin", items: smh.items, order: .inOrder)]
+        let twin = (0..<200).map { Channel(id: "custom:\($0)", number: 90, name: "Twin", items: smh.items, order: .inOrder) }.first { twin in
+            let first = [smh, twin].map { GuideGenerator.schedule(for: $0, day: date(2026, 1, 1), calendar: cal)[0].item.id }
+            return first[0] == first[1]
+        }!
+        let two = [smh, twin]
         XCTAssertFalse(overlaps(GuideGenerator.schedule(lineup: two, day: date(2026, 1, 5), calendar: cal)).isEmpty)
     }
 
@@ -612,7 +747,7 @@ final class GuideGeneratorTests: XCTestCase {
         XCTAssertTrue(defs.allSatisfy { !$0.isCustom && $0.trailerBreaks })
 
         // Thresholds and edge cases.
-        XCTAssertEqual(ChannelBuilder.channels(from: demo, minItems: 10).map(\.id).filter { !$0.hasPrefix("genre:") }, ["lead:unwatched"])   // all 20 films
+        XCTAssertEqual(ChannelBuilder.channels(from: demo, minItems: 10).map(\.id).filter { !$0.hasPrefix("genre:") }, ["lead:just-added", "lead:unwatched"])   // all 20 films
         XCTAssertTrue(ChannelBuilder.channels(from: demo, minItems: 10).contains { $0.id == "genre:Comedy:tv" })   // too few films for a films shelf: TV only
         XCTAssertEqual(ChannelBuilder.channels(from: demo, minItems: 1000), [])
         XCTAssertEqual(ChannelBuilder.channels(from: []), [])
@@ -702,6 +837,13 @@ extension GuideGeneratorTests {
         XCTAssertEqual(defs.filter { $0.tag == "Marathon" }.count, 5)
         XCTAssertEqual(defs.filter { $0.tag == "Director" }.count, 3)
         XCTAssertEqual(ChannelBuilder.automaticChannels(from: lib).filter { $0.tag == "Marathon" }.count, 24)
+        // The biggest as the day began: three films more take another director's place tomorrow, not today.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        lib += (4..<7).map { MediaItem(id: "d9m\($0)", kind: .movie, title: "M9-\($0)", year: 1990, runtime: 5400, directors: ["Dir 9"], addedAt: now) }
+        for (days, name) in [(0, "Dir 0"), (2, "Dir 9")] {
+            let defs = ChannelBuilder.automaticChannels(from: lib, maxPeople: 1, now: now.addingTimeInterval(Double(days) * 86_400))
+            XCTAssertEqual(defs.filter { $0.tag == "Director" }.map(\.name), [name])
+        }
     }
 
     func testLeadChannelsAndRelativeChip() {
@@ -715,6 +857,10 @@ extension GuideGeneratorTests {
         XCTAssertEqual(Array(ids.prefix(5)), ["lead:new-movies", "lead:new-tv", "lead:unwatched", "lead:just-added-tv", "lead:classic-tv"])   // only episodes were added
         XCTAssertEqual(ChannelBuilder.resolve(ChannelDefinition(id: "x", number: 0, name: "", tag: "", rule: [.addedWithin(days: 60)]), in: lib, now: now).count, 5)
         XCTAssertEqual(ChannelBuilder.resolve(ChannelDefinition(id: "x", number: 0, name: "", tag: "", rule: [.addedWithin(days: 2)]), in: lib, now: now).count, 3)   // today, yesterday, two days ago
+        // Added 60 days ago in the afternoon: on the channel all of today, off it tomorrow.
+        let today = Calendar.current.startOfDay(for: now), old = MediaItem(id: "o", kind: .movie, title: "O", runtime: 5400, addedAt: today.addingTimeInterval(-60 * 86_400 + 50_000))
+        let added = [1, 80_000, 87_000].map { ChannelBuilder.resolve(ChannelDefinition(id: "x", number: 0, name: "", tag: "", rule: [.addedWithin(days: 60)]), in: [old], now: today.addingTimeInterval($0)).count }
+        XCTAssertEqual(added, [1, 1, 0])
         XCTAssertEqual(RuleChip.years(1900, 1969).label, "Before 1970")
     }
 
@@ -765,7 +911,7 @@ extension GuideGeneratorTests {
         let chans = ChannelBuilder.channels([films, tv], in: lib, now: now)
         XCTAssertEqual(chans[0].items.map(\.id).sorted(), ["m1", "m2", "m3", "m4"])
         XCTAssertEqual(chans[1].items.count, 8); XCTAssertTrue(chans[1].items.allSatisfy { $0.seriesID == "smh" })
-        XCTAssertEqual(chans.map(GuideGenerator.tier), [3, 3])
+        XCTAssertEqual(chans.map(GuideGenerator.tier), [4, 4])   // after Unwatched and Just Added (3), before the server's lists (5)
         XCTAssertEqual(RuleChip.favorite.label, "Favorites")
         XCTAssertEqual(String(decoding: try JSONEncoder().encode([RuleChip.favorite]), as: UTF8.self), #"[{"favorite":{}}]"#)
     }
@@ -852,29 +998,5 @@ extension GuideGeneratorTests {
         XCTAssertTrue(brute.contains { $0.id == "mixed-series" && $0.items.count == 12 })
         XCTAssertFalse(brute.contains { $0.id == "nothing" })
         XCTAssertTrue(brute.contains { $0.id == "empty" && $0.items.count == lib.count })
-    }
-}
-
-final class FreshItemsTests: XCTestCase {
-    /// A film found by the check that runs when the app opens reaches Just Added and New Releases, but not the genre shelf it also matches.
-    func testFreshItemsOnlyReachNewChannels() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let year = Calendar(identifier: .gregorian).component(.year, from: now)
-        func film(_ id: String, added days: Double) -> MediaItem {
-            MediaItem(id: id, kind: .movie, title: id, year: year, genres: ["Horror"], runtime: 5400,
-                      addedAt: now.addingTimeInterval(-days * 86_400))
-        }
-        let library = (0..<6).map { film("old\($0)", added: 10) }
-        let fresh = [film("new", added: 0)]
-        let defs = ChannelBuilder.automaticChannels(from: library, now: now)
-        let ids = { (chs: [Channel], id: String) in chs.first { $0.id == id }?.items.map(\.id) ?? [] }
-        let chs = ChannelBuilder.channels(defs, in: library, fresh: fresh, now: now)
-        XCTAssertTrue(ids(chs, "lead:just-added").contains("new"))
-        XCTAssertTrue(ids(chs, "lead:new-movies").contains("new"))
-        let shelf = chs.first { !ChannelBuilder.isFresh($0.definition) && $0.items.contains { $0.genres.contains("Horror") } }
-        XCTAssertNotNil(shelf)
-        XCTAssertFalse(shelf!.items.contains { $0.id == "new" })
-        XCTAssertEqual(ChannelBuilder.channels(defs, in: library, fresh: [], now: now).map(\.id),
-                       ChannelBuilder.channels(defs, in: library, now: now).map(\.id))
     }
 }

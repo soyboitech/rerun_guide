@@ -29,7 +29,9 @@ public enum Duplicates {
     }
 
     /// `items` with each film and episode once, in their order, but copies from `lastResort` libraries behind the rest.
-    public static func merge(_ items: [MediaItem], lastResort: Set<String> = []) -> [MediaItem] {
+    /// A date more than a day after `now` comes from a wrong clock and is dropped: a title joins its channels the day after
+    /// its date (`GuideGenerator.schedule`), so this one would stay off the air until then. With none it counts as old.
+    public static func merge(_ items: [MediaItem], lastResort: Set<String> = [], now: Date = .now) -> [MediaItem] {
         let items = lastResort.isEmpty ? items
             : items.filter { !lastResort.contains($0.libraryID ?? "") } + items.filter { lastResort.contains($0.libraryID ?? "") }
         var out: [MediaItem] = [], at: [String: Int] = [:], ids: Set<String> = [], show: [String: String] = [:], seen: [String: Int] = [:]
@@ -46,6 +48,10 @@ public enum Duplicates {
             if let a = item.seriesID.map(root), let b = first.seriesID.map(root), a != b {
                 if seen[a, default: 0] < seen[b, default: 0] { show[b] = a } else { show[a] = b }
             }
+        }
+        let ahead = now.addingTimeInterval(86_400)
+        for (i, m) in out.enumerated() where m.addedAt.map({ $0 > ahead }) ?? false {
+            out[i] = m.with(watched: m.watched, addedAt: nil, seriesID: m.seriesID, favorite: m.favorite)
         }
         guard !show.isEmpty else { return out }
         return out.map { m in
