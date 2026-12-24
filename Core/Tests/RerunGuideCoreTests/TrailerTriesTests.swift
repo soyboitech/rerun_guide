@@ -78,4 +78,24 @@ final class TrailerTriesTests: XCTestCase {
         XCTAssertEqual(ids([film("a", "PG-13")], safe: true).count, 6)   // the library's films for kids: whatever their rating
         XCTAssertEqual(ids([]), ["r", "pg", "none", "g", "18"])
     }
+
+    /// PG-13 and below in the ways the servers write it. A film without a rating could be anything.
+    func testUpTo13() {
+        for r in ["G", "PG", "PG-13", "TV-Y", "TV-Y7-FV", "TV-G", "TV-PG", "tv-pg", "gb/U", "gb/PG", "gb/12A", "FSK-0", "DE-12", "nl/AL", "FR-TP", "fr/Tous publics", "it/T", "se/Btl", "br/L", "br/Livre", "dk/A", "ES-Ai", "FI-S", "IN-UA", "kr/All", "mx/B", "no/11 \u{E5}r", "nz/R13", "Rated PG for mild language"] {
+            XCTAssertTrue(TrailerTries.upTo13(r), r)
+        }
+        for r in [nil, "", "R", "TV-14", "TV-MA", "NC-17", "X", "NR", "Not Rated", "Unrated", "18+", "gb/15", "FSK-16", "au/M", "TV-MA-L", "in/A", "ca/A", "MX-C", "MX-B-15", "UA-R", "Rated R for language (parts 1 & 2)", "Approved", "99999999999999999999"] {
+            XCTAssertFalse(TrailerTries.upTo13(r), r ?? "none")
+        }
+    }
+
+    /// Ages 12 and up: no film with such a rating is one for kids, however the server writes it.
+    func testFrom12() {
+        for r in ["PG-13", "TV-14", "gb/12A", "gb/15", "FSK-16", "R", "ca/R", "Rated R", "Rated R for language (parts 1 & 2)", "TV-MA", "TV-MA-L", "au/M", "X", "NC-17"] {
+            XCTAssertTrue(TrailerTries.from12(r), r)
+        }
+        for r in [nil, "", "G", "PG", "TV-Y7", "TV-PG", "gb/U", "FSK-6", "PT-M/6", "se/7 \u{E5}r", "ar/ATP", "Not Rated", "Approved"] {
+            XCTAssertFalse(TrailerTries.from12(r), r ?? "none")
+        }
+    }
 }

@@ -73,4 +73,31 @@ public struct TrailerTries: Equatable, Sendable {
         }
         return out
     }
+
+    /// Whether `rating` is PG-13 or below: no age in it over 13 (PG-13, TV-Y7, FSK-12, gb/12A) or, with no age in it, a word
+    /// that says so in any country (TV-PG, gb/U, nl/AL) or in its own (br/L, mx/B: elsewhere L and A mark adult ones too).
+    /// Never TV-14, R, TV-MA, Not Rated or no rating.
+    /// shortcut: Approved and Passed (old US films, some rated R since) and other countries' words (ar/ATP, gr/K) count as no
+    /// rating: a film with one gets no trailer after such a program, and after a program with one any film can come. Add them
+    /// with their country.
+    public static func upTo13(_ rating: String?) -> Bool {
+        let (words, ages) = parts(rating)
+        guard ages.isEmpty else { return ages.allSatisfy { $0 <= 13 } }
+        return words.contains { ["G", "PG", "U", "Y", "T", "AL", "TP", "BTL", "TOUS", "TOUT", "LIVRE"].contains($0) }
+            || ["BR-L", "DK-A", "ES-A", "ES-AI", "ES-APTA", "FI-S", "IN-UA", "KR-ALL", "MX-A", "MX-AA", "MX-B", "NO-A"].contains(words.joined(separator: "-"))
+    }
+
+    /// Whether `rating` is for ages 12 and up: an age in it says so (PG-13, TV-14, gb/15, FSK-16) or, with no age in it, a word
+    /// (R, TV-MA, au/M, X). Not Rated and no rating don't.
+    public static func from12(_ rating: String?) -> Bool {
+        let (words, ages) = parts(rating)
+        return ages.isEmpty ? words.contains { ["R", "MA", "M", "X"].contains($0) } : ages.contains { $0 >= 12 }
+    }
+
+    /// The words and the ages in a rating: TV-MA is TV and MA, FSK-16 is FSK and 16. Of a whole sentence (Rated R for
+    /// language (parts 1 & 2)) only those before its "for".
+    private static func parts(_ rating: String?) -> (words: [String], ages: [Int]) {
+        let r = (rating ?? "").uppercased().components(separatedBy: " FOR ")[0]
+        return (r.split { !$0.isLetter }.map(String.init), r.split { !$0.isASCII || !$0.isNumber }.map { Int($0) ?? .max })
+    }
 }
