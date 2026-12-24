@@ -109,38 +109,41 @@ extension AppModel {
     /// A tap on the picture is Play/Pause, at once, as in video apps: the banner's buttons and the picture's own
     /// (`PictureControls`) come up with it. A break that is running has nothing to pause: there a tap stays the
     /// remote's Select on the stage (the break card's "Watch <next> now", or a banner with buttons put away) and does
-    /// nothing held upright, where Now playing's buttons start the next program. Never skips the spot, running or
-    /// paused: only its Skip chip does. A tap beside the track list puts it away. In Auto off's warning minute a tap
-    /// only answers it: "anywhere" must not pause the program it keeps on.
+    /// nothing held upright, where Now playing's buttons start the next program. So it is beside the stand-by card's
+    /// button on the stage (the banner's buttons come up); held upright a tap on that card tries again. Never skips the
+    /// spot, running or paused: only its Skip chip does. A tap beside the track list puts it away. In Auto off's warning
+    /// minute a tap only answers it: "anywhere" must not pause the program it keeps on.
     func watchTap() {
         closeEntry()   // a tap isn't the number box's OK
         if answersAutoOff() { return }
         guard let pb = playback, let info = watchInfo() else { return }
         if trackMenu != nil { hideBanner(); return }
-        let spot = SpotOnAir.shared.started != nil
-        if info.isBreak, !pb.paused {
+        let spot = SpotOnAir.shared.started != nil, card = standBy != nil
+        if info.isBreak ? !pb.paused : card && !portrait {
             if bannerVisible && bannerFocus >= 0 { hideBanner() } else if !portrait, !spot { press(.select) }
             return
         }
         if spot { return }
         press(.play)
-        // Not after a paused break's Play: that tunes to what is on, with its own banner or none.
-        if !info.isBreak { bannerVisible = true; bannerFocus = 0; barFocused = false; bannerLater() }
+        // Not after a paused break's Play: that tunes to what is on, with its own banner or none. Nor after the card's try,
+        // which the loader answers.
+        if !info.isBreak, !card { bannerVisible = true; bannerFocus = 0; barFocused = false; bannerLater() }
     }
 
     /// The picture's own Play/Pause and 10 s buttons (`PictureControls`): up with the banner's buttons, which a tap on
     /// the picture brings, and for as long as the picture is paused (held upright they are the only Play button). A break has
     /// nothing to pause: none while it runs, and on the stage none while it is paused either, where its Play is
-    /// beside Back (`TouchChrome`) and the picture's would sit on the station card.
+    /// beside Back (`TouchChrome`) and the picture's would sit on the station card. None on the stand-by card, which has
+    /// its own button.
     func showsPictureControls(at now: Date = .now) -> Bool {
-        guard !Platform.isTV, screen == .watch, overlay == nil, trackMenu == nil, editingField == nil, !pip,
+        guard !Platform.isTV, screen == .watch, overlay == nil, trackMenu == nil, editingField == nil, !pip, standBy == nil,
               let pb = playback, let info = watchInfo(at: now) else { return false }
         return (pb.paused && (portrait || !info.isBreak)) || (!info.isBreak && bannerVisible && bannerFocus >= 0)
     }
 
-    /// The 10 s pair goes with Play/Pause on a program only: a break and channel 99 have nothing to skip in, and the
-    /// Sample station's one looped clip has nowhere to skip to.
-    func pictureSkips(_ info: WatchInfo) -> Bool { !info.isBreak && !info.channel.isScrambled && server?.kind != .demo }
+    /// The 10 s pair goes with Play/Pause on a program only: a break, channel 99 and the stand-by card have nothing to
+    /// skip in, and the Sample station's one looped clip has nowhere to skip to.
+    func pictureSkips(_ info: WatchInfo) -> Bool { !info.isBreak && !info.channel.isScrambled && standBy == nil && server?.kind != .demo }
 
     /// The picture's 10 s buttons and the system's skips (`remote`): the remote's Left and Right on the player (`skip`).
     /// As any press there, it puts a typed channel number away, and while paused the program's art.

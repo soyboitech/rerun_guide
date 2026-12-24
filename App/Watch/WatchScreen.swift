@@ -4,9 +4,10 @@ import AVKit
 import Combine
 import RerunGuideCore
 
-/// Now playing: full-screen AVPlayer, break trailers / station card, channel banner, static flash.
+/// Now playing: full-screen AVPlayer, break trailers / station card, stand-by card, channel banner, static flash.
 /// The clock is the source of truth (prototype `wInfo`): the player loads the current program at the clock's offset
 /// and is reloaded when the (channel, slot, tune, break) key changes; banner/focus/pause changes never touch it.
+/// Only the clock of a program started over waits for the picture (`runs`, `AppModel.pictureTurned`).
 struct WatchScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var t
@@ -32,7 +33,7 @@ struct WatchScreen: View {
             let info = model.watchInfo(at: now)
             let key = loadKey(info)
             let current = loaded?.key == key ? loaded : nil
-            let card = current.flatMap { $0.offline && $0.error != nil && (model.playback?.paused != true || model.playback?.held == true) ? $0 : nil }
+            let card = current.flatMap { $0.error?.tries == true && (model.playback?.paused != true || model.playback?.held == true) ? $0 : nil }
             ZStack(alignment: .topLeading) {
                 Color.black
                 if let info {
@@ -52,33 +53,51 @@ struct WatchScreen: View {
             }
             .onChange(of: key) { old, new in   // the program rolled into its break under the same tune
                 handOff?.cancel(); retries = StreamRetries()
+                if new?.isBreak != false || new?.slot != old?.slot { model.standBy = nil }   // its program is over
                 if loaded?.key != new { model.spotChanged(end: nil) }   // a channel change mid-spot: the spot is gone now
                 guard let old, let new, let info, new.isBreak, !old.isBreak, new.tune == old.tune,
                       model.settings.trailerBreaks && info.channel.trailerBreaks, !info.channel.isScrambled else { return }
                 showIdent("WE’LL BE RIGHT BACK", sub: "\(info.channel.name) · back at \(Clock.time(new.slot.end))", .brk)
             }
+            .onChange(of: [runs(info, current), model.pictureRuns], initial: true) { _, v in model.pictureTurned(v[0]) }   // the model's word too: a tune sets it to no, and channel 99's yes here never changes
             .onChange(of: now) { model.watchTick(at: now); checkStream(at: now) }
-            // Paused under an error card, before it or since: its stream counts as stale, so Play loads the program again.
+            // Paused under the stand-by card, before it or since: its stream counts as stale, so Play loads the program again.
             .onChange(of: current?.error != nil && model.playback?.paused == true) { _, on in if on { model.playback?.startedAt = .distantPast } }
-            // An error card because the server gave no answer: asked again now and then, quietly, and the program loads once
-            // it answers. Paused, Play loads it; away, the way back.
+            // Nothing to play: tried again by itself, quietly, under the card. A server that gave no answer is asked for a
+            // word now and then, and the program loads once it answers; a stream that failed is loaded again, ever later.
+            // Paused, Play loads it; away, the way back.
             .task(id: card) {
                 guard let l = card else { return }   // paused, `current` is still the card: a look begun then would outlive it and take the next program off
-                while (try? await Task.sleep(for: .seconds(StreamRetries.lookAgain))) != nil {
+                let wait = l.offline ? StreamRetries.lookAgain : retries.cardWait()
+                while (try? await Task.sleep(for: .seconds(wait))) != nil {
                     guard !model.backgrounded, !model.pip else { continue }
-                    guard let server = model.server else { await model.networkChanged(); continue }   // a dropped plain-http link: its address is picked again
-                    do { _ = try await server.tracks(for: l.key.slot.item) }
-                    catch { if AppModel.isOffline(error) { _ = model.serverFailed(error); continue } }   // it may have moved
-                    guard !Task.isCancelled else { return }   // the viewer moved on as the answer came
+                    if l.offline {
+                        guard let server = model.server else {   // a dropped plain-http link: its address is picked again
+                            await model.networkChanged()
+                            if model.server == nil, !Task.isCancelled, let c = model.standBy { model.standBy = model.silent(nil, c.detail) }
+                            continue
+                        }
+                        do { _ = try await server.tracks(for: l.key.slot.item) }
+                        catch {
+                            guard !Task.isCancelled else { return }
+                            if AppModel.isOffline(error) {   // it may have moved, and the card says what is wrong by now
+                                let why = model.silent(error, model.serverFailed(error))
+                                if model.standBy != nil { model.standBy = why }
+                                continue
+                            }
+                        }
+                        guard !Task.isCancelled else { return }   // the viewer moved on as the answer came
+                    }
                     reload(l); return
                 }
             }
             // A station card and channel 99 play no video for AVPlayer to hold the screen with: off TV, Auto-Lock took the
             // phone mid-break and the way out stopped the stream. Paused (the sleep timer's stop), the device's own sleep
-            // takes over, as in `sync`. On TV a break dims and sleeps like any screen without video, as it did.
+            // takes over, as in `sync`. On TV a break dims and sleeps like any screen without video, as it did. The stand-by
+            // card too, while it tries by itself: the phone would lock before its first try.
             // ponytail: iPhone and iPad; a Mac may not honor this flag (not checked). If its display sleeps in a break,
             // hold a ProcessInfo activity (.idleDisplaySleepDisabled) there instead.
-            .onChange(of: !Platform.isTV && info.map { ($0.isBreak || $0.channel.isScrambled) && model.playback?.paused != true } == true, initial: true) { _, on in
+            .onChange(of: !Platform.isTV && (model.standByTries || info.map { ($0.isBreak || $0.channel.isScrambled) && model.playback?.paused != true } == true), initial: true) { _, on in
                 UIApplication.shared.isIdleTimerDisabled = on
             }
             // VoiceOver names the trailer's film: this key's load only, never one the last channel or break left behind.
@@ -129,8 +148,8 @@ struct WatchScreen: View {
                    match: model.settings.matchContent, seek: model.seek, tune: model.tunes,
                    nowPlaying: ch.isScrambled ? nil : NowPlayingInfo(title: item.displayTitle, channel: "Channel \(ch.number) · \(ch.name)",
                                                                      art: model.server?.artworkURL(path: item.artworkPath), live: info.live || info.isBreak,
-                                                                     position: info.position, runtime: item.runtime, paused: model.playback?.paused == true)) { err, started, key, url, seek in
-            // Same key, url nil: no reload; the title card / station card returns and `sync` stops calling play().
+                                                                     position: info.position, runtime: item.runtime, paused: info.stands || model.standBy != nil)) { err, started, key, url, seek in
+            // Same key, url nil: no reload; the title, stand-by or station card returns and `sync` stops calling play().
             // Only for what is loaded now: a failure of the last item can land after `loaded` moved on, before `sync`. Not
             // while away or while a plain-http link is dropped (a stopped session failing): the way back reloads anyway.
             // Nor for a stream a skip's reload is replacing: asking the server for the next one is what ended it.
@@ -138,8 +157,7 @@ struct WatchScreen: View {
                   seek == nil || seek != replacing else { return }
             // HDR the TV can't show just now, though the device says it can: Plex tone-maps from here on, and the program
             // loads once more (a trailer goes on to the next one below). Refused again, or another server: on below like any
-            // failure, so a picked subtitle is dropped for one more try before the error card. ponytail: Jellyfin and Emby
-            // copy HDR as they are; their profiles would need a range condition.
+            // failure. ponytail: Jellyfin and Emby copy HDR as they are; their profiles would need a range condition.
             if err == PlayerUIView.hdrRefusal, model.server?.kind == .plex, !PlexClient.hdrRefused {
                 PlexClient.hdrRefused = true
                 if l.trailer == nil, !l.spot {
@@ -148,30 +166,20 @@ struct WatchScreen: View {
                     return
                 }
             }
-            // A program that had started: quietly once more, from the clock. So is such a retry that never started, unless
-            // the server is not there at all.
-            if started || (retries.used > 0 && !l.offline), recovers(l), retries.take() { reload(l); return }
-            // A program with a subtitle that never showed a first frame: once more without (the retry asks for .off, so it
-            // can't come back here). Once the picture has started, or with no subtitle to blame, it's a plain failure.
-            if !started, l.subtitleRisk, !l.offline, l.trailer == nil, !l.spot {
-                loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
-                model.dropSubtitles(itemID: l.key.slot.item.id)
-                return
-            }
             if l.spot { model.spotChanged(end: nil); handOff = Task { await load(l.key, skipSpot: true) }; return }   // the trailers take the break
-            // A trailer that failed or never started: quietly the next one, or the station card. Never a toast for a trailer.
+            // A trailer that failed or never started: quietly the next one, or the station card. Never a word about a trailer.
             if l.trailer != nil { nextTrailer(after: l, tries: started ? l.tries.restarted() : l.tries); return }
-            let msg = "Couldn’t play this stream: \(err)"
-            loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false, error: msg, seek: model.seek, offline: l.offline)
-            model.toast(msg)
-            // The player never says whether the server was unreachable: look for it anyway (at most once a minute), and
-            // reload there if it moved, as `serverFailed` does for the app's own requests.
-            Task { if await model.recoverPlexAddress() { model.tunes += 1; model.foregroundSerial += 1 } }
+            failed(l, err, started: started)
         } onEnd: { url in
             guard let l = loaded, l.trailer != nil else { model.skipSpot(); return }   // the spot is over (skippable by then): as a skip, the trailers (or the program) take the rest
             guard !model.backgrounded, model.server != nil, l.url != nil, l.url == url else { return }   // as a failure above
             nextTrailer(after: l, tries: l.tries.finished())
-        } onStatus: { if $0.url == loaded?.url { status = $0 } } onPiP: { model.pipChanged($0, paused: $1) } onFocusLoss: {
+        } onStatus: {
+            guard $0.url == loaded?.url else { return }
+            status = $0
+            if model.pip, $0.started { model.pictureTurned($0.ended || !$0.waiting || $0.landing) }   // as `runs`: behind the Home screen the views may not update
+            if $0.started { model.standBy = nil }   // a picture
+        } onPiP: { model.pipChanged($0, paused: $1) } onFocusLoss: {
             model.audioInterrupted(false, resume: false)   // held for a call: what it would play on from afterwards is gone
             guard !model.backgrounded, model.playback?.paused == false else { return }   // one handed over on the way back is too late to matter
             model.togglePause()
@@ -214,16 +222,13 @@ struct WatchScreen: View {
             .animation(.easeOut(duration: 0.25), value: scrim)
         if !ch.isScrambled {
         // The mockup's stand-in for the picture: only while no stream is attached, never over live video.
-        if current?.url == nil && (!info.isBreak || trailerOn) {
+        if current?.url == nil && (!info.isBreak || trailerOn) && model.standBy == nil {
             VStack(spacing: 14) {
                 Text((info.isBreak ? "Trailer" : "Playing from \(model.server?.serverName ?? "")").uppercased())
                     .font(t.body(24, weight: .semibold)).tracking(em: 0.2, size: 24).foregroundStyle(.white.opacity(0.78))
                 Text(info.isBreak ? tr?.titleYear ?? ""
                                   : item.kind == .movie ? item.titleYear : item.displayTitle + ": “\(item.title)”")
                     .font(t.heading(56, weight: .semibold)).lineSpacing(4).foregroundStyle(.white).multilineTextAlignment(.center).frame(maxWidth: 1200)
-                if let e = current?.error {
-                    Text(e).font(t.body(28)).foregroundStyle(t.accent).multilineTextAlignment(.center).frame(maxWidth: 1200)
-                }
             }
             .frame(width: fw - 160).position(x: fx + fw / 2, y: 540)
         }
@@ -258,15 +263,17 @@ struct WatchScreen: View {
             .scaleEffect(model.portrait ? 1.6 : 1)
             .foregroundStyle(t.ink).frame(maxWidth: .infinity, maxHeight: .infinity).background(t.bg)
         }
+        if let card = model.standBy, !info.isBreak { standByCard(card, info, now: now) }
         // Portrait: Now playing's status chip says Ad and its first button skips (App/Portrait/PortraitWatch).
         if current?.spot == true, !model.portrait, let started = SpotOnAir.shared.started { spotChips(started: started, now: now) }
         // A stream attached with no first frame yet (the title card covers the fetch before it), or one that stalled.
         // A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. No first
         // frame after `slowTune`: the server is the one keeping it (a transcode that won't start), and the caption says
-        // so. Never while paused (the Paused chip says it), nor under the station ident.
+        // so. Never while paused (the Paused chip says it), nor under the station ident, nor over the stand-by card, which
+        // stays up while the program is tried again by itself.
         let s = status.key == current?.key && status.url == current?.url ? status : PlayerStatus()
         let tuning = current?.url != nil && !s.started
-        if ident == nil && model.playback?.paused != true && (tuning || s.stalled) && !model.showsPictureControls(at: now) {   // nor under the picture's buttons
+        if ident == nil && model.standBy == nil && model.playback?.paused != true && (tuning || s.stalled) && !model.showsPictureControls(at: now) {   // nor under the picture's buttons
             let same = status.key?.channelID == current?.key.channelID && status.key?.slot == current?.key.slot
             let slow = tuning && now.timeIntervalSince(current?.attached ?? now) >= Self.slowTune
             RerunLoader(width: 320, captions: [slow ? "Still waiting on the server…" : tuning && !same ? "Tuning in…" : "Buffering…"], delay: 1)
@@ -322,6 +329,39 @@ struct WatchScreen: View {
         if model.flips > 0 { StaticFlash().id(model.flips) }
     }
 
+    /// The stand-by card, the station card's sibling, for a program with no picture (`AppModel.standBy`): what is wrong in
+    /// a sentence, whether the app is on it, what is on next, and the press that tries again.
+    private func standByCard(_ card: StandBy, _ info: WatchInfo, now: Date) -> some View {
+        VStack(spacing: 20) {
+            Text("\(info.channel.number)").font(t.heading(220)).frame(height: 220).foregroundStyle(t.accent)   // CSS line-height: 1
+            Text(t.heading(info.channel.name)).font(t.heading(80)).tracking(em: t.headingTracking, size: 80).frame(height: 80)
+            VStack(spacing: 8) {
+                Text(card.sentence).multilineTextAlignment(.center).frame(maxWidth: model.portrait ? 1150 : 1400)
+                if !model.portrait {   // portrait: the card is drawn small, and Now playing's panel says and does the rest
+                    if model.standByTries { Text("Trying again by itself.").foregroundStyle(t.mute) }
+                    // A program behind the clock waits: nothing follows it by the clock.
+                    if info.live, let next = info.next, next.start > now {
+                        Text("Next: \(next.item.displayTitle) at \(Clock.time(next.start))").foregroundStyle(t.mute).multilineTextAlignment(.center)
+                            .opacity(model.bannerVisible ? 0 : 1)   // the banner says it too, and on a phone it reaches this line
+                    }
+                }
+            }
+            .font(t.body(36)).padding(.top, 16)
+            if !model.portrait {
+                KeyHint(symbol: "playpause.fill", touch: "arrow.clockwise", label: "Try again") { model.tryAgain() }.padding(.top, 24)
+                    .opacity(model.bannerVisible ? 0 : 1)   // it would touch the banner, whose first button does this
+            }
+        }
+        .scaleEffect(model.portrait ? 1.6 : 1)
+        .foregroundStyle(t.ink).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {   // where the banner and the pause bar go
+            if let why = card.detail, !model.portrait, !model.bannerVisible, model.playback?.paused != true {
+                Text(why).font(t.body(22)).foregroundStyle(t.dim).lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: 1400).padding(.bottom, 60)
+            }
+        }
+        .background(t.bg)
+    }
+
     /// The house spot is an ad (App Store 2.5.18): an "Ad" label top left (below a Paused chip), and a Skip chip bottom
     /// right (above the banner or the pause bar) counting down 5 s, then naming the press that skips it; on touch the chip is the button.
     @ViewBuilder private func spotChips(started: Date, now: Date) -> some View {
@@ -351,9 +391,19 @@ struct WatchScreen: View {
         StationSting.shared.play(sting)
     }
 
-    /// Whether a lost stream is loaded again by itself: a program's, not the demo's loop. Paused too, or a program held for
-    /// a call would have nothing left to play when it ends. Not away or in picture in picture (the way back does it, or
-    /// the next tick after it).
+    /// Whether the picture runs, for the clock of a program started over: its stream's first frame is up and it isn't
+    /// waiting for data, or it has played out. A skip's landing counts as running (`AppModel.seekLanded` gives its wait
+    /// back). Not a skip's reload on its way (the old picture is up until it is here), nor the old stream of a dropped
+    /// plain-http link, held until the link is checked. A break and channel 99 always run.
+    private func runs(_ info: WatchInfo?, _ current: Loaded?) -> Bool {
+        guard let info, !info.isBreak, !info.channel.isScrambled else { return true }
+        guard let l = current, l.url != nil, status.key == l.key, status.url == l.url, l.seek == nil || l.seek != replacing,
+              model.server != nil || model.pip else { return false }
+        return status.ended || (status.started && (!status.waiting || status.landing))
+    }
+
+    /// Whether a lost stream is loaded again by the clock (`checkStream`): a program's, not the demo's loop. Not away or in
+    /// picture in picture (the way back does it, or the next tick after it).
     private func recovers(_ l: Loaded) -> Bool {
         l.trailer == nil && !l.spot && !l.loop && !model.backgrounded && !model.pip && model.server != nil
     }
@@ -362,16 +412,45 @@ struct WatchScreen: View {
     private func reload(_ l: Loaded) {
         model.cancelTimer("seek")   // a skip the lost stream did not make: the new one starts from there
         status = PlayerStatus(key: l.key)   // a file played as it is comes back under the same url: not started yet, nor ended
-        loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false, offline: l.error != nil)
+        loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
         handOff?.cancel(); handOff = Task { await load(l.key, skipSpot: true) }
     }
 
+    /// The program's stream failed, or (no url) the request for it: again, without its subtitle, or the stand-by card
+    /// (`StreamRetries.failed`). Paused too, or a program held for a call would have nothing left to play when it ends.
+    /// `why`: the technical text. The card at once in picture in picture, where nothing is asked for, for a refusal, and
+    /// for the sample's loop once it had played.
+    private func failed(_ l: Loaded, _ why: String, started: Bool = false) {
+        switch model.pip || l.error?.tries == false || (started && l.loop) ? .card
+            : retries.failed(started: started, offline: l.offline, late: why == PlayerUIView.late, tried: model.retriedSlot == l.key.slot, subtitle: l.subtitleRisk) {
+        case .again: reload(l)
+        case .second:
+            model.retriedSlot = l.key.slot
+            let was = status.key
+            reload(l); status.key = was   // the loader's caption: still tuning in, if it was
+        case .withoutSubtitle:   // asks for .off, so it can't come back here
+            loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
+            model.dropSubtitles(itemID: l.key.slot.item.id)
+        case .card:
+            let title = l.key.slot.item.displayTitle
+            let card = l.error ?? StandBy(sentence: why == PlayerUIView.noNetwork ? StandBy.offline : started || retries.used > 0 ? "\(title) stopped." : "\(title) didn’t start.", detail: why)
+            loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false, error: card, offline: l.offline)
+            model.standBy = card
+            // The player never says whether the server was unreachable: look for it anyway (at most once a minute), and
+            // reload there if it moved, as `serverFailed` does for the app's own requests.
+            if l.url != nil { Task { if await model.recoverPlexAddress() { model.tunes += 1; model.foregroundSerial += 1 } } }
+        }
+    }
+
     /// Each second a program is meant to play: its stream is over long before it is, or has stood still for too long, and is
-    /// loaded again (`StreamRetries`). A failure comes to `onFail`. Not while a skip's reload is on its way.
+    /// loaded again (`StreamRetries`). A failure comes to `onFail`, but not a stream over with no picture in it (empty
+    /// segments, no error): it counts as failed here. Not while a skip's reload is on its way.
     private func checkStream(at now: Date) {
         guard let l = loaded, l.url != nil, recovers(l), model.playback?.paused == false, let info = model.watchInfo(at: now), l.key == loadKey(info),
               status.key == l.key, status.url == l.url, status.started || status.ended, l.seek == nil || l.seek != replacing else { return }
         let left = min(info.slot.item.runtime, info.slot.duration) - info.position
+        // One tried again (`used`) may be past the end of a file shorter than listed: that one runs on to its break.
+        if status.ended, !status.started, left > StreamRetries.early, retries.used == 0 || model.standBy != nil { return failed(l, "The stream was empty.") }
         if retries.tick(waiting: status.waiting, ended: status.ended ? left : nil) { reload(l) }
     }
 
@@ -393,11 +472,13 @@ struct WatchScreen: View {
         if let reports = model.reportTail { await reports.value }
         if let stop = model.watchStop { await stop.value; if model.watchStop == stop { model.watchStop = nil } }
         guard !Task.isCancelled, let key, let ch = model.channel(key.channelID) else { return }
-        var result = Loaded(key: key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
+        var result = Loaded(key: key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false), why: String?   // no stream because
         if ch.isScrambled { model.playbackTracks = []; loaded = result; return }   // channel 99 draws itself
         guard let server = model.server else {   // dropped: no address of a plain-http link checked out on this network
-            result.error = "Could not connect to the server."; result.offline = true
+            if model.backgrounded || model.pickingFirst || model.pip { return }   // or none asked yet: the way back does, then reloads
+            result.error = model.silent(nil, "Could not connect to the server."); result.offline = true
             loaded = result
+            if !key.isBreak { model.standBy = result.error }
             return
         }
         // Not for a paused player (the sleep timer's pause in a break): the rotation is not spent on an ad nobody sees.
@@ -423,13 +504,16 @@ struct WatchScreen: View {
         } else {
             // Another item: the banner's Audio/Subtitles must not build its pick from the last one's stream indices meanwhile.
             if loaded?.key.slot.item.id != key.slot.item.id { model.playbackTracks = [] }
-            var tracks: [MediaTrack] = [], unanswered: URLError?
+            var tracks: [MediaTrack] = [], unanswered: URLError?, refusal: Error?
             var from = model.watchInfo()?.position ?? 0, seek = server.kind == .demo ? nil : model.seek   // the skips `from` has in it
             for first in [true, false] {   // no answer: once more, a moment later (a network that is just waking up)
                 do { tracks = try await server.tracks(for: key.slot.item); unanswered = nil; result.offline = false }
                 catch {
                     unanswered = error as? URLError; result.offline = AppModel.isOffline(error)
-                    if case MediaServerError.unauthorized = error { _ = model.serverFailed(error) }   // a sign-in to check: a Plex stream is asked for by the player, which can't tell
+                    switch error as? MediaServerError {
+                    case .unauthorized, .http(401, _), .http(403, _): refusal = error   // the card's: a Plex stream is asked for by the player, which can't tell
+                    default: break
+                    }
                 }
                 if first, unanswered != nil { try? await Task.sleep(for: .seconds(3)) }
                 // Away meanwhile, or the link dropped: the next request would carry the token, maybe to an unchecked address.
@@ -442,9 +526,9 @@ struct WatchScreen: View {
             if model.playback?.mode == .live, server.kind != .demo { from = model.watchInfo()?.position ?? 0; seek = model.seek }
             let offset = max(0, min(from, key.slot.item.runtime))
             do {
-                // Still none: the error card, which looks for the server. A stream that came through now would play to the
+                // Still none: the stand-by card, which looks for the server. A stream that came through now would play to the
                 // program's end without the viewer's audio and subtitles, and with none to pick.
-                if let unanswered { throw unanswered }
+                if let error = refusal ?? unanswered { throw error }
                 let src = try await server.playbackSource(for: key.slot.item, startingAt: offset, session: "watch", tracks: sel)
                 // The demo's fixed sample is shorter than any slot, so it loops instead of seeking.
                 result = Loaded(key: key, url: src.url, startsAtOffset: src.startsAtOffset, offset: offset, trailer: nil, loop: server.kind == .demo,
@@ -453,11 +537,21 @@ struct WatchScreen: View {
                                 subtitle: { if case .track(let id) = sel.subtitle { tracks.first { $0.id == id } } else { nil } }(),
                                 seek: seek, offline: result.offline)
             } catch {
-                result.error = model.serverFailed(error); result.seek = seek
+                let line = model.serverFailed(error)
+                why = line
+                if case .track = sel.subtitle { result.subtitleRisk = true }
                 if error is URLError { result.offline = true }
-                // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link
-                // left on the public or relay address counts as away from home, and the server can refuse it for that.
-                if case MediaServerError.refused = error { Task { if await model.recoverPlexAddress() { model.tunes += 1; model.foregroundSerial += 1 } } }
+                if result.offline { result.error = model.silent(error, line) }
+                switch error as? MediaServerError {
+                case .refused:   // it says why itself, for the viewer
+                    result.error = StandBy(sentence: line, tries: false)
+                    // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link
+                    // left on the public or relay address counts as away from home, and the server can refuse it for that.
+                    Task { if await model.recoverPlexAddress() { model.tunes += 1; model.foregroundSerial += 1 } }
+                case .unauthorized: result.error = StandBy(sentence: line, tries: false)
+                case .http(401, _), .http(403, _): result.error = StandBy(sentence: "\(server.kind.displayName) refused this request.", detail: line, tries: false)
+                default: break
+                }
             }
         }
         // Away meanwhile (Home, picture in picture), or a plain-http link dropped: the way back reloads. Attached now, it
@@ -466,38 +560,39 @@ struct WatchScreen: View {
         if skipSpot, loaded?.key != key { return }   // the hand-off finished after the viewer had already moved on
         // A skip while the stream was being fetched: it would start where the program was before it. Once more, from where it is.
         if let s = result.seek, s.n != model.seek.n { return await load(key, skipSpot: skipSpot, tries: tries) }
-        let told = loaded?.key == key && loaded?.offline == true && loaded?.url == nil   // the card's own look (`reload`): its toast has been up
+        if let why { return failed(result, why) }
+        // The address on screen again, for a stream the server starts anew (a skip's reload to the same second): not started yet.
+        if result.startsAtOffset, result.url == loaded?.url { status = PlayerStatus(key: key) }
         loaded = result
         // A fresh stream while paused (a track pick, the subtitle retry, the way back from Home): Play needs no second one.
         if model.playback?.paused == true, result.url != nil { model.playback?.startedAt = .now }
-        if let e = result.error, !told { model.toast(e) }
     }
 }
 
 private struct LoadKey: Equatable { let channelID: String; let slot: Slot; let tune: Int; let isBreak: Bool }
-/// `waiting`: for its stream, its first frame up; `stalled`: that, once it had played. `ended`: a program's stream is over.
-private struct PlayerStatus: Equatable { var key: LoadKey?; var url: URL?; var started = false; var stalled = false; var waiting = false; var ended = false }
+/// `waiting`: for its stream, its first frame up; `stalled`: that, once it had played. `landing`: a skip's seek is on its
+/// way (`PlayerUIView.sought`). `ended`: a program's stream is over.
+private struct PlayerStatus: Equatable { var key: LoadKey?; var url: URL?; var started = false; var stalled = false; var waiting = false; var landing = false; var ended = false }
 private struct Ident: Equatable { let kicker: String, sub: String; let title: String?; let n: Int }
 private struct Loaded: Equatable {
     let key: LoadKey; let url: URL?; let startsAtOffset: Bool; let offset: TimeInterval; let trailer: MediaItem?; let loop: Bool
     /// What was asked of the server, so the player can finish the subtitle choice (see `PlayerUIView.selectLegible`).
     var subtitleInPlaylist = false; var tracks = TrackSelection()
     /// A subtitle track was picked, or the server put its own choice in the playlist (Plex's selected text subtitle): the
-    /// one thing a failure before the first frame is blamed on. The retry's Off writes nothing to Plex when the Settings
-    /// or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps).
+    /// one thing a second failure before the first frame is blamed on. The retry's Off writes nothing to Plex when the
+    /// Settings or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps).
     var subtitleRisk = false
     var subtitle: MediaTrack? = nil
-    var error: String? = nil
+    /// Why there is no stream: the stand-by card, for a program (a break has its station card).
+    var error: StandBy? = nil
     /// The bundled Soyboi spot: plays once, then `onEnd` loads what the key really calls for.
     var spot = false
     /// In a break, the trailers tried up to this one: its end or failure carries on from them.
     var tries = TrailerTries()
     /// The model's skips (`AppModel.seek`) that `offset` has in it: a later one is the player's to make (`PlayerUIView.sync`).
-    /// Nil for what no skip moves: a trailer, the spot, the looped sample. A program's error card has them too, so a
-    /// later skip asks for the stream again.
+    /// Nil for what no skip moves: a trailer, the spot, the looped sample, a card.
     var seek: AppModel.Seek? = nil
-    /// The server gave one of this load's requests no answer (`AppModel.isOffline`): its error card looks for it again.
-    /// Without an error or a url: that look's reload is on its way.
+    /// The server gave one of this load's requests no answer (`AppModel.isOffline`): under its card it is looked for again.
     var offline = false
     /// When the load got here, its stream with it: the loader's slow-tune caption counts from then.
     var attached = Date.now
@@ -561,8 +656,8 @@ private final class PlayerUIView: UIView {
     private var key: LoadKey?, url: URL?
     /// The spot's item while it plays; its end calls `onEnd`.
     private var spotItem: AVPlayerItem?
-    /// No first frame by then counts as a failure: 20 s after a program with a subtitle risk loads (a burn-in that never
-    /// starts), `TrailerTries.startTimeout` after a trailer does (the next one takes over).
+    /// No first frame by then counts as a failure: `StreamRetries.subtitleStart` after a program with a subtitle risk loads
+    /// (a burn-in that never starts), `TrailerTries.startTimeout` after a trailer does (the next one takes over).
     private var watchdog: Task<Void, Never>?
     /// The current item has shown its first frame (AVPlayerLayer.isReadyForDisplay since it was attached).
     private var started = false
@@ -646,12 +741,21 @@ private final class PlayerUIView: UIView {
     /// What `onFail` says for an item's error. An HDR stream the screen turned down (AVPlayer gives up before any
     /// segment loads) has a sentence of its own, which WatchScreen answers with a tone-mapped reload.
     static let hdrRefusal = "This TV can’t show HDR right now."
+    /// Two more that WatchScreen tells apart (`failed`): no first frame in time, and no network on this device at all.
+    static let late = "The stream didn’t start.", noNetwork = "The Internet connection appears to be offline."
     static func failure(_ error: Error?) -> String {
-        (error as? AVError)?.code == .noCompatibleAlternatesForExternalDisplay ? hdrRefusal : error?.localizedDescription ?? "unknown error"
+        if (error as? URLError)?.code == .notConnectedToInternet { return noNetwork }
+        return (error as? AVError)?.code == .noCompatibleAlternatesForExternalDisplay ? hdrRefusal : error?.localizedDescription ?? "unknown error"
     }
     private func report() {
-        let waiting = player?.timeControlStatus == .waitingToPlayAtSpecifiedRate
-        onStatus?(PlayerStatus(key: key, url: url, started: started, stalled: played && waiting, waiting: waiting, ended: ended))
+        let waiting = player?.timeControlStatus == .waitingToPlayAtSpecifiedRate || inPiP && player?.timeControlStatus == .paused   // the window's own pause: the picture stands
+        onStatus?(PlayerStatus(key: key, url: url, started: started, stalled: played && waiting, waiting: waiting, landing: sought != nil, ended: ended))
+    }
+
+    /// The current item's first frame is up.
+    private func begun() {
+        started = true; watchdog?.cancel(); watchdog = nil
+        if let l = pendingLegible, let item = player?.currentItem { pendingLegible = nil; selectLegible(item, l) }   // a looper's copy too
     }
 
     override init(frame: CGRect) {
@@ -682,7 +786,7 @@ private final class PlayerUIView: UIView {
         player?.publisher(for: \.currentItem?.status).receive(on: DispatchQueue.main)
             .sink { [weak self] s in   // this load's items only: a late .failed of the last load finds nothing here
                 guard s == .failed, let self, !reported, let item = loadItems.first(where: { $0.status == .failed }) else { return }
-                reported = true
+                reported = true; landed(over: true)
                 onFail?(Self.failure(item.error), started, key, url, loadSeek)
             }
             .store(in: &observers)
@@ -690,17 +794,15 @@ private final class PlayerUIView: UIView {
         NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification).receive(on: DispatchQueue.main)
             .sink { [weak self] n in
                 guard let self, !reported, let obj = n.object as AnyObject?, loadItems.contains(where: { $0 === obj }) else { return }
-                reported = true
-                onFail?((n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "playback stopped", started, key, url, loadSeek)
+                reported = true; landed(over: true)
+                onFail?((n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error).map(Self.failure) ?? "playback stopped", started, key, url, loadSeek)
             }
             .store(in: &observers)
         // Re-read live: a `true` queued for the last item must not count for the next one (`sync` detaches the layer).
         playerLayer.publisher(for: \.isReadyForDisplay).receive(on: DispatchQueue.main)
             .sink { [weak self] ready in
                 guard ready, let self, url != nil, !started, playerLayer.isReadyForDisplay, player?.currentItem != nil else { return }
-                started = true; watchdog?.cancel(); watchdog = nil
-                if let l = pendingLegible, let item = player?.currentItem { pendingLegible = nil; selectLegible(item, l) }   // a looper's copy too
-                report()
+                begun(); report()
             }
             .store(in: &observers)
         player?.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)
@@ -833,10 +935,10 @@ private final class PlayerUIView: UIView {
                     #endif
                 }
                 if l.trailer != nil || (!l.loop && !l.spot && l.subtitleRisk) {
-                    let k = l.key, wait = l.trailer != nil ? TrailerTries.startTimeout : 20
+                    let k = l.key, wait = l.trailer != nil ? TrailerTries.startTimeout : StreamRetries.subtitleStart
                     watchdog = Task { [weak self] in   // already awake when `sync` cancels it: the key says whose it was
                         guard (try? await Task.sleep(for: .seconds(wait))) != nil, let self, !started, key == k else { return }
-                        onFail?("The stream didn’t start.", false, key, self.url, loadSeek)
+                        onFail?(Self.late, false, key, self.url, loadSeek)
                     }
                 }
             }
@@ -845,6 +947,13 @@ private final class PlayerUIView: UIView {
         else if anew, let l {
             loadedAt = l.attached; loadSeek = l.seek; seekSeen = l.seek; sought = nil; seekBegan = nil
             offset = l.offset; go(to: CMTime(seconds: offset, preferredTimescale: 600))
+        }
+        // On another screen (AirPlay) the layer here may never get a frame: playing there counts as the first one, or a
+        // program started over would wait for it until its stream ends. So do ten seconds of sound alone: AVPlayer shows
+        // nothing, and reports no error, for HEVC marked hev1 in an MP4 the server sends as it is.
+        if !started, let l, l.url != nil, player.timeControlStatus == .playing,
+           player.isExternalPlaybackActive || l.trailer == nil && !l.startsAtOffset && player.currentTime().seconds > offset + 10 {
+            begun(); DispatchQueue.main.async { [weak self] in self?.report() }   // not from inside the view update
         }
         // Skips (`AppModel.skip`) the picture does not have yet: it moves as far as the program did, inside the stream on
         // screen. From where the picture is, not from the model's clock, which a slow start leaves ahead of it. Not
@@ -866,7 +975,10 @@ private final class PlayerUIView: UIView {
             }
             if reaches || seekAsked != seek.n {
                 if !reaches { seekAsked = seek.n }
-                DispatchQueue.main.async { [weak self] in self?.onSeek?(reaches) }   // not from inside the view update
+                DispatchQueue.main.async { [weak self] in   // not from inside the view update
+                    if reaches { self?.report() }   // the picture is landing: it counts as running, a stalled one too
+                    self?.onSeek?(reaches)
+                }
             }
         }
         // Black letterbox/pillarbox bars once a stream is attached; the Picture backdrop shows through until then.
@@ -922,7 +1034,8 @@ private final class PlayerUIView: UIView {
 
     /// A seek whose spot the next skip counts on from until the player is there (`seeking`). Not there after 10 s, the
     /// server is not serving that part, or has dropped the stream while it played: AVPlayer would wait on, so it is
-    /// a miss after all, and the stream is asked for again.
+    /// a miss after all, and the stream is asked for again. A picture still waiting for data by then has not landed: the
+    /// model's clock gets back the time it has run with it, and stands until the picture runs.
     private func go(to at: CMTime) {
         seeking = at; seeks += 1
         let mine = seeks, near = CMTime(value: 300, timescale: 600)   // half a second: a key frame that close will do
@@ -930,19 +1043,22 @@ private final class PlayerUIView: UIView {
             DispatchQueue.main.async { [weak self] in if let self, seeks == mine { seeking = nil; landed() } }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            if let self, seeks == mine, seeking != nil { onSeek?(false) }
+            guard let self, seeks == mine else { return }
+            if sought != nil, player?.timeControlStatus == .waitingToPlayAtSpecifiedRate { landed(over: true); report() }
+            if seeking != nil { onSeek?(false) }
         }
     }
 
     /// A skip's seek is over and the picture runs again: the model hears how much further behind its clock the picture
     /// is than before the skip (`AppModel.seekLanded`): as long as it stood still, less what it came back ahead of where
     /// it was sent (a stream the server starts anew begins at a key frame). Asked when the seek ends and when the
-    /// player plays, whichever comes last: only a playing player's clock says where the picture really is.
-    private func landed() {
-        guard seeking == nil, let player, player.timeControlStatus == .playing, let to = sought else { return }
+    /// player plays, whichever comes last: only a playing player's clock says where the picture really is. `over`: no
+    /// picture came of it (too late, or the stream failed), so all the time it stood.
+    private func landed(over: Bool = false) {
+        guard let player, let to = sought, over || (seeking == nil && player.timeControlStatus == .playing) else { return }
         let stood = seekBegan.map { Date.now.timeIntervalSince($0) } ?? 0
         sought = nil; seekBegan = nil
-        onLanded?(stood - (player.currentTime().seconds - to.seconds))
+        onLanded?(over ? stood : stood - (player.currentTime().seconds - to.seconds))
     }
 
     private func queue(_ item: AVPlayerItem, _ l: Loaded) {
@@ -1014,8 +1130,8 @@ extension PlayerUIView: @preconcurrency AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_: AVPictureInPictureController) {
         inPiP = true; interruptedInPiP = false; nowPlaying.inPiP = true; onPiP?(true, false)
     }
-    // Paused: the window's own pause (`sync` left the player alone until now), which the model never heard about. A call
-    // that stopped it in the window for a while counts the same, playing again or not: the picture is behind the clock.
+    // Paused: the window's own pause (`sync` left the player alone until now), which to the model is no pause. A call
+    // that stopped it in the window for a while counts the same, playing again or not: a live picture is behind the clock.
     func pictureInPictureControllerDidStopPictureInPicture(_: AVPictureInPictureController) {
         inPiP = false; onPiP?(false, player?.timeControlStatus == .paused || interruptedInPiP); interruptedInPiP = false; pipEnded()
     }
@@ -1454,11 +1570,11 @@ private struct PauseBar: View {
         .padding(.horizontal, 80).padding(.top, 160).padding(.bottom, 60 + 52 + 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         // A tap on the bar is not a tap on the picture (Play): it brings the banner's buttons and Back, the pause
-        // held. In a paused break the bar takes no taps: the card's pills and the spot's Skip chip under it keep
-        // theirs, and a tap anywhere else is the picture's.
+        // held. In a paused break and on the stand-by card the bar takes no taps: the card's pills and the spot's Skip
+        // chip under it keep theirs, and a tap anywhere else is the picture's.
         .backgroundTap { model.closeEntry(); model.press(.select) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .allowsHitTesting(!info.isBreak)
+        .allowsHitTesting(!info.isBreak && model.standBy == nil)
     }
 }
 

@@ -103,13 +103,16 @@ extension AppModel {
             var s = describe(info.channel, info.slot)
             if playback?.paused == true { s += ". Paused" }
             if let sl = sleepText(spoken: true) { s += ", Sleep timer, " + sl }
+            if let card = standBy, !info.isBreak {
+                s += ". " + card.sentence.trimmingCharacters(in: ["."]) + (standByTries ? ". Trying again by itself" : "") + (Platform.isTV ? ". Play Pause tries again" : "")   // touch: the card's own button
+            }
             if info.isBreak, let tr = trailerOnAir { s += ". Trailer for \(tr.title)" + (tr.year.map { ", \($0)" } ?? "") }
             if info.isBreak, Platform.isTV {   // touch: the card's own buttons
                 if let next = info.next { s += ". Select watches \(next.item.displayTitle) now" }
                 s += playback?.paused == true ? ". Play Pause goes back to live" : ". Play Pause watches \(info.slot.item.displayTitle) again"
             }
             let acts = watchActions()
-            if bannerVisible, acts.indices.contains(bannerFocus) { s += barFocused ? ". Progress, Left and Right skip 10 seconds" : ". \(acts[bannerFocus].label)" }
+            if bannerVisible, acts.indices.contains(bannerFocus) { s += barFocused ? ". Progress" + (standBy == nil ? ", Left and Right skip 10 seconds" : "") : ". \(acts[bannerFocus].label)" }
             return s
         case .channels:
             guard let ch = selectedChannel else { return "New channel, From a person, a show, a playlist or a collection" }

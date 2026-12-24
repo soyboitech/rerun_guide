@@ -38,13 +38,17 @@ struct PortraitWatch: View {
             guard UIAccessibility.isVoiceOverRunning, let i = model.watchInfo() else { return }
             UIAccessibility.post(notification: .announcement, argument: "Channel \(i.channel.number), \(i.channel.name), \(i.slot.item.displayTitle)")
         }
+        .onChange(of: model.standBy?.sentence) { _, line in   // and why it has no picture
+            guard UIAccessibility.isVoiceOverRunning, let line else { return }
+            UIAccessibility.post(notification: .announcement, argument: line)
+        }
     }
 
     // MARK: Top bar
 
     private func topBar(_ info: WatchInfo?) -> some View {
         let spot = SpotOnAir.shared.started != nil, paused = model.playback?.paused == true
-        let chip = spot ? "Ad" : info?.isBreak == true ? "Break" : paused ? "Paused" : info?.live != false ? "Live" : "Playing"
+        let chip = spot ? "Ad" : info?.isBreak == true ? "Break" : paused ? "Paused" : model.standBy != nil ? "Stand by" : info?.live != false ? "Live" : "Playing"
         let subs = model.trackChoices(.subtitle)
         return HStack(spacing: 8) {
             HStack(spacing: 6) {
@@ -116,12 +120,14 @@ struct PortraitWatch: View {
             : "From the beginning")   // the time into the program is the bar's own label
             + (model.sleepText(at: now).map { " · " + $0 } ?? "")
         let titleSize: CGFloat = item.displayTitle.count <= 18 ? 28 : 24
+        let toLive: (String, () -> Void) = ("Back to live", { model.tune(ch.id, mode: .live, force: true) })
         let first: (String, () -> Void) = spot.started != nil
             ? (spot.skippable ? "Skip ad" : "Skip in \(min(Int(AppModel.spotSkipDelay), max(1, Int((AppModel.spotSkipDelay - now.timeIntervalSince(spot.started ?? now)).rounded(.up)))))", { model.skipSpot() })
-            : info.live ? ("From the beginning", { model.tune(ch.id, mode: .start, programStart: slot.start) })
-            : ("Back to live", { model.tune(ch.id, mode: .live, force: true) })
+            : model.standBy != nil ? ("Try again", { model.tryAgain() })
+            : info.live ? ("From the beginning", { model.tune(ch.id, mode: .start, programStart: slot.start) }) : toLive
         // Play/Pause is a tap on the picture, which also brings its buttons up (PictureControls).
-        let second: (String, () -> Void)? = info.isBreak && info.next != nil ? ("Watch next", { model.startNextFromBreak() }) : nil
+        let second: (String, () -> Void)? = info.isBreak && info.next != nil ? ("Watch next", { model.startNextFromBreak() })
+            : model.standBy != nil && !info.live ? toLive : nil
         let last: (String, () -> Void) = (model.lastChannel.map { "Last · \($0.number)" } ?? "Last", { model.goLast() })
         let shares: CGFloat = second == nil ? 2.35 : 3.35, unit = (width - (second == nil ? 8 : 16)) / shares
         return VStack(alignment: .leading, spacing: 14) {
@@ -152,7 +158,7 @@ struct PortraitWatch: View {
                 .accessibilityLabel("Progress").accessibilityValue("\(mins) minutes in, of \(OnNowRow.span(whole ? slot.duration : item.runtime))" + (whole ? "" : ". \(b.ends)"))
                 // VoiceOver's way to Play/Pause and the 10 s buttons, which are on the picture for everyone else.
                 .accessibilityActions {
-                    if !info.isBreak || paused {
+                    if model.standBy == nil, !info.isBreak || paused {
                         Button(paused ? "Play" : "Pause") { model.press(.play) }
                         if model.pictureSkips(info) {
                             Button("Back 10 seconds") { model.pictureSkip(-10) }
@@ -167,6 +173,9 @@ struct PortraitWatch: View {
                         Text("Up next · \(Clock.time(next.start)) \(next.item.displayTitle)").font(t.pBody(13, .regular, .footnote)).foregroundStyle(t.dim).lineLimit(1)
                     }
                 }
+            }
+            if let card = model.standBy, !info.isBreak {   // the stand-by card's words: on the picture they are small
+                Text(card.sentence + (model.standByTries ? " Trying again by itself." : "")).font(t.pBody(15, .regular, .subheadline)).foregroundStyle(t.ink)
             }
             HStack(spacing: 8) {
                 control(first.0, width: unit * 1.35, first.1)

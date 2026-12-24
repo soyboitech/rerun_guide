@@ -8,6 +8,8 @@ struct NowPlayingInfo: Equatable {
     var title: String, channel: String, art: URL?
     /// Live, or a break: no place or length to show.
     var live: Bool
+    /// `paused`: the place stands, paused or waiting for the picture (`WatchInfo.stands`), or the stand-by card is up,
+    /// where Play tries again.
     var position: TimeInterval, runtime: TimeInterval, paused: Bool
 }
 
@@ -37,7 +39,7 @@ enum MediaCommand: Equatable { case play, pause, toggle, skip(TimeInterval), cha
     init(player: AVPlayer) { self.player = player }
 
     /// The program on the player, or nil: nothing to show, and no command taken. In picture in picture the player rules
-    /// what is shown (`followPlayer`): the model runs the program on, whatever the window does.
+    /// what is shown (`followPlayer`): the views that say it here may not update behind the Home screen.
     func show(_ i: NowPlayingInfo?) {
         guard let i else { return drop() }
         if center == nil { start() }

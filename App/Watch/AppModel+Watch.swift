@@ -10,6 +10,8 @@ struct WatchInfo {
     /// Seconds into the slot. `runtime ≤ position < duration` is the break after the program.
     let position: TimeInterval
     let live: Bool
+    /// `position` doesn't move with the clock: paused, or a program started over whose picture doesn't run (`ProgramClock`).
+    var stands = false
     /// What the channel's current schedule airs at `slot.end` (what live rolls into).
     let next: Slot?
     var isBreak: Bool { position >= slot.item.runtime }
@@ -33,20 +35,41 @@ extension AppModel {
         // program must not change under the viewer. Live rolls into the current schedule once the snapshot ends.
         let kept = ch.id == pb.channelID ? pb.slot : nil
         if pb.mode == .start, let s = kept ?? slot(ch, startingAt: pb.programStart) ?? slotOnAir(ch, at: now) {
-            let position = pb.offset + (pb.paused ? 0 : now.timeIntervalSince(pb.startedAt))
+            let clock = clock(pb, s), position = clock.place(at: now)
             // Caught up: a started-over program that has ended is live again as soon as the clock is past its end too
             // (`watchTick` makes it the playback, and says so, once a program is on). So its break is the channel's
             // own: it ends with the slot and the next program starts on time, however long a pause or a call held this
             // one. Further behind than the break is long, there is none left: it joins what is on. One started before
             // it aired is ahead of the clock: its break runs as long as the slot's first, unless the clock gets to the
-            // program's end sooner. A pause holds everything, a break too.
+            // program's end sooner. A pause holds everything, a break too; a picture that doesn't run holds the program
+            // (`clock`).
             if pb.paused || position < min(s.item.runtime, s.duration) || (now < s.itemEnd && position < s.duration) {
-                return WatchInfo(channel: ch, slot: s, position: position, live: false, next: slotOnAir(ch, at: s.end))
+                return WatchInfo(channel: ch, slot: s, position: position, live: false, stands: clock.stands, next: slotOnAir(ch, at: s.end))
             }
         }
         // On air: a kept slot that has not begun (one watched before it aired, live again since) waits its turn.
         guard let s = kept.flatMap({ $0.start <= now && now < $0.end ? $0 : nil }) ?? slotOnAir(ch, at: now) else { return nil }
         return WatchInfo(channel: ch, slot: s, position: now.timeIntervalSince(s.start), live: true, next: slotOnAir(ch, at: s.end))
+    }
+
+    /// The clock of a program started over, in its slot: it stands while the picture doesn't run (`pictureRuns`), as while
+    /// it is paused, so the program waits for a slow server or an outage. Its end is the caught-up rule's. No slot: the
+    /// schedule has moved on from under it.
+    private func clock(_ pb: Playback, _ s: Slot?) -> ProgramClock {
+        ProgramClock(offset: pb.offset, since: pb.startedAt, paused: pb.paused, runs: pictureRuns, end: s.map { min($0.item.runtime, $0.duration) } ?? .infinity)
+    }
+
+    /// WatchScreen: the picture runs from now on, or doesn't. A program started over keeps the place it had until now, one
+    /// that has caught up too (`watchTick` has yet to make it live): left as it was, it would be back at its start.
+    func pictureTurned(_ on: Bool) {
+        guard on != pictureRuns else { return }
+        guard var pb = playback, pb.mode == .start else { pictureRuns = on; return }
+        var c = clock(pb, pb.slot)
+        let stood = c.stands
+        c.turn(on, at: .now)
+        pb.offset = c.offset; pb.startedAt = c.since; playback = pb
+        pictureRuns = on
+        if stood { followEndOfProgram() }   // its end has moved on with the clock
     }
 
     func pressWatch(_ cmd: RemoteCommand) {
@@ -65,10 +88,10 @@ extension AppModel {
             if bannerVisible && !portrait { hideBanner() } else if fullScreen { fullScreen = false } else { toGuide(from: pb.channelID) }
         // In a break Play/Pause is "watch it again": pausing a break holds nothing. A break that is paused all the same (the
         // sleep timer, headphones pulled) goes back to live (`togglePause`).
-        case .play: if !pb.paused, watchInfo()?.isBreak == true { restartFromBreak() } else { togglePause() }
+        case .play: if !pb.paused, watchInfo()?.isBreak == true { restartFromBreak() } else { playPause() }
         case .left, .right, .select:
             if bannerVisible && bannerFocus >= 0 && barFocused {   // the progress bar: Left / Right skip, OK is Play/Pause
-                if cmd != .select { skip(cmd == .left ? -10 : 10) } else if watchInfo()?.isBreak != true { togglePause() }
+                if cmd != .select { skip(cmd == .left ? -10 : 10) } else if watchInfo()?.isBreak != true { playPause() }
                 bannerLater(); return
             }
             if bannerVisible && bannerFocus >= 0 {
@@ -94,9 +117,9 @@ extension AppModel {
     /// A command from outside the app's own remote handling (`NowPlaying`): Control Center, the lock screen, headphones, a
     /// TV's own remote over HDMI-CEC or a learned infrared one, the Mac's media keys. Toggle is the remote's own Play/Pause
     /// (`press`). Play and Pause act only when they change something, as Android's separate Play and Pause keys do: a break
-    /// counts as paused (Play there is "watch it again"), and a Pause with nothing to pause gives up a call's hold. Skips
-    /// and channel changes act only on the bare player, the skips not during the house spot and as the picture's 10 s
-    /// buttons do (`pictureSkip`).
+    /// counts as paused (Play there is "watch it again"), and so does the stand-by card ("Try again"), and a Pause with
+    /// nothing to pause gives up a call's hold. Skips and channel changes act only on the bare player, the skips not during
+    /// the house spot and as the picture's 10 s buttons do (`pictureSkip`).
     // On the Apple TV a Siri Remote press comes as a Pause command while the program plays and as a press while it is
     // paused (tvOS 27.2.1), so the second of two quick presses is often a command. Play and Pause always pass: they act
     // only when they change something. ponytail: a toggle, skip or channel change within half a second after a press is
@@ -107,13 +130,13 @@ extension AppModel {
         noteInput()
         guard !answersAutoOff() else { return }
         let bare = screen == .watch && overlay == nil
-        let paused = bare ? playback?.paused == true || watchInfo()?.isBreak == true : nil
+        let paused = bare ? playback?.paused == true || watchInfo()?.isBreak == true || standBy != nil : nil
         switch c {
         case .toggle: press(.play)
         case .play: if paused != false { press(.play) }
-        // A break counts as paused, but on the Apple TV the remote's press comes as this command in a break too: as the
-        // press, it watches the program again.
-        case .pause: if paused == false || Platform.isTV && bare && playback?.paused == false { press(.play) } else { audioInterrupted(false, resume: false) }
+        // A break and the stand-by card count as paused, but on the Apple TV the remote's press comes as this command there
+        // too: as the press, it watches the program again, or tries it again.
+        case .pause: if paused == false || Platform.isTV && bare && (playback?.paused == false || standBy != nil) { press(.play) } else { audioInterrupted(false, resume: false) }
         case .skip(let s): if bare, SpotOnAir.shared.started == nil { pictureSkip(s) }
         case .channel(let d): if bare { flip(d) }
         }
@@ -258,9 +281,9 @@ extension AppModel {
     /// first (no later report could reach the link), and address picks wait.
     /// Closed while the app is still away, its stream stops as on any other way out (a plain-http link's server can't be
     /// asked to: it ends the stream once nothing pulls it). Brought back paused (the window's own
-    /// pause, behind the clock), or after a call stopped it in the window, or on a plain-http link, it comes back as from
-    /// Home: on the clock, the banner up, the link checked before anything reloads. Brought back playing otherwise, it
-    /// just carries on.
+    /// pause), or after a call stopped it in the window, or on a plain-http link, it comes back as from Home: a live program
+    /// on the clock, one started over where it stopped, the banner up, the link checked before anything reloads. Brought
+    /// back playing otherwise, it just carries on.
     func pipChanged(_ on: Bool, paused: Bool = false) {
         let was = pip
         pip = on
@@ -295,16 +318,17 @@ extension AppModel {
         // A plain-http Plex link (dropped on the way out) picks its address again before anything reloads: the reload
         // carries the token there. With nothing verified to move to, it stays dropped and the reload finds none.
         let pickFirst = plainHTTPLink
+        pickingFirst = pickFirst
         let reload = { [self] in foregroundSerial += 1; if screen == .watch { tunes += 1 } }
         if !pickFirst { reload() }
         Task {
             #if !os(tvOS)
             // The device may have left (or come home to) the server's network: an https link reloaded already and reloads
             // again if its address moves (a movie started on the old one); a dropped http link reloads below once checked.
-            if pickFirst { await pickPlexAddress() } else { await networkChanged() }
+            if pickFirst { await pickPlexAddress(); pickingFirst = false } else { await networkChanged() }
             #endif
             if pickFirst, !backgrounded, !pip { reload() }   // away again meanwhile: that way back picks and reloads
-            await checkRecentlyAdded()   // opening the app brings the "what's new" channels up to date
+            await checkRecentlyAdded()   // opening the app brings the channels up to date
         }
     }
 
@@ -363,8 +387,10 @@ extension AppModel {
     /// Left / Right while watching: 10 s back or ahead per press, the step Apple's own player uses. The player
     /// moves the picture as far inside the stream it has (`seek`); a stream that does not reach is loaded again
     /// from the new spot. Rewinding a live program time-shifts it; fast-forwarding a shifted one can catch up to live.
+    /// Under the stand-by card a program started over is loaded from the new spot, past one the server can't deliver; the
+    /// clock takes a live one past it.
     func skip(_ seconds: TimeInterval) {
-        guard var pb = playback, let info = watchInfo() else { return }
+        guard var pb = playback, standBy == nil || pb.mode == .start, let info = watchInfo() else { return }
         bannerVisible = true; bannerLater()
         let runtime = info.slot.item.runtime, sinceStart = Date.now.timeIntervalSince(info.slot.start)
         guard info.position < runtime else { return }   // a trailer break: nothing to scrub
@@ -388,6 +414,7 @@ extension AppModel {
         playback = pb
         followEndOfProgram()
         skipCue = seconds < 0 ? -1 : 1; later("skip-cue", seconds: 1) { [weak self] in self?.skipCue = 0 }
+        if standBy != nil { tryAgain(); bannerVisible = true; bannerLater(); return }   // no picture to move
         seek = Seek(n: seek.n + 1, moved: seek.moved + (pb.mode == .live ? sinceStart : target) - info.position, stale: stale)
     }
 
@@ -396,9 +423,9 @@ extension AppModel {
     /// come back a key frame past where it was sent (then `behind` can be negative). The clock follows the picture, by
     /// a minute at most and never to before the program's start. Left alone, every skip moved the two further apart,
     /// and the break cut that much off the program's ending, or came that much after it. A live program stays on
-    /// the clock.
+    /// the clock. A clock that stands (`pictureRuns`) has nothing to give back.
     func seekLanded(behind: TimeInterval) {
-        guard var pb = playback, pb.mode == .start, !pb.paused else { return }
+        guard var pb = playback, pb.mode == .start, !pb.paused, pictureRuns else { return }
         pb.startedAt = min(pb.startedAt + max(-60, min(behind, 60)), Date.now + pb.offset)
         playback = pb
         followEndOfProgram()
@@ -429,6 +456,30 @@ extension AppModel {
         if pb.paused { armPauseArt() }
         bannerVisible = true; bannerLater()
     }
+
+    /// The viewer's Play/Pause on a program. Under the stand-by card there is nothing to pause or play: it tries again.
+    private func playPause() { if standBy == nil { togglePause() } else { tryAgain() } }
+
+    /// The program under the stand-by card, now: loaded at its place, and playing if it was paused. The card goes, so the
+    /// usual loader answers the press.
+    func tryAgain() {
+        standBy = nil; hideBanner()
+        if var pb = playback, pb.paused { pb.paused = false; pb.held = false; pb.startedAt = .now; playback = pb; followEndOfProgram() }
+        guard server == nil else { tunes += 1; return }
+        // A dropped plain-http link picks its address first (a pick that finds one reloads). None again: the load brings the card back.
+        Task { await networkChanged(); if server == nil, screen == .watch, standBy == nil { tunes += 1 } }
+    }
+
+    /// The stand-by card for a request that got no answer: the server's silence, or this device with no network at all.
+    /// `error` nil: none was sent, a plain-http link is dropped. `line`: the technical text.
+    func silent(_ error: Error?, _ line: String?) -> StandBy {
+        // On a network that error means Settings keeps the app off the local one: this device isn't offline.
+        let none = (error == nil || (error as? URLError)?.code == .notConnectedToInternet) && (network ?? "").isEmpty
+        return StandBy(sentence: none ? StandBy.offline : "\(persisted.serverConfig?.name ?? "The server") isn’t answering.", detail: line)
+    }
+
+    /// "Trying again by itself." is true of the card: not of a refusal, nor while the program is paused.
+    var standByTries: Bool { standBy?.tries == true && (playback?.paused != true || playback?.held == true) }
 
     /// A call, an alarm, Siri or another app's music took the sound and the system stopped the player (`began`), or the
     /// player is playing again. The program is held as by Play/Pause for as long and plays on from the same place: left
@@ -462,11 +513,11 @@ extension AppModel {
     /// so what `pauseArtShown` says is what is drawn.
     func armPauseArt() { pauseArtAt = Date(timeIntervalSinceReferenceDate: Date.now.timeIntervalSinceReferenceDate.rounded(.up) + Self.pauseArtDelay) }
 
-    /// The program's art is over the paused picture: not on channel 99 (it draws itself), not in a break (the card or a
-    /// trailer is on, not the program) nor in picture in picture. WatchScreen draws it from this and the remote's Back
-    /// reads it, so they agree.
+    /// The program's art is over the paused picture: not on channel 99 (it draws itself), not in a break nor under the
+    /// stand-by card (a card or a trailer is on, not the program) nor in picture in picture. WatchScreen draws it from
+    /// this and the remote's Back reads it, so they agree.
     func pauseArtShown(at now: Date = .now) -> Bool {
-        guard playback?.paused == true, !pip, let at = pauseArtAt, now >= at, let info = watchInfo(at: now) else { return false }
+        guard playback?.paused == true, standBy == nil, !pip, let at = pauseArtAt, now >= at, let info = watchInfo(at: now) else { return false }
         return !info.channel.isScrambled && !info.isBreak   // nothing of it on screen: nothing to put away either
     }
 
@@ -501,14 +552,14 @@ extension AppModel {
         sleep = Sleep(at: Date(timeIntervalSinceReferenceDate: at), minutes: minutes)
     }
     /// End of program follows the program on screen: its end is read again after anything that moves it against the
-    /// clock (a tune, Pause or Play, a skip, the return of a program kept for Home).
+    /// clock (a tune, Pause or Play, a skip, a wait for its picture, the return of a program kept for Home).
     func followEndOfProgram() { if sleep?.minutes == 0 { setSleep(0) } }
-    /// When the timer goes off: its whole second, except that End of program waits while its program is paused. Paused,
-    /// the program's end moves on with the clock, so it reads what is left of the program, never under a second, until
-    /// Play arms it again.
+    /// When the timer goes off: its whole second, except that End of program waits while its program is paused or waits for
+    /// its picture (`WatchInfo.stands`). The program's end moves on with the clock then, so it reads what is left of the
+    /// program, never under a second, until the program goes on and arms it again.
     func sleepAt(_ now: Date = .now) -> Date? {
         guard let s = sleep else { return nil }
-        guard s.minutes == 0, playback?.paused == true, let info = watchInfo(at: now), !info.isBreak else { return s.at }
+        guard s.minutes == 0, let info = watchInfo(at: now), info.stands, !info.isBreak else { return s.at }
         return now.addingTimeInterval(max(1, min(info.slot.item.runtime, info.slot.duration) - info.position))
     }
     /// "Sleep in 38 min" (the banner's status line), or spoken, "38 minutes left". Minutes rounded up.
@@ -518,13 +569,13 @@ extension AppModel {
         return spoken ? "\(m) minute\(m == 1 ? "" : "s") left" : "Sleep in \(m) min"
     }
 
-    /// Banner buttons: [Pause | Play] (not in a break), [Start over | Back to live], Program info, Audio, Subtitles,
+    /// Banner buttons: [Pause | Play | Try again] (not in a break), [Start over | Back to live], Program info, Audio, Subtitles,
     /// Last channel · N, Sleep · Off. Audio and Subtitles open a list of the program's tracks over the button, the one on checked.
     func watchActions() -> [(label: String, run: @MainActor () -> Void)] {
         guard let info = watchInfo() else { return [] }
         let ch = info.channel, slot = info.slot
         var a: [(label: String, run: @MainActor () -> Void)] = []
-        if !info.isBreak { a.append((playback?.paused == true ? "Play" : "Pause", { [weak self] in self?.togglePause() })) }
+        if !info.isBreak { a.append((standBy != nil ? "Try again" : playback?.paused == true ? "Play" : "Pause", { [weak self] in self?.playPause() })) }
         if info.live { a.append(("Start over", { [weak self] in self?.tune(ch.id, mode: .start, programStart: slot.start) })) }
         else { a.append(("Back to live", { [weak self] in self?.tune(ch.id, mode: .live, force: true) })) }
         a.append(("Program info", { [weak self] in self?.openInfo(ProgramKey(channelID: ch.id, start: slot.start)) }))
@@ -598,6 +649,7 @@ extension AppModel {
             if server?.kind == .plex, next == .auto, case .track = was.subtitle { next = .off }
             sel.subtitle = next
         }
+        if viewer { standBy = nil }   // the viewer's own try, as `tryAgain`
         playback?.tracks = .init(itemID: id, selection: sel, subtitleSet: set); tunes += 1
     }
 
@@ -701,12 +753,12 @@ extension AppModel {
             playback = pb
             toast("Caught up. Back to live.")
         }
-        // Only the program tuned counts, not its break (trailers, the spot) nor channel 99. Once per playback, no toast,
-        // a failure only logged. No server (a plain-http link dropped while away): a later tick of this slot reports it
-        // once it's back, its break too.
+        // Only the program tuned counts, with its picture running, not its break (trailers, the spot) nor channel 99. Once
+        // per playback, no toast, a failure only logged. No server (a plain-http link dropped while away): a later tick of
+        // this slot reports it once it's back, its break too.
         // The library's own `watched` stays as it is, so the lineup doesn't change under the viewer: the Unwatched
         // channel drops the program at the next library refresh.
-        if pb.fromStart, info.slot == pb.slot, !info.isBreak || pb.markDue, !info.channel.isScrambled,
+        if pictureRuns, pb.fromStart, info.slot == pb.slot, !info.isBreak || pb.markDue, !info.channel.isScrambled,
            info.position >= 0.9 * info.slot.item.runtime {
             if let server {
                 playback?.fromStart = false
@@ -728,11 +780,12 @@ extension AppModel {
     /// place. Live viewing is never reported. Nothing goes out before the program has played 5 % of its length (30 s
     /// at least), so channel surfing leaves no marks; then the start, while it plays (a start can't say paused), where it
     /// is every 10 s while it plays and at once on a pause or a play, and the stop (`endReport`). One report per viewing
-    /// (`reportedSlot`). Nothing while paused (on Jellyfin each report keeps a paused transcode alive) nor behind the
-    /// Home screen, where the tick may still run (Android, the web).
+    /// (`reportedSlot`). Nothing while paused (on Jellyfin each report keeps a paused transcode alive), nor while the
+    /// picture doesn't run (the place stands: it isn't playing), nor behind the Home screen, where the tick may still run
+    /// (Android, the web).
     private func reportTick(at now: Date) {
         endReport()
-        guard screen == .watch, !backgrounded, let pb = playback, let info = watchInfo(at: now) else { return }
+        guard screen == .watch, !backgrounded, pictureRuns, let pb = playback, let info = watchInfo(at: now) else { return }
         if var r = reporting {
             r.position = info.position
             if r.paused != pb.paused || !pb.paused && now.timeIntervalSince(r.sent) >= 10 {
@@ -764,7 +817,7 @@ extension AppModel {
         if force { reportedSlot = nil }
         var at = r.position
         if let pb = playback, pb.mode == .start, pb.channelID == r.channelID, pb.slot == r.slot {
-            at = min(pb.offset + (pb.paused ? 0 : Date.now.timeIntervalSince(pb.startedAt)), r.slot.item.runtime)
+            at = min(clock(pb, r.slot).place(at: .now), r.slot.item.runtime)
         }
         send(.stop, r, at: r.marked ? r.slot.item.runtime : at)
     }

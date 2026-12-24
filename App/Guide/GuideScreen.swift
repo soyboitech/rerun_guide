@@ -607,7 +607,7 @@ private struct InfoPanel: View {
 
 /// A Siri Remote key cap (the button's glyph in a box) and what it does here. Glyphs, not names: nobody calls the
 /// clickpad center "Select". Off tvOS the cap shows what the button does (`touch`) and the pill is the button (`action`).
-/// The guide's info panel and the watch screen's break card.
+/// The guide's info panel and the watch screen's break and stand-by cards.
 struct KeyHint: View {
     @Environment(\.theme) private var t
     let symbol: String, touch: String, label: String

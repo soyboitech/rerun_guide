@@ -171,7 +171,7 @@ struct Playback: Equatable {
     enum Mode { case live, start }
     var channelID: String
     var mode: Mode
-    /// For `.start`: the slot being replayed and the player position bookkeeping.
+    /// For `.start`: the slot being replayed and the player position bookkeeping (`ProgramClock`).
     var programStart: Date
     var offset: TimeInterval = 0     // seconds into the program at `startedAt`
     var startedAt: Date = .now
@@ -198,6 +198,14 @@ struct Playback: Equatable {
 }
 
 struct Toast: Equatable { let message: String; let n: Int }
+
+/// The stand-by card (WatchScreen): why the program on screen has no picture, in one plain sentence, the technical text
+/// under it, and whether the app tries again by itself (not what the server refused).
+struct StandBy: Equatable {
+    let sentence: String; var detail: String? = nil; var tries = true
+    /// The sentence for a device with no network at all, whatever asked for one.
+    @MainActor static var offline: String { "This \(Platform.device) is offline." }
+}
 
 /// Scroll/focus bookkeeping for the guide's drifting grid. Not observed: it changes every frame while drifting.
 struct GuideScroll {
@@ -282,9 +290,9 @@ final class AppModel {
     #if !os(tvOS)
     /// Wi-Fi to cellular, another Wi-Fi, a Mac waking elsewhere: while the app is open, `pathChanged` picks the address again.
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
-    /// The network last reported ("" offline, nil before the first report, which is the one the app started on).
-    @ObservationIgnored private var network: String?
     #endif
+    /// The network last reported: "" offline, nil on a TV and before the first report, which is the one the app started on.
+    @ObservationIgnored private(set) var network: String?
     /// Bumped by every address pick: one that finishes after a newer one started (Wi-Fi off then on) changes nothing.
     @ObservationIgnored private(set) var pickGen = 0
     /// A plain-http link's launch loads, held for the pick that revives its client (on whatever screen that happens).
@@ -327,6 +335,14 @@ final class AppModel {
 
     // watch
     var playback: Playback? = nil
+    /// The program on screen has no picture and the player shows its stand-by card: up until a picture is there, also
+    /// while the app tries again by itself. Another tune, the program's end, the viewer's own try and leaving end it too.
+    var standBy: StandBy? = nil
+    /// WatchScreen: the picture runs (`pictureTurned`); a tune begins without one. A program started over waits while it
+    /// doesn't. Not in `Playback`, so a pause or a skip, which make a new one, keep it.
+    var pictureRuns = false
+    /// The program that had its quiet second try (`StreamRetries.failed`): one for each tune, which clears it.
+    @ObservationIgnored var retriedSlot: Slot? = nil
     var bannerVisible = false
     var bannerFocus = -1
     /// The banner's progress bar has the remote (Up from its buttons, while `bannerFocus` ≥ 0): Left / Right skip.
@@ -386,6 +402,9 @@ final class AppModel {
     @ObservationIgnored var reportedSlot: Slot? = nil
     /// The player is in picture in picture (iPhone, iPad): away from the app but still playing, so not `backgrounded`.
     @ObservationIgnored var pip = false
+    /// Back from Home or picture in picture, a plain-http link's address is still being picked (`returnedToForeground`): a
+    /// program that comes on meanwhile waits for it, with no word yet that the server is silent.
+    @ObservationIgnored var pickingFirst = false
     /// A started-over program that was playing when the app left: it was held at its position and plays on return.
     @ObservationIgnored var resumeAfterBackground = false
     /// Tracks of the program on screen, loaded by WatchScreen; drives the banner's Audio / Subtitles actions.
@@ -782,6 +801,7 @@ final class AppModel {
         pb.tracks = playback?.tracks.flatMap { $0.itemID == pb.slot?.item.id ? $0 : nil }   // Start over / Back to live keep it; another program drops it
         pb.fromStart = pb.mode == .start   // both .start cases above play from the slot's beginning
         if pb.fromStart { reportedSlot = nil }   // a viewing of its own: its own progress report
+        standBy = nil; retriedSlot = nil
         if screen == .guide { guidePark() }
         cancelTimer("seek")   // a skip's pending reload must not load the channel we just left
         closeEntry()          // nor a typed number tune over a tap's channel
@@ -800,6 +820,7 @@ final class AppModel {
         screen = .watch; overlay = nil; focusIndex = 0
         playback = pb
         trailerOnAir = nil   // the last channel's: the spoken line can be built before WatchScreen sees the new key
+        pictureRuns = false   // at once: the player can take seconds to come up (a launch into a channel)
         followEndOfProgram()
         tunes += 1
         // The banner shows on a change of channel in the player (a typed number: `commitEntry`). Picked in the guide, Search
@@ -867,7 +888,7 @@ final class AppModel {
     /// The player's next load lets go of it once it has landed. The progress report ends beside it, on its own chain:
     /// the guide's preview waits for the stream's stop alone.
     func stopWatch() {
-        endReport(force: true)
+        endReport(force: true); standBy = nil
         guard watchStop == nil, let server else { return }
         watchStop = Task { await server.stopPlayback(session: "watch") }
     }
