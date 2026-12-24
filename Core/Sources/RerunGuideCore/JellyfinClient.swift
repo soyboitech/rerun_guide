@@ -109,7 +109,17 @@ public final class JellyfinClient: MediaServer, Sendable {
                 struct Info: Decodable { let Id: String? }
                 var p = JellyfinClient(baseURL: a.url, token: "", userID: "", deviceID: deviceID, kind: .emby).request("/System/Info/Public")
                 p.timeoutInterval = 4
-                guard (try? await HTTP.json(p, as: Info.self))?.Id == server.id else { continue }
+                #if os(tvOS)
+                let tries = 1
+                #else
+                let tries = 3   // the first fails at once while the system asks for local-network permission (`PlexAuth.bestAddress`), and the remote address would be kept for good
+                #endif
+                var info: Info?
+                for n in 0..<tries {
+                    if n > 0 { try? await Task.sleep(for: .seconds(2)) }
+                    do { info = try await HTTP.json(p, as: Info.self); break } catch URLError.timedOut { break } catch {}   // away from home it times out: once is enough
+                }
+                guard info?.Id == server.id else { continue }
             }
             let keyed = JellyfinClient(baseURL: a.url, token: server.accessToken, userID: "", deviceID: deviceID, kind: .emby, serverName: server.name)
             var r = keyed.request("/Connect/Exchange", query: ["format": "json", "ConnectUserId": connectUserID])

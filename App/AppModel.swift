@@ -294,8 +294,10 @@ final class AppModel {
     var address = ""
     var username = ""
     var password = ""
-    var linkCode: String? = nil
+    var linkCode: String? = nil { didSet { linkPageOpen = false } }   // the page was opened for the code before this one
     var linked = false
+    /// The page the code goes on is open over the app (LinkScreen). Never on a TV.
+    var linkPageOpen = false
     var authError: String? = nil
     var authBusy = false
     /// Servers found on the local network (LocalDiscovery, no token), or returned by a Plex PIN (with the server's token)
@@ -462,11 +464,12 @@ final class AppModel {
         if let id = UserDefaults.standard.string(forKey: "themeOverride").flatMap(ThemeID.init(rawValue:)) {
             for i in persisted.profiles.indices { persisted.profiles[i].theme = id }
         }
-        // UI-test hook: `-serversOverride N` opens the Plex server list with N stand-in servers (never persisted).
+        // UI-test hook: `-serversOverride N` opens the Plex server list with N stand-in servers, the second of them silent
+        // (never persisted).
         let standIns = UserDefaults.standard.integer(forKey: "serversOverride")
         if standIns > 0 {
             serviceKind = .plex; pendingToken = "ui-test"
-            foundServers = (1...standIns).map { PlexServer(id: "sim-\($0)", name: "Server \($0)", baseURL: URL(string: "http://192.168.1.\($0):32400")!, accessToken: "ui-test") }
+            foundServers = (1...standIns).map { PlexServer(id: "sim-\($0)", name: "Server \($0)", baseURL: URL(string: "http://192.168.1.\($0):32400")!, accessToken: "ui-test", answers: $0 != 2) }
             address = foundServers[0].baseURL.absoluteString
             screen = .address; focusIndex = 1
             return

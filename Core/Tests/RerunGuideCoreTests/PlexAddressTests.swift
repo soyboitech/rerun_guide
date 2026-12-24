@@ -2,7 +2,8 @@ import XCTest
 @testable import RerunGuideCore
 
 /// `PlexAuth.server(at:)`: a typed Plex address only names a server on the account; the connection goes to an address plex.tv
-/// lists for it, and no token goes anywhere but plex.tv while that is checked. plex.tv and the servers are stubbed.
+/// lists for it, and no token goes anywhere but plex.tv while that is checked. `PlexAuth.allServers`: the account's list at
+/// sign-in. plex.tv and the servers are stubbed.
 final class PlexAddressTests: XCTestCase {
     /// Canned answers by "host/path", or "host/path#start" for one page of a Plex list; every request is recorded.
     final class Stub: URLProtocol {
@@ -18,8 +19,8 @@ final class PlexAddressTests: XCTestCase {
             while case let n = s.read(&buf, maxLength: buf.count), n > 0 { d.append(buf, count: n) }
             return d
         }
-        /// Answers given in turn for "host/path" (the last one again and again), ahead of `routes`; and a wait before the
-        /// answer for "host/path".
+        /// Answers given in turn for "host/path" (the last one again and again; "fail" is no answer), ahead of `routes`; and
+        /// a wait before the answer for "host/path".
         nonisolated(unsafe) static var turns: [String: [String]] = [:]
         nonisolated(unsafe) static var delays: [String: TimeInterval] = [:]
         static func turn(_ key: String) -> String? {
@@ -34,7 +35,7 @@ final class PlexAddressTests: XCTestCase {
             Self.seen.append(request); Self.bodies.append(Self.body(of: request))
             let page = request.value(forHTTPHeaderField: "X-Plex-Container-Start").map { "#" + $0 } ?? ""
             let key = "\(request.url?.host ?? "")\(request.url?.path ?? "")"
-            guard let url = request.url, let body = Self.turn(key) ?? Self.routes[key + page] ?? Self.routes[key] else {
+            guard let url = request.url, let body = Self.turn(key) ?? Self.routes[key + page] ?? Self.routes[key], body != "fail" else {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)); return
             }
             if let wait = Self.delays[key] { Thread.sleep(forTimeInterval: wait) }
@@ -164,6 +165,41 @@ final class PlexAddressTests: XCTestCase {
         XCTAssertEqual(nana, "nana"); XCTAssertNil(gran); XCTAssertNil(shed)
         let typed = try await server("https://nana.invalid:32400")
         XCTAssertEqual(typed.owner, "nana")
+    }
+
+    /// Sign-in lists every server of the account in plex.tv's order, the silent ones marked, with their best address and
+    /// their token for a second try; a server without a token of its own and a player stay out. All are asked at once:
+    /// Vault and Barn take 4 s each (off TV a silent LAN address is tried twice more, 2 s apart).
+    func testSignInListsSilentServersToo() async throws {
+        Stub.routes["plex.tv/api/v2/resources"] = #"""
+            [{"name":"Vault","clientIdentifier":"m5","provides":"server","accessToken":"vault-token","owned":true,
+              "connections":[{"uri":"https://relay.invalid:8443","protocol":"https","local":false,"relay":true},
+                             {"uri":"https://vault.invalid:32400","protocol":"https","local":true,"relay":false}]},
+             {"name":"Nana's","clientIdentifier":"m8","provides":"server","accessToken":"nana-token","owned":false,"sourceTitle":"nana",
+              "connections":[{"uri":"https://nana.invalid:32400","protocol":"https","local":false,"relay":false}]},
+             {"name":"Barn","clientIdentifier":"m10","provides":"server","accessToken":"barn-token","owned":false,"sourceTitle":"dana",
+              "connections":[{"uri":"https://barn.invalid:32400","protocol":"https","local":true,"relay":false}]},
+             {"name":"Cellar","clientIdentifier":"m11","provides":"server","accessToken":"cellar-token","owned":true},
+             {"name":"Lodger","clientIdentifier":"m9","provides":"server","owned":true,
+              "connections":[{"uri":"https://gran.invalid:32400","protocol":"https","local":false,"relay":false}]},
+             {"name":"Phone","clientIdentifier":"p1","provides":"client,player","accessToken":"x","owned":true,"connections":[]}]
+            """#
+        let start = Date.now
+        let all = try await PlexAuth.allServers(token: "account-token", clientID: "test")
+        XCTAssertLessThan(Date.now.timeIntervalSince(start), 7)
+        XCTAssertEqual(all.map(\.name), ["Vault", "Nana's", "Barn", "Cellar"])
+        XCTAssertEqual(all.map(\.answers), [false, true, false, false])
+        XCTAssertEqual(all.map(\.baseURL.absoluteString), ["https://vault.invalid:32400", "https://nana.invalid:32400", "https://barn.invalid:32400",
+                                                           "https://m11.invalid"])   // plex.tv knows no address for Cellar
+        XCTAssertEqual(all.map(\.accessToken), ["vault-token", "nana-token", "barn-token", "cellar-token"])
+        XCTAssertEqual(all.map(\.owner), [nil, "nana", "dana", nil])
+        XCTAssertTrue(Stub.seen.allSatisfy { $0.url?.host == "plex.tv" || $0.value(forHTTPHeaderField: "X-Plex-Token") == nil })
+        // `servers` leaves the silent ones out, with `only` too: a moved server is only taken where it answers.
+        let silent = try await PlexAuth.servers(token: "account-token", clientID: "test", only: "m11")
+        XCTAssertTrue(silent.isEmpty)
+        Stub.routes["plex.tv/api/v2/resources"] = "[]"
+        let none = try await PlexAuth.allServers(token: "account-token", clientID: "test")
+        XCTAssertTrue(none.isEmpty)
     }
 
     /// plex.tv's relay flag is kept with each address (a relay link gets the relay's stream cap); the plain LAN address

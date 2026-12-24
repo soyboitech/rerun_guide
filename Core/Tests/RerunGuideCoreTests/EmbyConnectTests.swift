@@ -20,4 +20,19 @@ final class EmbyConnectTests: XCTestCase {
         XCTAssertEqual(rows[1].baseURL.absoluteString, "https://far.example.net")
         XCTAssertEqual(rows[1].name, "Remote only")
     }
+
+    /// Off TV (these tests run on macOS) the first LAN request fails while the system asks for local-network permission:
+    /// the home address is asked again, not given up for the remote one.
+    func testAsksTheHomeAddressAgain() async throws {
+        typealias Stub = PlexAddressTests.Stub
+        URLProtocol.registerClass(Stub.self)
+        defer { URLProtocol.unregisterClass(Stub.self); Stub.turns = [:] }
+        let signIn = #"{"LocalUserId":"u","AccessToken":"t"}"#
+        Stub.routes = ["192.0.2.10/Connect/Exchange": signIn, "emby.example.net/Connect/Exchange": signIn]
+        Stub.turns = ["192.0.2.10/System/Info/Public": ["fail", #"{"Id":"s1"}"#]]
+        let json = #"[{"Name":"Basement","Url":"https://emby.example.net:8920","LocalAddress":"http://192.0.2.10:8096","AccessKey":"k1","SystemId":"s1"}]"#
+        let row = EmbyConnect.rows(try JSONDecoder().decode([EmbyConnect.Server].self, from: Data(json.utf8)))[0]
+        let client = try await JellyfinClient.connectExchange(row, connectUserID: "cu", deviceID: "test")
+        XCTAssertEqual(client.baseURL.absoluteString, "http://192.0.2.10:8096")
+    }
 }

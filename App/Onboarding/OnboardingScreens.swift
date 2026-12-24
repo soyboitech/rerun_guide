@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import RerunGuideCore
 
@@ -69,7 +70,8 @@ struct AddressScreen: View {
 
     var body: some View {
         let n = model.foundServers.count
-        let shown = rowWindow(n, cap: 3, focus: model.focusIndex - 1)
+        // Three rows leave the error line no room: two while there is one, and while a silent server can bring it back.
+        let shown = rowWindow(n, cap: model.authError == nil && model.foundServers.allSatisfy(\.answers) ? 3 : 2, focus: model.focusIndex - 1)
         let account = model.foundServers.contains { !$0.accessToken.isEmpty }   // rows from the account, not ones found on the network
         let source = account ? "On your \(model.serviceKind.displayName) account" : "Spotted on your network"
         FormScreen(kicker: model.serviceKind.displayName, title: "Which server?",
@@ -85,8 +87,9 @@ struct AddressScreen: View {
                     let s = model.foundServers[i]
                     let f = model.focusIndex == i + 1
                     FormRow(label: s.name, focused: f) {
-                        Detail(s.owner ?? "", focused: f)   // names only: a shared server's owner, never an address
-                        if s.baseURL.absoluteString == model.address {   // the pick: what the address field holds, focus or not
+                        // Names only: a shared server's owner, never an address.
+                        Detail([s.answers ? nil : "Not answering", s.owner].compactMap { $0 }.joined(separator: " · "), focused: f)
+                        if i == model.pickedIndex {   // the pick: what the address field holds, focus or not
                             Image(systemName: "checkmark").font(.system(size: 28, weight: .bold)).foregroundStyle(f ? t.focusInk : t.accent)
                         }
                     }
@@ -105,18 +108,21 @@ struct AddressScreen: View {
 struct LinkScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var t
+    @Environment(\.webAuthenticationSession) private var web
     @State private var pulse = false
 
     var body: some View {
         let kind = model.serviceKind
         let account = kind != .jellyfin   // Plex and Emby link an account; Jellyfin's Quick Connect is per server
         let host = model.address.replacingOccurrences(of: "http://", with: "")
+        let sheet = model.linkPageOpen && model.waitingCode != nil
+        let open = !Platform.isTV ? "Open" : model.linkQRImage == nil ? "On your phone or computer, open" : "Scan the square with your phone, or open"
         let steps: [(String, String)] = switch kind {
-        case .plex: [(model.linkQRImage == nil ? "On your phone or computer, open" : "Scan the square with your phone, or open", "plex.tv/link"), ("Type in this code. The moment Plex says yes, we move on.", "")]
-        case .emby: [("On your phone or computer, open", "emby.media/pin"), ("Sign in with Emby Connect and type in this code. Once Emby says yes, we move on.", "")]
+        case .plex: [(open, model.linkPage), ("Type in this code. The moment Plex says yes, we move on.", "")]
+        case .emby: [(open, model.linkPage), ("Sign in with Emby Connect and type in this code. Once Emby says yes, we move on.", "")]
         default: [("Open Jellyfin on your phone or computer and sign in.", ""), ("Head to", "Settings › Quick Connect"), ("Type in this code. Once it’s approved, we move on.", "")]
         }
-        let status = model.authError ?? (model.linked ? (account ? "Linked. Looking for your server, which takes 10–15 seconds…" :"Approved. Reading your libraries…") : "Waiting for you to type the code…")
+        let status = model.authError ?? (model.linked ? (account ? "Linked. Looking for your server, which takes up to 15 seconds…" :"Approved. Reading your libraries…") : "Waiting for you to type the code…")
         Stage {
             Header(kicker: account ? kind.displayName : "Jellyfin · \(host)", title: account ? "Link your \(kind.displayName) account" : "Link with Quick Connect", sub: nil, width: 1640)
             HStack(alignment: .top, spacing: 80) {
@@ -152,6 +158,7 @@ struct LinkScreen: View {
                                 .overlay(RoundedRectangle(cornerRadius: t.radius).strokeBorder(t.line, lineWidth: 2))
                         }
                     }
+                    .onTouch { model.copyCode() }.accessibilityHint("Copies the code").accessibilityHidden(model.waitingCode == nil)   // else a button that does nothing
                     // Template rendering paints plex.tv's opaque white modules in bg and keeps the transparent ones: dark on light.
                     if let qr = model.linkQRImage {
                         AsyncImage(url: URL(string: qr)) { $0.renderingMode(.template).resizable() } placeholder: { Color.clear }
@@ -161,11 +168,22 @@ struct LinkScreen: View {
                 }
             }
             .frame(width: 1640, alignment: .topLeading).offset(x: 140, y: 430)
-            PillButton(label: account ? "Type a server address instead" : "Sign in with a password instead", focused: true, height: 84, padX: 44, size: 30)
-                .tapSelects(model)
-                .offset(x: 140, y: 1080 - 120 - 84)
+            HStack(spacing: 24) {
+                let acts = model.linkActions
+                ForEach(acts.indices, id: \.self) { i in
+                    PillButton(label: acts[i].label, focused: i == min(model.focusIndex, acts.count - 1), height: 84, padX: 44, size: 30)
+                        .tapSelects(model) { model.focusIndex = i }
+                }
+            }
+            .offset(x: 140, y: 1080 - 120 - 84)
         }
         .onAppear { pulse = true }
+        // The system's sign-in sheet: the app goes on asking whether the code is in, and the sheet closes when it is, when a
+        // new code replaces it, or with this screen. Neither page comes back by the scheme it has to be given.
+        .task(id: sheet) {
+            if sheet { _ = try? await web.authenticate(using: URL(string: "https://" + model.linkPage)!, callbackURLScheme: "rerunguide") }
+            model.linkPageOpen = false
+        }
     }
 }
 

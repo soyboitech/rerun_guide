@@ -25,12 +25,13 @@ final class OnboardingCopyTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// Five Plex servers on the account: the list shows three at a time and Continue stays on screen.
+    /// Five Plex servers on the account, the second not answering: the list then shows two at a time, so that Continue and
+    /// the error line under it stay on screen.
     func testServerListWindow() {
         app.launchArguments += ["-serversOverride", "5"]
         app.launch(); Thread.sleep(forTimeInterval: 3); shot("57-servers-top")   // focus lands on server 1, not the address field
-        press(.down, 2); shot("58-servers-mid")        // server 3 focused → rows 2–4
-        press(.down, 3); shot("59-servers-continue")   // Continue focused → rows 3–5
+        press(.down, 2); shot("58-servers-mid")        // server 3 focused → rows 2 and 3
+        press(.down, 3); shot("59-servers-continue")   // Continue focused → rows 4 and 5
         XCTAssertEqual(app.state, .runningForeground)
     }
 

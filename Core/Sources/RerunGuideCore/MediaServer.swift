@@ -134,6 +134,28 @@ func pollAnswer<T>(_ ask: () async throws -> T?) async throws -> T? {
     catch MediaServerError.http(let code, _) where code == 429 || code >= 500 { return nil }
 }
 
+/// Shows a sign-in code and asks every 3 s until it is approved. The viewer types it elsewhere, or off TV on a page over
+/// the app; an app iOS suspends meanwhile goes on with the same code when it is back. A code the server no longer knows
+/// (`notFound`) is replaced by a fresh one (the viewer just reads the new code), at most ten of them.
+@MainActor
+public func approvedCode<Code: Sendable, Answer: Sendable>(
+    every pause: Duration = .seconds(3), request: @MainActor () async throws -> Code, show: @MainActor (Code) -> Void,
+    poll: @MainActor (Code) async throws -> Answer?
+) async throws -> Answer {
+    for _ in 0..<10 {
+        let code = try await request()
+        try Task.checkCancellation()   // left meanwhile: the page may be asking for another code already
+        show(code)
+        do {
+            while true {
+                try await Task.sleep(for: pause)
+                if let answer = try await poll(code) { return answer }
+            }
+        } catch MediaServerError.notFound { }   // expired
+    }
+    throw MediaServerError.refused("The code expired. Try again for a new one.")
+}
+
 /// Stops an https → http redirect: the token header would follow it in the clear. Stopped, the 3xx itself comes back.
 /// `none` stops every redirect.
 private final class NoDowngrade: NSObject, URLSessionTaskDelegate, Sendable {

@@ -87,6 +87,23 @@ final class HTTPRedirectTests: XCTestCase {
         catch let e as URLError { XCTAssertEqual(e.code, .cancelled) }
     }
 
+    /// The code on screen stays while the answer is "not yet". An expired one makes way for a fresh one by itself, at most
+    /// ten; a server that hands out none (Quick Connect switched off) isn't asked again.
+    @MainActor func testExpiredSignInCodeIsReplaced() async throws {
+        var made = 0, asked = 0, shown: [Int] = []
+        let account = try await approvedCode(every: .zero, request: { made += 1; return made }, show: { shown.append($0) }) { code -> String? in
+            asked += 1
+            if code < 3 { throw MediaServerError.notFound("expired") }
+            return asked < 6 ? nil : "account"
+        }
+        XCTAssertEqual(account, "account"); XCTAssertEqual(shown, [1, 2, 3]); XCTAssertEqual(asked, 6)
+        made = 0
+        do { _ = try await approvedCode(every: .zero, request: { made += 1 }, show: { _ in }) { _ -> String? in throw MediaServerError.notFound("expired") }; XCTFail("no end") }
+        catch MediaServerError.refused { XCTAssertEqual(made, 10) }
+        do { _ = try await approvedCode(request: { made += 1; throw MediaServerError.notFound("off") }, show: { _ in }) { _ -> String? in nil }; XCTFail("off") }
+        catch MediaServerError.notFound { XCTAssertEqual(made, 11) }
+    }
+
     func testOtherRedirectsAreFollowed() async throws {
         let body = try await get("https://a.test/up")
         XCTAssertEqual(body, "ok")

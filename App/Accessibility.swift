@@ -62,12 +62,12 @@ extension AppModel {
         case .address:
             let s = foundServers.indices.contains(focusIndex - 1) ? foundServers[focusIndex - 1] : nil
             let row = focusIndex == 0 ? "Server address, \(typedAddress.isEmpty ? "empty" : typedAddress)"
-                : s.map { $0.name + ($0.owner.map { ", shared by \($0)" } ?? "") } ?? "Continue"
+                : s.map { $0.name + ($0.owner.map { ", shared by \($0)" } ?? "") + ($0.answers ? "" : ", not answering") } ?? "Continue"
             return row + errorLine
         case .link:
             let code = linkCode.map { "Code \($0.map(String.init).joined(separator: " "))" + (linkQRImage == nil ? "" : ", or scan the square with your phone") } ?? "Waiting for the code"
-            let button = serviceKind == .jellyfin ? "Sign in with a password instead" : "Type a server address instead"
-            return "Sign in to \(serviceKind.displayName). \(code). \(button)" + errorLine
+            let acts = linkActions   // after a failure the code is no good, and none is on its way
+            return "Sign in to \(serviceKind.displayName). \(authError == nil ? code + ". " : "")\(acts[min(focusIndex, acts.count - 1)].label)" + errorLine
         case .login:
             let row = focusIndex == 0 ? "Username, \(username.isEmpty ? "empty" : username)"
                 : focusIndex == 1 ? "Password, \(password.isEmpty ? "empty" : "entered")" : "Sign in"

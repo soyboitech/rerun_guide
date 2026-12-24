@@ -23,9 +23,12 @@ public struct PlexServer: Identifiable, Sendable {
     /// The owner's plex.tv username when the server is shared with this account; nil for the account's own, an Emby
     /// Connect server or one found on the network.
     public let owner: String?
-    public init(id: String, name: String, baseURL: URL, accessToken: String, addresses: [PlexAddress] = [], owner: String? = nil) {
+    /// False for a server of the account that answered at none of its addresses (`PlexAuth.allServers`): switched off,
+    /// asleep or out of reach. `baseURL` is then only the best-ranked address, unchecked: the token must not go there.
+    public let answers: Bool
+    public init(id: String, name: String, baseURL: URL, accessToken: String, addresses: [PlexAddress] = [], owner: String? = nil, answers: Bool = true) {
         self.id = id; self.name = name; self.baseURL = baseURL; self.accessToken = accessToken; self.addresses = addresses
-        self.owner = owner
+        self.owner = owner; self.answers = answers
     }
 }
 
@@ -181,18 +184,35 @@ public enum PlexAuth {
 
     /// Every server on the account that answers, or with `only`, just that machineIdentifier (finding a moved server).
     public static func servers(token: String, clientID: String, only: String? = nil) async throws -> [PlexServer] {
+        try await allServers(token: token, clientID: clientID, only: only).filter(\.answers)
+    }
+
+    /// Every server on the account in plex.tv's order, for sign-in: one that doesn't answer is there too (`answers`
+    /// false), so the viewer reads that it is off instead of that there is none. All are asked at once, so the wait is the
+    /// slowest one's, not the sum. `only`: as in `servers`.
+    /// shortcut: no limit on how many at once; ask in batches if an account with dozens of shared servers shows good ones
+    /// as silent (selecting one asks it alone).
+    public static func allServers(token: String, clientID: String, only: String? = nil) async throws -> [PlexServer] {
         let resources: [Resource] = try await HTTP.json(plexRequest(resourcesURL, token: token, clientID: clientID))
-        var servers: [PlexServer] = []
-        for r in resources where r.provides.split(separator: ",").contains("server") && (only == nil || r.clientIdentifier == only) {
-            // Probe LAN addresses even for shared servers: a family member's Apple TV usually sits on the server's LAN, and
-            // going out via the public address hairpins through the router (verified: /identity answers, big pages time out).
-            // Only an address whose /identity reports this server's machineIdentifier counts (firstAnswering).
-            let ranked = Self.ranked(r)
-            guard let serverToken = r.accessToken,   // no token of its own: never send it the account's
-                  let uri = await bestAddress(trusted(ranked, r), machineID: r.clientIdentifier, clientID: clientID, waitForLAN: true) else { continue }
-            servers.append(PlexServer(id: r.clientIdentifier, name: r.name, baseURL: uri, accessToken: serverToken, addresses: ranked, owner: r.owner))
+        return await withTaskGroup(of: (Int, PlexServer?).self) { group in
+            for (i, r) in resources.enumerated() where r.provides.split(separator: ",").contains("server") && (only == nil || r.clientIdentifier == only) {
+                guard let serverToken = r.accessToken else { continue }   // no token of its own: never send it the account's
+                group.addTask {
+                    // Probe LAN addresses even for shared servers: a family member's Apple TV usually sits on the server's LAN, and
+                    // going out via the public address hairpins through the router (verified: /identity answers, big pages time out).
+                    // Only an address whose /identity reports this server's machineIdentifier counts (firstAnswering).
+                    let ranked = Self.ranked(r)
+                    let found = await bestAddress(trusted(ranked, r), machineID: r.clientIdentifier, clientID: clientID, waitForLAN: true)
+                    // One plex.tv knows no address for gets a name that leads nowhere, its own, so that it is listed too.
+                    guard let url = found ?? ranked.first?.url ?? URL(string: "https://\(r.clientIdentifier).invalid") else { return (i, nil) }
+                    return (i, PlexServer(id: r.clientIdentifier, name: r.name, baseURL: url, accessToken: serverToken, addresses: ranked,
+                                          owner: r.owner, answers: found != nil))
+                }
+            }
+            var servers: [Int: PlexServer] = [:]
+            for await (i, s) in group { servers[i] = s }
+            return resources.indices.compactMap { servers[$0] }
         }
-        return servers
     }
 
     /// The first of `ranked` that answers as `machineID` (all probed at once, GET /identity; 2 s for LAN, 4 s otherwise).

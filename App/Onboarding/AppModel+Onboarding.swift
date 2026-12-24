@@ -14,14 +14,19 @@ extension AppModel {
     var linkCodeChars: [String] {
         (linkCode ?? String(repeating: " ", count: serviceKind == .plex ? 4 : serviceKind == .emby ? 5 : 6)).map(String.init)
     }
+    /// The code while the page waits for it to be typed: not once it was approved, nor under an error (it may be the reason).
+    var waitingCode: String? { linked || authError != nil ? nil : linkCode }
+    /// The page a Plex or an Emby code is typed on (Jellyfin's Quick Connect is in its own apps).
+    var linkPage: String { serviceKind == .plex ? "plex.tv/link" : "emby.media/pin" }
     /// plex.tv's own picture of the PIN (the pins response names the same URL in its `qr` field): white modules on a
     /// transparent background, 600 px; LinkScreen paints the modules bg on an ink square. Nil while there is nothing to
-    /// scan. Plex only: Emby's pin page takes no code and a Jellyfin square would need an encoder.
+    /// scan, and off TV, where the browser is on the same device (`linkActions`). Plex only: Emby's pin page takes no code
+    /// and a Jellyfin square would need an encoder.
     /// ponytail: an anonymous image GET outside plexRequest (no X-Plex headers) on an undocumented path. If plex.tv drops it
     /// the ink square stays empty and this one line changes; the upgrade is to encode the link URL locally (CoreImage here,
     /// a byte-mode encoder in the ports), which also opens Emby and Jellyfin squares.
     var linkQRImage: String? {
-        guard serviceKind == .plex, let code = linkCode, !linked, authError == nil,
+        guard Platform.isTV, serviceKind == .plex, let code = waitingCode,
               code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }   // a server string goes into a URL path
         return "https://plex.tv/api/v2/pins/qr/" + code
     }
@@ -64,7 +69,13 @@ extension AppModel {
 
     /// What the Server address row shows and opens with: the address as typed, or "" while it holds a listed server's
     /// (the pick, which only that row's check mark shows).
-    var typedAddress: String { foundServers.contains { $0.baseURL.absoluteString == address } ? "" : address }
+    var typedAddress: String { pickedIndex == nil ? address : "" }
+    /// The pick, as an index into `foundServers`: the server whose address the field holds. One that answers goes before a
+    /// silent one at the same address (the entry a reinstalled server leaves behind).
+    var pickedIndex: Int? {
+        let there = foundServers.indices.filter { foundServers[$0].baseURL.absoluteString == address }
+        return there.first { foundServers[$0].answers } ?? there.first
+    }
 
     func pressAddress(_ cmd: RemoteCommand) {
         if step(cmd, count: continueIndex + 1) { return }
@@ -75,7 +86,7 @@ extension AppModel {
         else if i < continueIndex {
             let s = foundServers[i - 1]
             // A server from the Plex or Emby account carries its access token, so Select connects. One found on the network still needs sign-in.
-            if serviceKind == .plex, !s.accessToken.isEmpty { connectPlex(s); return }
+            if serviceKind == .plex, !s.accessToken.isEmpty { pickPlex(s); return }
             if serviceKind == .emby, !s.accessToken.isEmpty, let user = pendingToken {
                 address = s.baseURL.absoluteString   // the check mark follows the pick while it signs in
                 connectEmby(s, connectUserID: user); return
@@ -92,7 +103,7 @@ extension AppModel {
         switch serviceKind {
         case .plex:
             // A GDM-found server carries no token; it goes through the pendingToken / password path like a typed address.
-            if let s = foundServers.first(where: { $0.baseURL.absoluteString == address && !$0.accessToken.isEmpty }) { connectPlex(s); return }
+            if let i = pickedIndex, !foundServers[i].accessToken.isEmpty { pickPlex(foundServers[i]); return }
             guard let token = pendingToken else { go(.login); return }
             guard !authBusy else { return }
             authBusy = true; authSerial += 1
@@ -159,6 +170,35 @@ extension AppModel {
         }
     }
 
+    /// A server of the Plex account picked on the list: straight on when it answered. A silent one is asked again first, by
+    /// itself, at the addresses plex.tv has for it now (it may have come up at a new one). Its row keeps the answer, for a
+    /// viewer who comes back to the list from Libraries.
+    private func pickPlex(_ s: PlexServer) {
+        if !s.answers, authBusy, address == s.baseURL.absoluteString { return }   // being asked already; another row takes over
+        address = s.baseURL.absoluteString; authError = nil   // the check mark follows the pick
+        if s.answers { connectPlex(s); return }
+        guard let account = pendingToken else { go(.login); return }
+        authBusy = true; authSerial += 1
+        let serial = authSerial
+        Task { [self] in
+            defer { if authSerial == serial { authBusy = false } }
+            do {
+                let found = try await PlexAuth.servers(token: account, clientID: Self.deviceID, only: s.id).first
+                guard authSerial == serial else { return }   // moved on while it was asked
+                guard let found else { authError = Self.noAnswer([s]); return }
+                foundServers = foundServers.map { $0.id == s.id ? found : $0 }
+                address = found.baseURL.absoluteString
+                connectPlex(found, account: account)
+            } catch { if authSerial == serial { authError = error.localizedDescription } }
+        }
+    }
+
+    /// What the list says when none of `servers` answered: selecting one asks it again (`pickPlex`).
+    private static func noAnswer(_ servers: [PlexServer]) -> String {
+        servers.count == 1 ? "\(servers[0].name) didn’t answer. Check that it’s on, then select it to try again."
+            : "None of your servers answered. Check that one is on, then select it to try again."
+    }
+
     /// `account`: the plex.tv account token, kept so a server that moves (new LAN or public address) can be found again.
     private func connectPlex(_ s: PlexServer, account: String? = nil) {
         if let a = account ?? pendingToken { Keychain.set(a, for: "plexAccount") }
@@ -183,7 +223,7 @@ extension AppModel {
             } catch {
                 guard screen == .address || screen == .link else { return }
                 authError = "Couldn’t sign in to \(s.name): \(error.localizedDescription)"
-                if screen == .link { linked = false }
+                if screen == .link { linked = false; focusIndex = 0 }
             }
         }
     }
@@ -198,54 +238,60 @@ extension AppModel {
         Self.linkTask = Task { [self] in await runLink() }
     }
 
+    /// The link page's buttons; the screen, the remote and VoiceOver all read these. The other way in comes last. Before it,
+    /// after a failure, Try again (not when the account has no server, `linked` still: the line says what to do), or off TV,
+    /// while a code waits, the page to type it on, over the app (LinkScreen).
+    var linkActions: [InfoAction] {
+        let other = linksAccount ? InfoAction(label: "Type a server address instead") { [self] in go(.address) }
+            : InfoAction(label: "Sign in with a password instead") { [self] in go(.login) }
+        if authError != nil, !linked { return [InfoAction(label: "Try again") { [self] in startLink() }, other] }
+        if !Platform.isTV, linksAccount, waitingCode != nil {
+            return [InfoAction(label: "Open \(linkPage)") { [self] in copyCode(); linkPageOpen = true }, other]
+        }
+        return [other]
+    }
+
+    /// The button that opens the code's page does this first; so does a tap on the code itself. Nothing on a TV, which has
+    /// nowhere to paste it.
+    func copyCode() {
+        #if !os(tvOS)
+        guard let code = waitingCode else { return }
+        UIPasteboard.general.string = code
+        toast("Code copied")
+        #endif
+    }
+
     private func runLink() async {
         let id = Self.deviceID
         do {
             if serviceKind == .plex {
-                let pin = try await PlexAuth.requestPIN(clientID: id)
-                linkCode = pin.code
-                var token: String? = nil
-                while token == nil {
-                    try await Task.sleep(for: .seconds(3))
-                    token = try await PlexAuth.pollPIN(pin, clientID: id)
+                let token = try await approvedCode(request: { try await PlexAuth.requestPIN(clientID: id) }, show: { linkCode = $0.code }) {
+                    try await PlexAuth.pollPIN($0, clientID: id)
                 }
                 linked = true
-                let servers = try await PlexAuth.servers(token: token!, clientID: id)
+                let servers = try await PlexAuth.allServers(token: token, clientID: id)
                 try Task.checkCancellation()
                 switch servers.count {
-                case 0: linked = false; authError = "This Plex account has no Plex Media Server, and Rerun Guide plays the movies and shows on your server. To look around without one, go back and choose Sample station."
-                case 1: connectPlex(servers[0], account: token)
-                default: foundServers = servers; pendingToken = token; address = servers[0].baseURL.absoluteString; go(.address); focusIndex = 1   // land on the first server, not the address field
+                case 0: authError = "This Plex account has no Plex Media Server, and Rerun Guide plays the movies and shows on your server. To look around without one, go back and choose Sample station."   // `linked` stays: no Try again (`linkActions`)
+                case 1 where servers[0].answers: connectPlex(servers[0], account: token)
+                default: listServers(servers, account: token)   // two or more even when one answers: it may not be the one the viewer means
                 }
             } else if serviceKind == .emby {
-                var account: EmbyConnect.Account? = nil
-                var pins = 0
-                while account == nil {   // an expired PIN is replaced by a fresh one; the viewer just reads the new code
-                    pins += 1
-                    guard pins <= 10 else { authError = "The code expired. Go back and try again."; return }
-                    let pin = try await EmbyConnect.requestPIN(deviceID: id)
-                    linkCode = pin.code
-                    do {
-                        while account == nil {
-                            try await Task.sleep(for: .seconds(3))
-                            account = try await EmbyConnect.pollPIN(pin)
-                        }
-                    } catch MediaServerError.notFound(_) { continue }
+                let account = try await approvedCode(request: { try await EmbyConnect.requestPIN(deviceID: id) }, show: { linkCode = $0.code }) {
+                    try await EmbyConnect.pollPIN($0)
                 }
                 linked = true
-                let servers = try await EmbyConnect.servers(account!)
+                let servers = try await EmbyConnect.servers(account)
                 try Task.checkCancellation()
                 switch servers.count {
-                case 0: linked = false; authError = "No server is linked to that Emby Connect account. In your server’s dashboard, add your Emby Connect email to a user, then try again."
-                case 1: connectEmby(servers[0], connectUserID: account!.userID)
-                default: foundServers = servers; pendingToken = account!.userID; address = servers[0].baseURL.absoluteString; go(.address); focusIndex = 1
+                case 0: throw MediaServerError.refused("No server is linked to that Emby Connect account. In your server’s dashboard, add your Emby Connect email to a user, then try again.")
+                case 1: connectEmby(servers[0], connectUserID: account.userID)
+                default: listServers(servers, account: account.userID)
                 }
             } else {
                 guard let url = URL(string: address), url.host != nil else { throw MediaServerError.invalidResponse("bad server address") }
-                let qc = try await JellyfinClient.quickConnectStart(baseURL: url, deviceID: id)
-                linkCode = qc.code
-                while try await !JellyfinClient.quickConnectIsApproved(baseURL: qc.baseURL, secret: qc.secret, deviceID: id) {
-                    try await Task.sleep(for: .seconds(3))
+                let qc = try await approvedCode(request: { try await JellyfinClient.quickConnectStart(baseURL: url, deviceID: id) }, show: { linkCode = $0.code }) {
+                    try await JellyfinClient.quickConnectIsApproved(baseURL: $0.baseURL, secret: $0.secret, deviceID: id) ? $0 : nil
                 }
                 linked = true
                 let client = try await JellyfinClient.loginWithQuickConnect(baseURL: qc.baseURL, secret: qc.secret, deviceID: id)
@@ -255,15 +301,24 @@ extension AppModel {
             }
         } catch {
             guard !Task.isCancelled, screen == .link else { return }
-            authError = error.localizedDescription
+            linked = false; authError = error.localizedDescription; focusIndex = 0
         }
     }
 
+    /// The account's servers to pick from, on the address screen. The first that answers is the pick and has the focus (not
+    /// the address field); when none does, the first of all, under the line that says so.
+    private func listServers(_ servers: [PlexServer], account: String) {
+        let i = servers.firstIndex(where: \.answers)
+        foundServers = servers; pendingToken = account; address = servers[i ?? 0].baseURL.absoluteString
+        go(.address); focusIndex = (i ?? 0) + 1
+        if i == nil { authError = Self.noAnswer(servers) }
+    }
+
     func pressLink(_ cmd: RemoteCommand) {
-        guard cmd == .back || cmd == .select else { return }
-        Self.linkTask?.cancel()
-        if cmd == .back { go(linksAccount ? .welcome : .address); focusIndex = linksAccount ? (serviceKind == .plex ? 0 : 2) : continueIndex }
-        else { go(linksAccount ? .address : .login) }
+        let acts = linkActions
+        if step(cmd, count: acts.count, horizontal: true) { return }
+        if cmd == .select { acts[min(focusIndex, acts.count - 1)].run() }
+        else if cmd == .back { go(linksAccount ? .welcome : .address); focusIndex = linksAccount ? (serviceKind == .plex ? 0 : 2) : continueIndex }
     }
 
     // MARK: Login (plex.tv / Jellyfin / Emby password)
@@ -340,7 +395,7 @@ extension AppModel {
         } catch { if !Task.isCancelled, authSerial == serial { authError = error.localizedDescription } }
     }
 
-    /// Back: Settings re-pick → Settings (saved choice untouched); a Plex or Emby account link with other servers still in memory
+    /// Back: Settings re-pick → Settings (saved choice untouched); a Plex or Emby account link with its servers still in memory
     /// → the server list (no new PIN); otherwise Welcome is the signed-out state, as in the prototype's k_libraries.
     func pressLibraries(_ cmd: RemoteCommand) {
         let n = librarySections.count
