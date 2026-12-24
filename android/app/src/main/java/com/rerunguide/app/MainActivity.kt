@@ -99,8 +99,9 @@ class MainActivity : ComponentActivity() {
         // Portrait's Lineup is the top of a phone app (no Options menu to open), so Back there leaves, as on TV.
         remote = RemoteCapture(isActive = { model.editingField == null }, passBack = { (Platform.isTV || model.portrait) && model.backExitsApp }, onCommand = { model.press(it) },
             // A break counts as paused for the separate Play and Pause keys: Play there is "watch it again", and Pause has
-            // nothing to hold (sent on as the one Play/Pause key, it started the program over).
-            onDigit = { model.pressDigit(it) }, onHold = { model.page(it) }, playerPaused = { if (model.screen == Screen.watch && model.overlay == null) model.playback?.paused == true || model.watchInfo()?.isBreak == true else null },
+            // nothing to hold (sent on as the one Play/Pause key, it started the program over). So does the stand-by card,
+            // where Play is "Try again".
+            onDigit = { model.pressDigit(it) }, onHold = { model.page(it) }, playerPaused = { if (model.screen == Screen.watch && model.overlay == null) model.playback?.paused == true || model.watchInfo()?.isBreak == true || model.standBy != null else null },
             onPauseDropped = { model.audioInterrupted(false, resume = false) })
         remote.install(this)
 

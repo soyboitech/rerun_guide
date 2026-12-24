@@ -119,13 +119,16 @@ private val AppModel.focusDescription: String
                 var s = describe(info.channel, info.slot)
                 if (playback?.paused == true) s += ". Paused"
                 sleepText(spoken = true)?.let { s += ", Sleep timer, $it" }
+                if (!info.isBreak) standBy?.let {
+                    s += ". ${it.sentence.trimEnd('.')}" + (if (standByTries) ". Trying again by itself" else "") + (if (Platform.isTV) ". Play Pause tries again" else "")   // touch: the card's own button
+                }
                 if (info.isBreak) trailerOnAir?.let { s += ". Trailer for ${it.title}" + (it.year?.let { y -> ", $y" } ?: "") }
                 if (info.isBreak && Platform.isTV) {   // touch: the card's own buttons
                     info.next?.let { s += ". ${Platform.select} watches ${it.item.displayTitle} now" }
                     s += if (playback?.paused == true) ". Play Pause goes back to live" else ". Play Pause watches ${info.slot.item.displayTitle} again"
                 }
                 val acts = watchActions()
-                if (bannerVisible && bannerFocus in acts.indices) s += if (barFocused) ". Progress, Left and Right skip 10 seconds" else ". ${acts[bannerFocus].label}"
+                if (bannerVisible && bannerFocus in acts.indices) s += if (barFocused) ". Progress" + (if (standBy == null) ", Left and Right skip 10 seconds" else "") else ". ${acts[bannerFocus].label}"
                 return s
             }
             Screen.channels -> {

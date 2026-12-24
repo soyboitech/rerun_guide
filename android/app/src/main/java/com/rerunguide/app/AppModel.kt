@@ -3,6 +3,7 @@ package com.rerunguide.app
 import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
@@ -289,7 +290,7 @@ data class Persisted(
 data class Playback(
     val channelID: String,
     val mode: Mode,
-    /** For `.start`: the slot being replayed and the player position bookkeeping. */
+    /** For `.start`: the slot being replayed and the player position bookkeeping (`ProgramClock`). */
     val programStart: Instant,
     val offset: Double = 0.0,                  // seconds into the program at `startedAt`
     val startedAt: Instant = Instant.now(),
@@ -317,6 +318,15 @@ data class Playback(
 }
 
 data class Toast(val message: String, val n: Int)
+
+/** The stand-by card (WatchScreen): why the program on screen has no picture, in one plain sentence, the technical text
+ *  under it, and whether the app tries again by itself (not what the server refused). */
+data class StandBy(val sentence: String, val detail: String? = null, val tries: Boolean = true) {
+    companion object {
+        /** The sentence for a device with no network at all, whatever asked for one. */
+        val offline: String get() = "This ${Platform.device} is offline."
+    }
+}
 
 /** Scroll/focus bookkeeping for the guide's drifting grid. Not observed: it changes every frame while drifting.
  *  A class, not a data class: nothing ever copies it (it is only replaced whole by `guideReset`). */
@@ -456,6 +466,14 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
 
     // watch
     var playback by mutableStateOf<Playback?>(null)
+    /** The program on screen has no picture and the player shows its stand-by card: up until a picture is there, also
+     *  while the app tries again by itself. Another tune, the program's end, the viewer's own try and leaving end it too. */
+    var standBy by mutableStateOf<StandBy?>(null)
+    /** WatchScreen: the picture runs (`pictureTurned`); a tune begins without one. A program started over waits while it
+     *  doesn't. Not in `Playback`, so a pause or a skip, which make a new one, keep it. */
+    var pictureRuns by mutableStateOf(false)
+    /** The program that had its quiet second try (`StreamRetries.failed`): one for each tune, which clears it. */
+    var retriedSlot: Slot? = null
     var bannerVisible by mutableStateOf(false)
     var bannerFocus by mutableIntStateOf(-1)
     /** The banner's progress bar has the remote (Up from its buttons, while `bannerFocus` ≥ 0): Left / Right skip. */
@@ -493,6 +511,9 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
     /** Bumped on the way back from the Home screen: the guide's preview reloads on it (its stream was stopped). */
     var foregroundSerial by mutableIntStateOf(0)
     var backgrounded = false
+    /** Back from Home, a plain-http link's address is still being picked (`returnedToForeground`): a program that comes on
+     *  meanwhile waits for it, with no word yet that the server is silent. */
+    var pickingFirst = false
     /** Set by `toGuide`, taken by the guide's preview: its first load skips the 1.5 s dwell for a focus to settle (the
      *  focus is where it stays) and waits instead for `watchStop`, never longer. */
     var previewNow: Instant? = null
@@ -618,6 +639,10 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
          *  program loads. */
         val audioDescriptions: Boolean get() = Build.VERSION.SDK_INT >= 33 && accessibility?.isAudioDescriptionRequested == true
 
+        private lateinit var connectivity: ConnectivityManager
+        /** This device has no network at all. A failed request doesn't say so here, as URLError's `notConnectedToInternet` does. */
+        val noNetwork: Boolean get() = connectivity.activeNetwork == null
+
         /** The device's languages in its order (Settings › System › Languages), as the ISO 639-2 codes servers use ("eng",
          *  "spa"). */
         val deviceLanguages: List<String>
@@ -695,6 +720,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         noBackupDir = context.noBackupFilesDir
         captioning = context.getSystemService(CaptioningManager::class.java)
         accessibility = context.getSystemService(AccessibilityManager::class.java)
+        connectivity = context.getSystemService(ConnectivityManager::class.java)
         persisted = Persisted.load()
         if (!applyLaunchArgs(launchArgs)) startFromSavedLink()
     }
@@ -1005,6 +1031,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
                    fromStart = p.mode == Playback.Mode.start)   // both .start cases above play from the slot's beginning
         }
         if (pb.fromStart) reportedSlot = null   // a viewing of its own: its own progress report
+        standBy = null; retriedSlot = null
         if (screen == Screen.guide) guidePark()
         cancelTimer("seek")   // a skip's pending reload must not load the channel we just left
         closeEntry()          // nor a typed number tune over a tap's channel
@@ -1026,6 +1053,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
         // Now, not when WatchScreen next runs: TalkBack's line is built a frame before that, and a flip from one break
         // to another would name the last channel's trailer.
         trailerOnAir = null
+        pictureRuns = false   // at once: the player can take seconds to come up (a launch into a channel)
         followEndOfProgram()
         tunes += 1
         // The banner shows on a change of channel in the player (a typed number: `commitEntry`). Picked in the guide, Search
@@ -1076,7 +1104,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
      *  The player's next load lets go of it once it has landed. The progress report ends beside it, on its own chain:
      *  the guide's preview waits for the stream's stop alone. */
     fun stopWatch() {
-        endReport(force = true)
+        endReport(force = true); standBy = null
         if (watchStop != null) return
         val server = server ?: return
         watchStop = scope.launch { server.stopPlayback("watch") }

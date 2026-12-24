@@ -112,7 +112,7 @@ class RemoteCapture(
     /** A page up or down: the D-pad's (or a keyboard's) Up or Down held. Not a command of its own, as `onDigit`. */
     private val onHold: (RemoteCommand) -> Unit = {},
     /** null off the player; on it, whether the Play/Pause key would play: paused, or in a break, where it is "watch it
-     *  again" (for the separate Play / Pause keys below). */
+     *  again", or under the stand-by card, where it is "Try again" (for the separate Play / Pause keys below). */
     private val playerPaused: () -> Boolean? = { null },
     /** A separate Pause key found the program paused already and was dropped: a program only held for a call stays
      *  paused from here on (`AppModel.audioInterrupted`). */

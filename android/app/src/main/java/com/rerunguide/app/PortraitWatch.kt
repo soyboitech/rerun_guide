@@ -100,7 +100,7 @@ private fun TopBar(now: Instant, modifier: Modifier) {
     val info = model.watchInfo(now)
     val spot = SpotOnAir.started != null
     val paused = model.playback?.paused == true
-    val chip = if (spot) "Ad" else if (info?.isBreak == true) "Break" else if (paused) "Paused" else if (info?.live != false) "Live" else "Playing"
+    val chip = if (spot) "Ad" else if (info?.isBreak == true) "Break" else if (paused) "Paused" else if (model.standBy != null) "Stand by" else if (info?.live != false) "Live" else "Playing"
     val subs = model.trackChoices(MediaTrack.Kind.subtitle)
     val mm = t.id == ThemeID.MIDNIGHT
     BarType { Row(modifier.fillMaxWidth().padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -166,13 +166,16 @@ private fun Panel(info: WatchInfo, now: Instant, width: Float) {
     } + (model.sleepText(now)?.let { " · $it" } ?: "")
     val titleSize = if (item.displayTitle.length <= 18) 28 else 24
     val started = SpotOnAir.started
+    val toLive: Pair<String, () -> Unit> = "Back to live" to { model.tune(ch.id, Playback.Mode.live, force = true) }
     val first: Pair<String, () -> Unit> = when {
         started != null -> (if (SpotOnAir.skippable) "Skip ad" else "Skip in ${ceil(AppModel.spotSkipDelay - now.secondsSince(started)).toInt().coerceIn(1, AppModel.spotSkipDelay.toInt())}") to { model.skipSpot() }
+        model.standBy != null -> "Try again" to { model.tryAgain() }
         info.live -> "From the beginning" to { model.tune(ch.id, Playback.Mode.start, programStart = slot.start) }
-        else -> "Back to live" to { model.tune(ch.id, Playback.Mode.live, force = true) }
+        else -> toLive
     }
     // Play/Pause is a tap on the picture, which also brings its buttons up (PictureControls).
-    val second: Pair<String, () -> Unit>? = if (info.isBreak && info.next != null) "Watch next" to { model.startNextFromBreak() } else null
+    val second: Pair<String, () -> Unit>? = if (info.isBreak && info.next != null) "Watch next" to { model.startNextFromBreak() }
+        else if (model.standBy != null && !info.live) toLive else null
     val last: Pair<String, () -> Unit> = (model.lastChannel?.let { "Last · ${it.number}" } ?: "Last") to { model.goLast() }
     val unit = (width - (if (second == null) 8 else 16)) / (if (second == null) 2.35f else 3.35f)
     val mm = t.id == ThemeID.MIDNIGHT
@@ -198,7 +201,7 @@ private fun Panel(info: WatchInfo, now: Instant, width: Float) {
                 progressBarRangeInfo = ProgressBarRangeInfo(progress.toFloat(), 0f..1f)
                 // TalkBack's way to Play/Pause and the 10 s buttons, which are on the picture for everyone else.
                 customActions = buildList {
-                    if (!info.isBreak || paused) add(CustomAccessibilityAction(if (paused) "Play" else "Pause") { model.press(RemoteCommand.play); true })
+                    if (model.standBy == null && (!info.isBreak || paused)) add(CustomAccessibilityAction(if (paused) "Play" else "Pause") { model.press(RemoteCommand.play); true })
                     if (model.pictureSkips(info)) {
                         add(CustomAccessibilityAction("Back 10 seconds") { model.pictureSkip(-10.0); true })
                         add(CustomAccessibilityAction("Ahead 10 seconds") { model.pictureSkip(10.0); true })
@@ -218,6 +221,10 @@ private fun Panel(info: WatchInfo, now: Instant, width: Float) {
                 info.next?.let { PText("Up next · ${Clock.time(it.start)} ${it.item.displayTitle}", t.pBody(13), t.dim, Modifier.weight(2f, fill = false), maxLines = 1) }
             }
         }
+        val card = model.standBy
+        if (card != null && !info.isBreak)   // the stand-by card's words: on the picture they are small
+            PText(card.sentence + (if (model.standByTries) " Trying again by itself." else ""), t.pBody(15), t.ink,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite })   // TalkBack reads it as it appears
         BarType { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Control(first.first, unit * 1.35f, first.second)
             if (second != null) Control(second.first, unit, second.second)

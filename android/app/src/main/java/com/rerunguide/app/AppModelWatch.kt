@@ -19,6 +19,8 @@ data class WatchInfo(
     /** Seconds into the slot. `runtime ≤ position < duration` is the break after the program. */
     val position: Double,
     val live: Boolean,
+    /** `position` doesn't move with the clock: paused, or a program started over whose picture doesn't run (`ProgramClock`). */
+    val stands: Boolean = false,
     /** What the channel's current schedule airs at `slot.end` (what live rolls into). */
     val next: Slot?,
 ) {
@@ -48,19 +50,40 @@ fun AppModel.watchInfo(at: Instant = Instant.now()): WatchInfo? {
     val kept = if (ch.id == pb.channelID) pb.slot else null
     if (pb.mode == Playback.Mode.start) {
         val s = kept ?: slot(ch, pb.programStart) ?: slotOnAir(ch, at) ?: return null
-        val position = pb.offset + (if (pb.paused) 0.0 else at.secondsSince(pb.startedAt))
+        val clock = clock(pb, s)
+        val position = clock.place(at)
         // Caught up: a started-over program that has ended is live again as soon as the clock is past its end too
         // (`watchTick` makes it the playback, and says so, once a program is on). So its break is the channel's
         // own: it ends with the slot and the next program starts on time, however long a pause or a call held this
         // one. Further behind than the break is long, there is none left: it joins what is on. One started before
         // it aired is ahead of the clock: its break runs as long as the slot's first, unless the clock gets to the
-        // program's end sooner. A pause holds everything, a break too.
+        // program's end sooner. A pause holds everything, a break too; a picture that doesn't run holds the program
+        // (`clock`).
         if (pb.paused || position < minOf(s.item.runtime, s.duration) || (at < s.itemEnd && position < s.duration))
-            return WatchInfo(ch, s, position, live = false, next = slotOnAir(ch, s.end))
+            return WatchInfo(ch, s, position, live = false, stands = clock.stands, next = slotOnAir(ch, s.end))
     }
     // On air: a kept slot that has not begun (one watched before it aired, live again since) waits its turn.
     val s = kept?.takeIf { it.start <= at && at < it.end } ?: slotOnAir(ch, at) ?: return null
     return WatchInfo(ch, s, at.secondsSince(s.start), live = true, next = slotOnAir(ch, s.end))
+}
+
+/** The clock of a program started over, in its slot: it stands while the picture doesn't run (`pictureRuns`), as while it
+ *  is paused, so the program waits for a slow server or an outage. Its end is the caught-up rule's. No slot: the
+ *  schedule has moved on from under it. */
+private fun AppModel.clock(pb: Playback, s: Slot?): ProgramClock =
+    ProgramClock(pb.offset, pb.startedAt, pb.paused, runs = pictureRuns, end = s?.let { minOf(it.item.runtime, it.duration) } ?: Double.POSITIVE_INFINITY)
+
+/** WatchScreen: the picture runs from now on, or doesn't. A program started over keeps the place it had until now, one
+ *  that has caught up too (`watchTick` has yet to make it live): left as it was, it would be back at its start. */
+fun AppModel.pictureTurned(on: Boolean) {
+    if (on == pictureRuns) return
+    val pb = playback
+    if (pb == null || pb.mode != Playback.Mode.start) { pictureRuns = on; return }
+    val was = clock(pb, pb.slot)
+    val c = was.turn(on, Instant.now())
+    playback = pb.copy(offset = c.offset, startedAt = c.since)
+    pictureRuns = on
+    if (was.stands) followEndOfProgram()   // its end has moved on with the clock
 }
 
 fun AppModel.pressWatch(cmd: RemoteCommand) {
@@ -81,10 +104,10 @@ fun AppModel.pressWatch(cmd: RemoteCommand) {
         RemoteCommand.back -> if (bannerVisible && !portrait) hideBanner() else if (fullScreen) fullScreen = false else toGuide(pb.channelID)
         // In a break Play/Pause is "watch it again": pausing a break holds nothing. A break that is paused all the same (the
         // sleep timer, headphones pulled, the audio focus lost) goes back to live (`togglePause`).
-        RemoteCommand.play -> if (!pb.paused && watchInfo()?.isBreak == true) restartFromBreak() else togglePause()
+        RemoteCommand.play -> if (!pb.paused && watchInfo()?.isBreak == true) restartFromBreak() else playPause()
         RemoteCommand.left, RemoteCommand.right, RemoteCommand.select -> {
             if (bannerVisible && bannerFocus >= 0 && barFocused) {   // the progress bar: Left / Right skip, OK is Play/Pause
-                if (cmd != RemoteCommand.select) skip(if (cmd == RemoteCommand.left) -10.0 else 10.0) else if (watchInfo()?.isBreak != true) togglePause()
+                if (cmd != RemoteCommand.select) skip(if (cmd == RemoteCommand.left) -10.0 else 10.0) else if (watchInfo()?.isBreak != true) playPause()
                 bannerLater(); return
             }
             if (bannerVisible && bannerFocus >= 0) {
@@ -254,14 +277,15 @@ fun AppModel.returnedToForeground() {
     // LAN. With nothing verified to move to, it stays dropped and the reload finds none.
     val cfg = persisted.serverConfig
     val pickFirst = !Platform.isTV && cfg?.addresses != null && cfg.baseURL.startsWith("http://")
+    pickingFirst = pickFirst
     if (!pickFirst) reload()
     if (screen == Screen.watch && watchInfo()?.isBreak != true) { bannerVisible = true; bannerFocus = -1; trackMenu = null; bannerLater() }   // a break's card says it all
     scope.launch {
         // The device may have left (or come home to) the server's network: an https link reloaded already and reloads
         // again if its address moves (a movie started on the old one); a dropped http link reloads below once checked.
-        if (!Platform.isTV) { if (pickFirst) pickPlexAddress() else networkChanged() }
+        if (!Platform.isTV) { if (pickFirst) { pickPlexAddress(); pickingFirst = false } else networkChanged() }
         if (pickFirst && !backgrounded) reload()   // hidden again meanwhile: that return picks and reloads
-        checkRecentlyAdded()   // opening the app brings the "what's new" channels up to date
+        checkRecentlyAdded()   // opening the app brings the channels up to date
     }
 }
 
@@ -330,9 +354,11 @@ fun AppModel.goLast() {
 
 /** Left / Right while watching: 10 s back or ahead per press. The player moves the picture as far inside the stream it
  *  has (`seek`); a stream that does not reach is loaded again from the new spot. Rewinding a live program time-shifts
- *  it; fast-forwarding a shifted one can catch up to live. */
+ *  it; fast-forwarding a shifted one can catch up to live. Under the stand-by card a program started over is loaded from
+ *  the new spot, past one the server can't deliver; the clock takes a live one past it. */
 fun AppModel.skip(seconds: Double) {
     var pb = playback ?: return
+    if (standBy != null && pb.mode != Playback.Mode.start) return
     val info = watchInfo() ?: return
     bannerVisible = true; bannerLater()
     val runtime = info.slot.item.runtime
@@ -359,6 +385,7 @@ fun AppModel.skip(seconds: Double) {
     playback = pb
     followEndOfProgram()
     skipCue = if (seconds < 0) -1 else 1; later("skip-cue", seconds = 1.0) { skipCue = 0 }
+    if (standBy != null) { tryAgain(); bannerVisible = true; bannerLater(); return }   // no picture to move
     seek = AppModel.Seek(seek.n + 1, seek.moved + (if (pb.mode == Playback.Mode.live) sinceStart else target) - info.position, stale)
 }
 
@@ -366,10 +393,11 @@ fun AppModel.skip(seconds: Double) {
  *  says so once it plays again): the clock ran on while the picture stood still, and the picture may have come back a
  *  key frame past where it was sent (then `behind` can be negative). The clock follows the picture, by a minute at
  *  most and never to before the program's start. Left alone, every skip moved the two further apart, and the break
- *  cut that much off the program's ending, or came that much after it. A live program stays on the clock. */
+ *  cut that much off the program's ending, or came that much after it. A live program stays on the clock. A clock that
+ *  stands (`pictureRuns`) has nothing to give back. */
 fun AppModel.seekLanded(behind: Double) {
     val pb = playback ?: return
-    if (pb.mode != Playback.Mode.start || pb.paused) return
+    if (pb.mode != Playback.Mode.start || pb.paused || !pictureRuns) return
     playback = pb.copy(startedAt = minOf(pb.startedAt.plusSeconds(max(-60.0, min(behind, 60.0))), Instant.now().plusSeconds(pb.offset)))
     followEndOfProgram()
 }
@@ -398,6 +426,28 @@ fun AppModel.togglePause(at: Instant = Instant.now()) {
     if (pb.paused) armPauseArt()
     bannerVisible = true; bannerLater()
 }
+
+/** The viewer's Play/Pause on a program. Under the stand-by card there is nothing to pause or play: it tries again. */
+private fun AppModel.playPause() { if (standBy == null) togglePause() else tryAgain() }
+
+/** The program under the stand-by card, now: loaded at its place, and playing if it was paused. The card goes, so the
+ *  usual loader answers the press. */
+fun AppModel.tryAgain() {
+    standBy = null; hideBanner()
+    val pb = playback
+    if (pb?.paused == true) { playback = pb.copy(paused = false, held = false, startedAt = Instant.now()); followEndOfProgram() }
+    if (server != null) { tunes += 1; return }
+    // A dropped plain-http link picks its address first (a pick that finds one reloads). None again: the load brings the card back.
+    scope.launch { networkChanged(); if (server == null && screen == Screen.watch && standBy == null) tunes += 1 }
+}
+
+/** The stand-by card for a request that got no answer: the server's silence, or this device with no network at all.
+ *  `line`: the technical text. */
+fun AppModel.silent(line: String?): StandBy =
+    StandBy(if (AppModel.noNetwork) StandBy.offline else "${persisted.serverConfig?.name ?: "The server"} isn’t answering.", detail = line)
+
+/** "Trying again by itself." is true of the card: not of a refusal, nor while the program is paused. */
+val AppModel.standByTries: Boolean get() = standBy?.tries == true && (playback?.paused != true || playback?.held == true)
 
 /** A call, an alarm or the assistant took the audio for a while and ExoPlayer holds itself (`began`), or the player is
  *  playing again. The program is held as by Play/Pause for as long and plays on from the same place: left running, the
@@ -433,12 +483,12 @@ val AppModel.Companion.pauseArtDelay: Double get() = 15.0
  *  what `pauseArtShown` says is what is drawn. */
 fun AppModel.armPauseArt() { pauseArtAt = Instant.ofEpochSecond(Instant.now().epochSecond + 1 + AppModel.pauseArtDelay.toLong()) }
 
-/** The program's art is over the paused picture: not on channel 99 (it draws itself), not in a break (the card or a
- *  trailer is on, not the program) nor in picture in picture. WatchScreen draws it from this and the remote's Back reads
- *  it, so they agree. */
+/** The program's art is over the paused picture: not on channel 99 (it draws itself), not in a break nor under the
+ *  stand-by card (a card or a trailer is on, not the program) nor in picture in picture. WatchScreen draws it from this
+ *  and the remote's Back reads it, so they agree. */
 fun AppModel.pauseArtShown(at: Instant = Instant.now()): Boolean {
     val due = pauseArtAt ?: return false
-    if (playback?.paused != true || pip || at < due) return false
+    if (playback?.paused != true || standBy != null || pip || at < due) return false
     val info = watchInfo(at) ?: return false
     return !info.channel.isScrambled && !info.isBreak   // channel 99, or a break (its card or a trailer is on): nothing of the program to put away
 }
@@ -473,15 +523,15 @@ fun AppModel.setSleep(minutes: Int?) {
     sleep = AppModel.Sleep(instantOf(at), minutes, warned = warned)
 }
 /** End of program follows the program on screen: its end is read again after anything that moves it against the clock
- *  (a tune, Pause or Play, a skip, the return of a program kept for Home). */
+ *  (a tune, Pause or Play, a skip, a wait for its picture, the return of a program kept for Home). */
 fun AppModel.followEndOfProgram() { if (sleep?.minutes == 0) setSleep(0) }
-/** When the timer goes off: its whole second, except that End of program waits while its program is paused. Paused, the
- *  program's end moves on with the clock, so it reads what is left of the program, never under a second, until Play
- *  arms it again. */
+/** When the timer goes off: its whole second, except that End of program waits while its program is paused or waits for
+ *  its picture (`WatchInfo.stands`). The program's end moves on with the clock then, so it reads what is left of the
+ *  program, never under a second, until the program goes on and arms it again. */
 fun AppModel.sleepAt(at: Instant = Instant.now()): Instant? {
     val s = sleep ?: return null
-    val info = if (s.minutes == 0 && playback?.paused == true) watchInfo(at) else null
-    if (info == null || info.isBreak) return s.at
+    val info = if (s.minutes == 0) watchInfo(at) else null
+    if (info == null || !info.stands || info.isBreak) return s.at
     return instantOf(at.epochSeconds + max(1.0, minOf(info.slot.item.runtime, info.slot.duration) - info.position))
 }
 /** "Sleep in 38 min" (the banner's status line), or spoken, "38 minutes left". Minutes rounded up. */
@@ -491,13 +541,13 @@ fun AppModel.sleepText(at: Instant = Instant.now(), spoken: Boolean = false): St
     return if (spoken) "$m minute${if (m == 1) "" else "s"} left" else "Sleep in $m min"
 }
 
-/** Banner buttons: [Pause | Play] (not in a break), [Start over | Back to live], Program info, Audio, Subtitles,
+/** Banner buttons: [Pause | Play | Try again] (not in a break), [Start over | Back to live], Program info, Audio, Subtitles,
  *  Last channel · N, Sleep · Off. Audio and Subtitles open a list of the program's tracks over the button, the one on checked. */
 fun AppModel.watchActions(): List<WatchAction> {
     val info = watchInfo() ?: return emptyList()
     val ch = info.channel; val slot = info.slot
     val a = ArrayList<WatchAction>()
-    if (!info.isBreak) a += WatchAction(if (playback?.paused == true) "Play" else "Pause") { togglePause() }
+    if (!info.isBreak) a += WatchAction(if (standBy != null) "Try again" else if (playback?.paused == true) "Play" else "Pause") { playPause() }
     if (info.live) a += WatchAction("Start over") { tune(ch.id, Playback.Mode.start, programStart = slot.start) }
     else a += WatchAction("Back to live") { tune(ch.id, Playback.Mode.live, force = true) }
     a += WatchAction("Program info") { openInfo(ProgramKey(ch.id, slot.start)) }
@@ -585,6 +635,7 @@ private fun AppModel.setTracks(itemID: String? = null, viewer: Boolean = true, c
         if (server?.kind == ServerKind.plex && next == TrackSelection.Subtitle.auto && was.subtitle is TrackSelection.Subtitle.track) next = TrackSelection.Subtitle.off
         sel = sel.copy(subtitle = next)
     }
+    if (viewer) standBy = null   // the viewer's own try, as `tryAgain`
     playback = pb.copy(tracks = Playback.TrackOverride(id, sel, set)); tunes += 1
 }
 
@@ -689,13 +740,13 @@ private fun AppModel.tick(at: Instant) {
         playback = pb
         toast("Caught up. Back to live.")
     }
-    // Only the program tuned counts, not its break (trailers, the spot) nor channel 99. Once per playback, no toast,
-    // a failure only logged. No server (a plain-http link dropped while away): a later tick of this slot reports it
-    // once it's back, its break too.
+    // Only the program tuned counts, with its picture running, not its break (trailers, the spot) nor channel 99. Once
+    // per playback, no toast, a failure only logged. No server (a plain-http link dropped while away): a later tick of
+    // this slot reports it once it's back, its break too.
     // The library's own `watched` stays as it is, so the lineup doesn't change under the viewer: the Unwatched
     // channel drops the program at the next library refresh.
     val server = server
-    if (pb.fromStart && info.slot == pb.slot && (!info.isBreak || pb.markDue) && !info.channel.isScrambled &&
+    if (pictureRuns && pb.fromStart && info.slot == pb.slot && (!info.isBreak || pb.markDue) && !info.channel.isScrambled &&
         info.position >= 0.9 * info.slot.item.runtime) {
         if (server == null) { if (!pb.markDue) playback = pb.copy(markDue = true) }
         else {
@@ -724,11 +775,11 @@ private fun AppModel.tick(at: Instant) {
  *  Live viewing is never reported. Nothing goes out before the program has played 5 % of its length (30 s at least), so
  *  channel surfing leaves no marks; then the start, while it plays (a start can't say paused), where it is every 10 s
  *  while it plays and at once on a pause or a play, and the stop (`endReport`). One report per viewing (`reportedSlot`).
- *  Nothing while paused (on Jellyfin each report keeps a paused transcode alive) nor behind the Home screen, where this
- *  tick keeps running. */
+ *  Nothing while paused (on Jellyfin each report keeps a paused transcode alive), nor while the picture doesn't run (the
+ *  place stands: it isn't playing), nor behind the Home screen, where this tick keeps running. */
 private fun AppModel.reportTick(at: Instant) {
     endReport()
-    if (screen != Screen.watch || backgrounded) return
+    if (screen != Screen.watch || backgrounded || !pictureRuns) return
     val pb = playback ?: return
     val info = watchInfo(at) ?: return
     val r = reporting
@@ -767,7 +818,7 @@ fun AppModel.endReport(force: Boolean = false) {
     if (force) reportedSlot = null
     val pb = playback
     val at = if (pb != null && pb.mode == Playback.Mode.start && pb.channelID == r.channelID && pb.slot == r.slot)
-        min(pb.offset + (if (pb.paused) 0.0 else Instant.now().secondsSince(pb.startedAt)), r.slot.item.runtime) else r.position
+        min(clock(pb, r.slot).place(Instant.now()), r.slot.item.runtime) else r.position
     sendReport(PlaybackReport.stop, r, if (r.marked) r.slot.item.runtime else at)
 }
 

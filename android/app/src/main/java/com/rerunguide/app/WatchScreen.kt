@@ -152,9 +152,10 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 import androidx.media3.common.MediaItem as ExoItem
 
-/** Now playing: full-screen ExoPlayer, break trailers / station card, channel banner, static flash.
+/** Now playing: full-screen ExoPlayer, break trailers / station card, stand-by card, channel banner, static flash.
  *  The clock is the source of truth (prototype `wInfo`): the player loads the current program at the clock's offset
- *  and is reloaded when the (channel, slot, tune, break) key changes; banner/focus/pause changes never touch it. */
+ *  and is reloaded when the (channel, slot, tune, break) key changes; banner/focus/pause changes never touch it.
+ *  Only the clock of a program started over waits for the picture (`runs` in `stage`, `AppModel.pictureTurned`). */
 @Composable
 fun WatchScreen() {
     val model = LocalModel.current
@@ -181,9 +182,10 @@ fun WatchScreen() {
     SideEffect { if (current?.url != null || current?.trailer == null) model.trailerOnAir = current?.trailer }
     // A station card and channel 99 play nothing for the player to hold the screen with (its keepScreenOn follows
     // isPlaying): off TV the display timed out mid-break and onStop stopped the stream. Paused (the sleep timer's stop),
-    // the device's own sleep takes over. On TV a break dims and sleeps like any screen without video, as it did.
+    // the device's own sleep takes over. On TV a break dims and sleeps like any screen without video, as it did. The
+    // stand-by card too, while it tries by itself: the phone would lock before its first try.
     val view = LocalView.current
-    val offAir = !Platform.isTV && info != null && (info.isBreak || info.channel.isScrambled) && model.playback?.paused != true
+    val offAir = !Platform.isTV && info != null && (model.standByTries || (info.isBreak || info.channel.isScrambled) && model.playback?.paused != true)
     DisposableEffect(offAir) { view.keepScreenOn = offAir; onDispose { view.keepScreenOn = false } }
 
     fun showIdent(kicker: String, sub: String, sting: StationSting.Kind, title: String? = null) {
@@ -197,7 +199,11 @@ fun WatchScreen() {
             stage(info, current, now, loaded, ident) { k, tries -> handOff?.cancel(); handOff = scope.launch { load(model, loaded, k, skipSpot = true, tries = tries) } }
         }
     }
-    LaunchedEffect(key) { handOff?.cancel(); load(model, loaded, key) }
+    LaunchedEffect(key) {
+        handOff?.cancel()
+        if (key?.isBreak != false || key.slot != loaded.value?.key?.slot) model.standBy = null   // its program is over
+        load(model, loaded, key)
+    }
     LaunchedEffect(ident) {
         if (ident == null) return@LaunchedEffect
         delay(1500)
@@ -257,44 +263,100 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     /** The skips of the load a skip's reload is replacing (`Loaded.seek`): asking the server for the next stream ends the
      *  one that load is playing, so its failure from then on is no news. Always fewer than the model's (the timer's
      *  guard), so no later load has them and nothing needs to clear this. */
-    val replacing = remember { arrayOfNulls<AppModel.Seek>(1) }
+    var replacing by remember { mutableStateOf<AppModel.Seek?>(null) }
     /** What the key on screen has left of loading a lost program again by itself. */
     val retries = remember(model.loadKey(info)) { StreamRetries() }
-    /** Whether a lost stream is loaded again by itself: a program's, not the demo's loop. Paused too, or a program held for
-     *  a call would have nothing left to play when it ends. Not away (the way back does it). */
+    /** Whether a lost stream is loaded again by the clock (below): a program's, not the demo's loop. Not away (the way back
+     *  does it). */
     fun recovers(l: Loaded) = l.trailer == null && !l.spot && !l.loop && !model.backgrounded && model.server != null
     /** The program once more, from where the clock is, under the same key. */
     fun reload(l: Loaded) {
         model.cancelTimer("seek")   // a skip the lost stream did not make: the new one starts from there
         status = PlayerStatus(l.key)   // a file played as it is comes back under the same url: not started yet, nor ended (nor by a late word of the lost stream: `onStatus`)
-        loaded.value = Loaded(l.key, null, false, 0.0, null, false, offline = l.error != null)
+        loaded.value = Loaded(l.key, null, false, 0.0, null, false)
         handOff(l.key, TrailerTries())
     }
+    /** The program's stream failed, or (no url) the request for it: again, without its subtitle, or the stand-by card
+     *  (`StreamRetries.failed`). Paused too, or a program held for a call would have nothing left to play when it ends.
+     *  `why`: the technical text. The card at once for a refusal, and for the sample's loop once it had played. */
+    fun failed(l: Loaded, why: String, started: Boolean = false) {
+        when (if (l.error?.tries == false || (started && l.loop)) StreamRetries.Answer.card
+            else retries.failed(started, l.offline, late = why == late, tried = model.retriedSlot == l.key.slot, subtitle = l.subtitleRisk)) {
+            StreamRetries.Answer.again -> reload(l)
+            StreamRetries.Answer.second -> {
+                model.retriedSlot = l.key.slot
+                val was = status.key
+                reload(l); status = status.copy(key = was)   // the loader's caption: still tuning in, if it was
+            }
+            StreamRetries.Answer.withoutSubtitle -> {   // asks for off, so it can't come back here
+                loaded.value = Loaded(l.key, null, false, 0.0, null, false)
+                model.dropSubtitles(l.key.slot.item.id)
+            }
+            StreamRetries.Answer.card -> {
+                val title = l.key.slot.item.displayTitle
+                val card = l.error ?: StandBy(if (AppModel.noNetwork) StandBy.offline else if (started || retries.used > 0) "$title stopped." else "$title didn’t start.", detail = why)
+                loaded.value = Loaded(l.key, null, false, 0.0, null, false, error = card, offline = l.offline)
+                model.standBy = card
+                // The player never says whether the server was unreachable: look for it anyway (at most once a minute),
+                // and reload there if it moved, as `serverFailed` does for the app's own requests.
+                if (l.url != null) model.scope.launch { if (model.recoverPlexAddress()) { model.tunes += 1; model.foregroundSerial += 1 } }
+            }
+        }
+    }
+    LaunchedEffect(current) {
+        val l = current ?: return@LaunchedEffect
+        if (l.why != null) failed(l, l.why)
+        // The address on screen again, for a stream the server starts anew (a skip's reload to the same second): not started yet.
+        else if (l.startsAtOffset && status.key == l.key && status.url == l.url) status = PlayerStatus(l.key)
+    }
+    /** Whether the picture runs, for the clock of a program started over: its stream's first frame is up and it isn't
+     *  waiting for data, or it has played out. A skip's landing counts as running (`AppModel.seekLanded` gives its wait
+     *  back). Not a skip's reload on its way (the old picture is up until it is here). A break and channel 99 always run. */
+    val runs = info.isBreak || ch.isScrambled || (current?.url != null && status.key == current.key && status.url == current.url &&
+        (current.seek == null || current.seek != replacing) && (status.ended || (status.started && (!status.waiting || status.landing))))
+    LaunchedEffect(runs, model.pictureRuns) { model.pictureTurned(runs) }   // the model's word too: a tune sets it to no, and channel 99's yes here never changes
     // Each second a program is meant to play: its stream is over long before it is, or has stood still for too long, and is
-    // loaded again (`StreamRetries`). A failure comes to `onFail`. Not while a skip's reload is on its way.
+    // loaded again (`StreamRetries`). A failure comes to `onFail`, but not a stream over with no picture in it: it counts
+    // as failed here. Not while a skip's reload is on its way.
     LaunchedEffect(now) {
         val l = loaded.value
         if (l?.url == null || !recovers(l) || model.playback?.paused != false || l.key != model.loadKey(info) || status.key != l.key || status.url != l.url ||
-            !(status.started || status.ended) || (l.seek != null && l.seek == replacing[0])) return@LaunchedEffect
+            !(status.started || status.ended) || (l.seek != null && l.seek == replacing)) return@LaunchedEffect
         val left = min(item.runtime, info.slot.duration) - info.position
-        if (retries.tick(waiting = status.waiting, ended = if (status.ended) left else null)) reload(l)
+        // One tried again (`used`) may be past the end of a file shorter than listed: that one runs on to its break.
+        if (status.ended && !status.started && left > StreamRetries.early && (retries.used == 0 || model.standBy != null)) failed(l, "The stream was empty.")
+        else if (retries.tick(waiting = status.waiting, ended = if (status.ended) left else null)) reload(l)
     }
-    // Paused under an error card, before it or since: its stream counts as stale, so Play loads the program again.
+    // Paused under the stand-by card, before it or since: its stream counts as stale, so Play loads the program again.
     val stopped = current?.error != null && model.playback?.paused == true
     LaunchedEffect(stopped) { model.playback?.let { if (stopped && it.paused) model.playback = it.copy(startedAt = Instant.EPOCH) } }   // still paused: a Play can come before this
-    // An error card because the server gave no answer: asked again now and then, quietly, and the program loads once it
-    // answers. Paused, Play loads it; away, the way back.
-    val card = current?.takeIf { it.offline && it.error != null && (model.playback?.paused != true || model.playback?.held == true) }
+    // Nothing to play: tried again by itself, quietly, under the card. A server that gave no answer is asked for a word now
+    // and then, and the program loads once it answers; a stream that failed is loaded again, ever later. Paused, Play
+    // loads it; away, the way back.
+    val card = current?.takeIf { it.error?.tries == true && (model.playback?.paused != true || model.playback?.held == true) }
     LaunchedEffect(card) {
         if (card == null) return@LaunchedEffect
+        val wait = if (card.offline) StreamRetries.lookAgain else retries.cardWait()
         while (true) {
-            delay((StreamRetries.lookAgain * 1000).toLong())
+            delay((wait * 1000).toLong())
             if (model.backgrounded) continue
-            val server = model.server
-            if (server == null) { model.networkChanged(); continue }   // a dropped plain-http link: its address is picked again
-            try { server.tracks(card.key.slot.item)
-            } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { if (AppModel.isOffline(e)) { model.serverFailed(e); continue } }   // it may have moved
+            if (card.offline) {
+                val server = model.server
+                if (server == null) {   // a dropped plain-http link: its address is picked again
+                    model.networkChanged()
+                    if (model.server == null) model.standBy?.let { model.standBy = model.silent(it.detail) }
+                    continue
+                }
+                try { server.tracks(card.key.slot.item)
+                } catch (e: CancellationException) { throw e
+                } catch (e: Exception) {
+                    if (AppModel.isOffline(e)) {   // it may have moved, and the card says what is wrong by now
+                        val why = model.silent(model.serverFailed(e))
+                        if (model.standBy != null) model.standBy = why
+                        continue
+                    }
+                }
+            }
             reload(card); break
         }
     }
@@ -310,37 +372,23 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     } else {
         Picture(ch.hue, model.server?.backdropURL(tr ?: item), Modifier.at(fx, 0, fw, 1080))
         PlayerView(current, Modifier.at(0, 0, 1920, 1080), onFail = { err, started, k, u, seek ->
-            // Same key, url null: no reload; the title card / station card returns and `sync` stops calling play().
+            // Same key, url null: no reload; the title, stand-by or station card returns and `sync` stops calling play().
             // Only for what is loaded now: a failure of the last item can land after `loaded` moved on, before `sync`.
             // Nor for a stream a skip's reload is replacing: asking the server for the next one is what ended it.
-            val l = loaded.value?.takeIf { it.key == k && it.url == u && (seek == null || seek != replacing[0]) }
-            // A program with a subtitle that never showed a first frame: once more without (the retry asks for off, so it
-            // can't come back here). Once the picture has started, or with no subtitle to blame, it's a plain failure.
+            val l = loaded.value?.takeIf { it.key == k && it.url == u && (seek == null || seek != replacing) }
             if (l != null && l.url != null && l.spot) {   // the trailers take the break
                 model.spotChanged(null); handOff(l.key, TrailerTries())
             } else if (l != null && l.url != null && l.trailer != null) {
-                // A trailer that failed or never started: quietly the next one, or the station card. Never a toast for a trailer.
+                // A trailer that failed or never started: quietly the next one, or the station card. Never a word about a trailer.
                 nextTrailer(l, if (started) l.tries.restarted() else l.tries)
-            } else if (l != null && l.url != null && (started || (retries.used > 0 && !l.offline)) && recovers(l) && retries.take()) {
-                // A program that had started: quietly once more, from the clock. So is such a retry that never started,
-                // unless the server is not there at all.
-                reload(l)
-            } else if (l != null && l.url != null && !started && l.subtitleRisk && !l.offline && l.trailer == null) {
-                loaded.value = Loaded(l.key, null, false, 0.0, null, false)
-                model.dropSubtitles(l.key.slot.item.id)
-            } else if (l != null && l.url != null) {
-                val msg = "Couldn’t play this stream: $err"
-                loaded.value = Loaded(l.key, null, false, 0.0, null, false, error = msg, seek = model.seek, offline = l.offline)
-                model.toast(msg)
-                // The player never says whether the server was unreachable: look for it anyway (at most once a minute),
-                // and reload there if it moved, as `serverFailed` does for the app's own requests.
-                model.scope.launch { if (model.recoverPlexAddress()) { model.tunes += 1; model.foregroundSerial += 1 } }
-            }
+            } else if (l != null && l.url != null) failed(l, err, started)
         }, onEnd = { u ->
             val l = loaded.value
             if (l?.trailer == null) model.skipSpot()   // the spot is over (skippable by then): as a skip, the trailers (or the program) take the rest
             else if (l.url != null && l.url == u) nextTrailer(l, l.tries.finished())
-        }, onStatus = { if (it.url == null || it.url == loaded.value?.url) status = it }, onSeek = { reached ->
+        }, onStatus = {
+            if (it.url == null || it.url == loaded.value?.url) { status = it; if (it.started) model.standBy = null }   // a picture
+        }, onSeek = { reached ->
             // The stream on screen made the skips it owed itself: nothing to ask for. When it cannot, it is asked for
             // again from the new spot, in place (the same key): the old picture stays until the new one is here, with
             // none of the artwork a new tune shows. That reload is pooled, 0.6 s after the last press that missed, and
@@ -351,7 +399,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
             else model.later("seek", seconds = 0.6) {
                 val k = loaded.value?.key
                 if (k != null && k == asked && k == model.loadKey(model.watchInfo(Instant.now())) && loaded.value?.seek != model.seek) {
-                    replacing[0] = loaded.value?.seek
+                    replacing = loaded.value?.seek
                     handOff(k, TrailerTries())
                 }
             }
@@ -370,7 +418,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     if (!model.pip && (scrim || scrimAlpha.value > 0f)) BottomScrim { scrimAlpha.value }
     if (!ch.isScrambled) {
         // The design mockup's stand-in for the picture: only while no stream is attached, never over live video.
-        if (current?.url == null && (!info.isBreak || trailerOn)) {
+        if (current?.url == null && (!info.isBreak || trailerOn) && model.standBy == null) {
             Box(Modifier.at(fx + 80, 0, fw - 160, 1080), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Txt((if (info.isBreak) "Trailer" else "Playing from ${model.server?.serverName ?: ""}").uppercase(),
@@ -379,8 +427,6 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
                         else if (item.kind == MediaItem.Kind.movie) item.titleYear else item.displayTitle + ": “${item.title}”",
                         t.heading(56, FontWeight.SemiBold).lineSpacing(4f).copy(color = Color.White, textAlign = TextAlign.Center),
                         Modifier.widthIn(max = 1200.dp))
-                    val e = current?.error
-                    if (e != null) Para(e, t.body(28).copy(color = t.accent, textAlign = TextAlign.Center), Modifier.widthIn(max = 1200.dp))
                 }
             }
         }
@@ -406,16 +452,19 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
                 }
             }
         }
+        val standBy = model.standBy
+        if (standBy != null && !info.isBreak) StandByCard(standBy, info, now)
         val started = SpotOnAir.started
         // Portrait: Now playing's status chip says Ad and its first button skips (PortraitWatch.kt).
         if (current?.spot == true && started != null && !model.pip && !model.portrait) SpotChips(started, now)
         // A stream attached with no first frame yet (the title card covers the fetch before it), or one that stalled.
         // A reload of the program that was on (a skip, Start over, a track change) is buffering, not tuning in. No first
         // frame after `slowTune`: the server is the one keeping it (a transcode that won't start), and the caption says
-        // so. Never while paused (the Paused chip says it), nor under the station ident.
+        // so. Never while paused (the Paused chip says it), nor under the station ident, nor over the stand-by card, which
+        // stays up while the program is tried again by itself.
         val s = if (status.key == current?.key && status.url == current?.url) status else PlayerStatus()
         val tuning = current?.url != null && !s.started
-        if (ident == null && model.playback?.paused != true && (tuning || s.stalled) && !model.showsPictureControls(now)) {   // nor under the picture's buttons
+        if (ident == null && model.standBy == null && model.playback?.paused != true && (tuning || s.stalled) && !model.showsPictureControls(now)) {   // nor under the picture's buttons
             val same = status.key?.channelID == current?.key?.channelID && status.key?.slot == current?.key?.slot
             // Not over the player stopped for Home (ON_STOP's status: this key, no url): nothing is asked of the server
             // until the return reloads, and a plain-http Plex link's address pick can hold that reload for seconds.
@@ -503,7 +552,10 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
     var result = Loaded(key, null, false, 0.0, null, false)
     if (ch.isScrambled) { model.playbackTracks = emptyList(); loaded.value = result; return }   // channel 99 draws itself
     val server = model.server ?: run {   // dropped: no address of a plain-http link checked out on this network
-        loaded.value = result.copy(error = "Could not connect to the server.", offline = true)
+        if (model.backgrounded || model.pickingFirst) return   // or none asked yet: the way back does, then reloads
+        val card = model.silent("Could not connect to the server.")
+        loaded.value = result.copy(error = card, offline = true)
+        if (!key.isBreak) model.standBy = card
         return
     }
     // Not for a paused player (the sleep timer's pause in a break): the rotation is not spent on an ad nobody sees.
@@ -535,6 +587,7 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
         if (loaded.value?.key?.slot?.item?.id != key.slot.item.id) model.playbackTracks = emptyList()
         var offline = false
         var unanswered: IOException? = null
+        var refusal: Exception? = null
         var tracks = emptyList<MediaTrack>()
         var from = model.watchInfo(Instant.now())?.position ?: 0.0
         var seek = if (server.kind == ServerKind.demo) null else model.seek   // the skips `from` has in it
@@ -543,11 +596,12 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
                 unanswered = e as? IOException; offline = AppModel.isOffline(e)
-                if (e is MediaServerError.unauthorized) model.serverFailed(e)   // a sign-in to check: a Plex stream is asked for by the player, which can't tell
+                if (refused(e)) refusal = e   // the card's: a Plex stream is asked for by the player, which can't tell
             }
             if (first && unanswered != null) delay(3000)
             if (!currentCoroutineContext().isActive) return
-            if (unanswered == null || model.backgrounded || model.server == null) break   // away, the link may be dropped: no second token to its address
+            if (model.backgrounded || model.server == null) return   // away, the link may be dropped: the next request would carry the token, maybe to an unchecked address
+            if (unanswered == null) break
         }
         model.playbackTracks = tracks
         val sel = model.trackSelection(tracks, key.slot.item.id)
@@ -557,9 +611,9 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
         }
         val offset = max(0.0, min(from, key.slot.item.runtime))
         try {
-            // Still none: the error card, which looks for the server. A stream that came through now would play to the
+            // Still none: the stand-by card, which looks for the server. A stream that came through now would play to the
             // program's end without the viewer's audio and subtitles, and with none to pick.
-            unanswered?.let { throw it }
+            (refusal ?: unanswered)?.let { throw it }
             val src = server.playbackSource(key.slot.item, offset, "watch", sel)
             // The demo's fixed sample is shorter than any slot, so it loops instead of seeking.
             result = Loaded(key, src.url, src.startsAtOffset, offset, null, server.kind == ServerKind.demo,
@@ -569,54 +623,63 @@ private suspend fun load(model: AppModel, loaded: MutableState<Loaded?>, key: Lo
                 seek = seek, offline = offline)
         } catch (e: CancellationException) { throw e
         } catch (e: Exception) {
-            result = result.copy(error = model.serverFailed(e), seek = seek, offline = offline || e is IOException)
+            val line = model.serverFailed(e)
+            if (e is IOException) offline = true
+            // A refusal, or a sign-in that is out, says why itself, for the viewer.
+            val card = if (e is MediaServerError.refused || e is MediaServerError.unauthorized) StandBy(line, tries = false)
+                else if (refused(e)) StandBy("${server.kind.displayName} refused this request.", detail = line, tries = false) else if (offline) model.silent(line) else null
+            result = result.copy(error = card, why = line, subtitleRisk = sel.subtitle is TrackSelection.Subtitle.track, offline = offline)
             // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link
             // left on the public or relay address counts as away from home, and the server can refuse it for that.
             if (e is MediaServerError.refused) model.scope.launch { if (model.recoverPlexAddress()) { model.tunes += 1; model.foregroundSerial += 1 } }
         }
     }
     if (!currentCoroutineContext().isActive) return
+    if (result.why != null && (model.backgrounded || model.server == null)) return   // away meanwhile, or signed out: the way back reloads
     if (skipSpot && loaded.value?.key != key) return   // the hand-off finished after the viewer had already moved on
     // A skip while the stream was being fetched: it would start where the program was before it. Once more, from where it is.
     if (result.seek != null && result.seek?.n != model.seek.n) return load(model, loaded, key, skipSpot, tries)
-    val told = loaded.value?.key == key && loaded.value?.offline == true && loaded.value?.url == null   // the card's own look (`reload`): its toast has been up
     loaded.value = result
     // A fresh stream while paused (a track pick, the subtitle retry, the way back from Home): Play needs no second one.
     model.playback?.let { if (it.paused && result.url != null) model.playback = it.copy(startedAt = Instant.now()) }
-    val e = result.error
-    if (e != null && model.server != null && !told) model.toast(e)   // none: signed out or dropped meanwhile
 }
+
+/** The server refused a request with no sentence for the viewer (`MediaServerError.refused` has one). */
+private fun refused(e: Exception) = e is MediaServerError.unauthorized || e is MediaServerError.http && (e.code == 401 || e.code == 403)
 
 /** A stream with no first frame this long after it attached: "Still waiting on the server…". */
 private const val slowTune = 15.0
+/** What the player says for no first frame in time (`failed` in `stage` tells it from an error). */
+private const val late = "The stream didn’t start."
 
 private data class LoadKey(val channelID: String, val slot: Slot, val tune: Int, val isBreak: Boolean)
 private fun AppModel.loadKey(info: WatchInfo?) = info?.let { LoadKey(it.channel.id, it.slot, tunes, it.isBreak) }
-/** `waiting`: for its stream, its first frame up; `stalled`: that, once it had played. `ended`: the stream is over, wherever
- *  the program is. */
+/** `waiting`: for its stream, its first frame up; `stalled`: that, once it had played. `landing`: a skip's seek is on its
+ *  way (`WatchPlayerUIView.sought`). `ended`: the stream is over, wherever the program is. */
 private data class PlayerStatus(val key: LoadKey? = null, val url: String? = null, val started: Boolean = false, val stalled: Boolean = false,
-                                val waiting: Boolean = false, val ended: Boolean = false)
+                                val waiting: Boolean = false, val landing: Boolean = false, val ended: Boolean = false)
 private data class Ident(val kicker: String, val sub: String, val title: String?, val n: Int)
 private data class Loaded(
     val key: LoadKey, val url: String?, val startsAtOffset: Boolean, val offset: Double, val trailer: MediaItem?, val loop: Boolean,
     /** What was asked of the server, so the player can finish the subtitle choice (see `WatchPlayerUIView.selectLegible`). */
     val subtitleInPlaylist: Boolean = false, val tracks: TrackSelection = TrackSelection(),
     /** A subtitle track was picked, or the server put its own choice in the playlist (Plex's selected text subtitle): the
-     *  one thing a failure before the first frame is blamed on. The retry's off writes nothing to Plex when the Settings
-     *  or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps). */
+     *  one thing a second failure before the first frame is blamed on. The retry's off writes nothing to Plex when the
+     *  Settings or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps). */
     val subtitleRisk: Boolean = false,
     val subtitle: MediaTrack? = null,
-    val error: String? = null,
+    /** Why there is no stream: the stand-by card, for a program (a break has its station card). */
+    val error: StandBy? = null,
+    /** The request for the stream failed, with this technical text: `failed` in `stage` says what comes next. */
+    val why: String? = null,
     /** The bundled Soyboi spot: plays once, then `onEnd` loads what the key really calls for. */
     val spot: Boolean = false,
     /** In a break, the trailers tried up to this one: its end or failure carries on from them. */
     val tries: TrailerTries = TrailerTries(),
     /** The model's skips (`AppModel.seek`) that `offset` has in it: a later one is the player's to make
-     *  (`WatchPlayerUIView.sync`). Null for what no skip moves: a trailer, the spot, the looped sample. A program's
-     *  error card has them too, so a later skip asks for the stream again. */
+     *  (`WatchPlayerUIView.sync`). Null for what no skip moves: a trailer, the spot, the looped sample, a card. */
     val seek: AppModel.Seek? = null,
-    /** The server gave one of this load's requests no answer (`AppModel.isOffline`): its error card looks for it again.
-     *  Without an error or a url: that look's reload is on its way. */
+    /** The server gave one of this load's requests no answer (`AppModel.isOffline`): under its card it is looked for again. */
     val offline: Boolean = false,
     /** When the load got here, its stream with it: the loader's slow-tune caption counts from then. */
     val attached: Instant = Instant.now(),
@@ -674,7 +737,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         // 22 MB measured for its 50 s.
         // ponytail: with a segment larger than the size, nothing more is loaded until the decoder has read its way down
         // to it. Tuned or skipped into such a segment's last half second on a decoder near real time, that can outlast
-        // the 4 s after which ExoPlayer gives up ("stuck buffering": the error card, and the next press loads again).
+        // the 4 s after which ExoPlayer gives up ("stuck buffering": the program is loaded again, `StreamRetries`).
         // Not seen, and it takes some 60 Mbps on a 192 MB heap. If it shows, let loading go on once under half a second
         // has been ahead for 3 s.
         .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
@@ -750,7 +813,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     private var seekAsked = 0
     private fun report() {
         val waiting = player?.playbackState == Player.STATE_BUFFERING
-        onStatus?.invoke(PlayerStatus(key, url, started, played && waiting, waiting, ended = player?.playbackState == Player.STATE_ENDED))
+        onStatus?.invoke(PlayerStatus(key, url, started, played && waiting, waiting, landing = sought >= 0, ended = player?.playbackState == Player.STATE_ENDED))
     }
     /** The audio focus is lost for good, or the output went away (headphones pulled): ExoPlayer has stopped playing, and
      *  the model must pause with it or the next `sync` resumes. */
@@ -765,9 +828,9 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     /** A request for the audio was refused, which only a call does: asked again every second until the call lets go
      *  (ExoPlayer never asks twice by itself). */
     private val again = Runnable { if (!wantsPause && !stopped && player?.playWhenReady == false) ask() }
-    /** No first frame by then counts as a failure: 20 s after a program with a subtitle risk loads (a burn-in that never
-     *  starts), `TrailerTries.startTimeout` after a trailer does (the next one takes over). */
-    private val watchdog = Runnable { onFail?.invoke("The stream didn’t start.", false, key, url, loadSeek) }
+    /** No first frame by then counts as a failure: `StreamRetries.subtitleStart` after a program with a subtitle risk loads
+     *  (a burn-in that never starts), `TrailerTries.startTimeout` after a trailer does (the next one takes over). */
+    private val watchdog = Runnable { onFail?.invoke(late, false, key, url, loadSeek) }
     /** When `sync` last reloaded (elapsedRealtime): a first frame rendered before it is the last item's, queued on its way here. */
     private var reloadedAt = 0L
     /** The item `sync` last set: a first frame counts only when its event belongs to it (a stale one in the instant between
@@ -785,22 +848,13 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     }
 
     private val listener = object : Player.Listener {
-        override fun onPlayerError(error: PlaybackException) { onFail?.invoke(error.avText(), started, key, url, loadSeek) }
+        override fun onPlayerError(error: PlaybackException) { landed(over = true); onFail?.invoke(error.avText(), started, key, url, loadSeek) }
         // tvOS: only an AVPlayer that is actually playing holds off the screensaver (not a paused, stalled or failed one).
         // Playing ends a hold (below): after the transient loss, or after the reload on the way back from the call's screen.
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             keepScreenOn = isPlaying
             if (!isPlaying) return
-            played = true; onInterruption?.invoke(false)
-            // A skip's seek is over and the picture runs again: the model hears how much further behind its clock the
-            // picture is than before the skip (`AppModel.seekLanded`): as long as it stood still, less what it came back
-            // ahead of where it was sent (a stream the server starts anew begins at a key frame).
-            val to = sought
-            if (to >= 0) {
-                val stood = if (seekBegan != 0L) (android.os.SystemClock.elapsedRealtime() - seekBegan) / 1000.0 else 0.0
-                sought = -1L; seekBegan = 0L
-                onLanded?.invoke(stood - ((player?.currentPosition ?: to) - to) / 1000.0)
-            }
+            played = true; onInterruption?.invoke(false); landed()
         }
         // The output gone (always passed on: a held program must not play on from the speaker), or the audio taken for
         // good from a player that was asked to play. A request that is refused comes with the same reason, not playing
@@ -821,7 +875,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
             val s = endItem ?: return
             if (playbackState == Player.STATE_ENDED && player?.currentMediaItem == s) {
                 endItem = null
-                if (started) onEnd?.invoke(url) else onFail?.invoke("The stream didn’t start.", false, key, url, loadSeek)   // no picture in it
+                if (started) onEnd?.invoke(url) else onFail?.invoke(late, false, key, url, loadSeek)   // no picture in it
             }
         }
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -909,6 +963,18 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
         }
     }
 
+    /** A skip's seek is over and the picture runs again: the model hears how much further behind its clock the picture is
+     *  than before the skip (`AppModel.seekLanded`): as long as it stood still, less what it came back ahead of where it
+     *  was sent (a stream the server starts anew begins at a key frame). `over`: no picture came of it (too late, or the
+     *  stream failed), so all the time it stood. */
+    private fun landed(over: Boolean = false) {
+        val to = sought
+        if (to < 0) return
+        val stood = if (seekBegan != 0L) (android.os.SystemClock.elapsedRealtime() - seekBegan) / 1000.0 else 0.0
+        sought = -1L; seekBegan = 0L
+        onLanded?.invoke(if (over) stood else stood - ((player?.currentPosition ?: to) - to) / 1000.0)
+    }
+
     fun sync(l: Loaded?, paused: Boolean, held: Boolean, seek: AppModel.Seek) {
         val player = player ?: return
         if (stopped || (l != null && l.key.tune <= stoppedTune)) return
@@ -943,7 +1009,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
                     player.setMediaItem(item, if (!l.startsAtOffset && l.offset > 0) (l.offset * 1000).toLong() else 0L)
                     if (l.spot || l.trailer != null) endItem = item
                     if (l.trailer != null) postDelayed(watchdog, (TrailerTries.startTimeout * 1000).toLong())
-                    else if (!l.spot && l.subtitleRisk) postDelayed(watchdog, 20_000)
+                    else if (!l.spot && l.subtitleRisk) postDelayed(watchdog, (StreamRetries.subtitleStart * 1000).toLong())
                 }
                 player.prepare()
             }
@@ -971,15 +1037,23 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
                     seekSeen = seek; sought = at
                     player.seekTo(at)
                     // Still buffering after 10 s, the server is not serving that part, or has dropped the stream while it
-                    // played: a miss after all, and the stream is asked for again (Swift's `go`).
+                    // played: a miss after all, and the stream is asked for again (Swift's `go`). Nor has the picture landed
+                    // then: the model's clock gets back the time it has run with it, and stands until the picture runs.
                     val item = loadedItem
                     val mine = ++seeks
-                    postDelayed({ if (seeks == mine && loadedItem === item && this.player?.playbackState == Player.STATE_BUFFERING) onSeek?.invoke(false) }, 10_000)
+                    postDelayed({
+                        if (seeks == mine && loadedItem === item && this.player?.playbackState == Player.STATE_BUFFERING) {
+                            landed(over = true); report(); onSeek?.invoke(false)
+                        }
+                    }, 10_000)
                 }
             }
             if (reaches || seekAsked != seek.n) {
                 if (!reaches) seekAsked = seek.n
-                post { onSeek?.invoke(reaches) }   // not from inside the view update
+                post {   // not from inside the view update
+                    if (reaches) report()   // the picture is landing: it counts as running, a stalled one too
+                    onSeek?.invoke(reaches)
+                }
             }
         }
         // Black letterbox/pillarbox bars once a stream is attached; the Picture backdrop shows through until then.
@@ -1403,6 +1477,37 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
     }
 }
 
+/** The stand-by card, the station card's sibling, for a program with no picture (`AppModel.standBy`): what is wrong in a
+ *  sentence, whether the app is on it, what is on next, and the press that tries again. */
+@Composable
+private fun StandByCard(card: StandBy, info: WatchInfo, now: Instant) {
+    val model = LocalModel.current
+    val t = LocalTheme.current
+    Box(Modifier.fillMaxSize().background(t.bg), contentAlignment = Alignment.BottomCenter) {
+        Column(Modifier.fillMaxSize().graphicsLayer { if (model.portrait) { scaleX = 1.6f; scaleY = 1.6f } },
+            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Txt("${info.channel.number}", t.heading(220).copy(color = t.accent), Modifier.lineBox(220f))   // CSS line-height: 1
+            Txt(t.heading(info.channel.name), t.heading(80).copy(color = t.ink, letterSpacing = t.headingTracking.em), Modifier.lineBox(80f))
+            Column(Modifier.padding(top = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                Para(card.sentence, t.body(36).copy(color = t.ink, textAlign = TextAlign.Center), Modifier.widthIn(max = if (model.portrait) 1150.dp else 1400.dp))
+                if (!model.portrait) {   // portrait: the card is drawn small, and Now playing's panel says and does the rest
+                    if (model.standByTries) Txt("Trying again by itself.", t.body(36).copy(color = t.mute))
+                    // A program behind the clock waits: nothing follows it by the clock.
+                    if (info.live && info.next != null && info.next.start > now)
+                        Txt("Next: ${info.next.item.displayTitle} at ${Clock.time(info.next.start)}", t.body(36).copy(color = t.mute, textAlign = TextAlign.Center),
+                            Modifier.alpha(if (model.bannerVisible) 0f else 1f))   // the banner says it too, and on a phone it reaches this line
+                }
+            }
+            if (!model.portrait) Box(Modifier.padding(top = 24.dp).alpha(if (model.bannerVisible) 0f else 1f)) {   // it would touch the banner, whose first button does this
+                KeyHint("playpause.fill", "arrow.clockwise", "Try again") { if (model.bannerVisible) model.watchTap() else model.tryAgain() }
+            }
+        }
+        if (card.detail != null && !model.portrait && !model.bannerVisible && model.playback?.paused != true)   // where the banner and the pause bar go
+            Para(card.detail, t.body(22).copy(color = t.dim, textAlign = TextAlign.Center), Modifier.padding(bottom = 60.dp).widthIn(max = 1400.dp), maxLines = 2)
+    }
+}
+
 /** The house spot is an ad (Play's ads policy, App Store 2.5.18): an "Ad" label top left (below a Paused chip), and a
  *  Skip chip bottom right (above the banner or the pause bar) counting down 5 s, then naming the press that skips it; on touch the chip is the button. */
 @Composable
@@ -1508,10 +1613,10 @@ private fun PauseBar(info: WatchInfo, now: Instant) {
     val model = LocalModel.current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
         // A tap on the bar is not a tap on the picture (Play): it brings the banner's buttons and Back, the pause held.
-        // In a paused break the bar takes no taps: the card's pills and the spot's Skip chip under it keep theirs, and
-        // a tap anywhere else is the picture's.
+        // In a paused break and on the stand-by card the bar takes no taps: the card's pills and the spot's Skip chip under
+        // it keep theirs, and a tap anywhere else is the picture's.
         Column(Modifier.fillMaxWidth()
-            .then(if (info.isBreak) Modifier else Modifier.backgroundTap { model.closeEntry(); model.press(RemoteCommand.select) })
+            .then(if (info.isBreak || model.standBy != null) Modifier else Modifier.backgroundTap { model.closeEntry(); model.press(RemoteCommand.select) })
             .padding(start = 80.dp, end = 80.dp, top = 160.dp, bottom = (60 + 52 + 18).dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Txt(t.heading(item.displayTitle), t.heading(56, FontWeight.Bold).copy(color = Color.White, shadow = shadow,

@@ -787,7 +787,7 @@ private fun Hint(symbol: String, touch: String, label: String, cmd: RemoteComman
 
 /** A remote key cap (the button's glyph in a box) and what it does here. Glyphs, not names. On touch screens the cap
  *  shows what the button does (`touch`) and the pill is the button (`action`). The guide's info panel and the watch
- *  screen's break card. */
+ *  screen's break and stand-by cards. */
 @Composable
 fun KeyHint(symbol: String, touch: String, label: String, action: () -> Unit) {
     val t = LocalTheme.current
@@ -836,6 +836,10 @@ private fun Glyph(name: String, s: Float, color: Color) {
             "info.circle" -> {
                 drawCircle(color, 0.44f * u, p(.5f, .5f), style = Stroke(0.09f * u)); drawCircle(color, 0.07f * u, p(.5f, .29f))
                 drawLine(color, p(.5f, .46f), p(.5f, .74f), 0.12f * u, StrokeCap.Round)
+            }
+            "arrow.clockwise" -> {
+                drawArc(color, 0f, 290f, false, p(.175f, .255f), Size(.65f * u, .65f * u), style = line(.12f))
+                drawPath(path(false, .5f, .09f, .69f, .27f, .5f, .45f), color, style = line(.12f))
             }
             "backward.end.fill" -> { drawRect(color, p(.1f, .14f), Size(.13f * u, .72f * u)); drawPath(path(true, .9f, .14f, .9f, .86f, .26f, .5f), color) }
             "wind" -> {
