@@ -456,7 +456,8 @@ public final class JellyfinClient: MediaServer, Sendable {
         // subtitle: the server looks up stream index -1, finds none, and the manifest carries no sub. A chosen audio or
         // subtitle track turns direct play off so the server muxes that audio into HLS and lists text subs as renditions
         // (Jellyfin marks the chosen one DEFAULT=YES, Emby none; the player selects it); a PGS/VobSub pick is burned in.
-        let direct: Bool = tracks.audioID == nil && { if case .track = tracks.subtitle { false } else { true } }()
+        // `convert`: neither the file nor a copy of its video.
+        let copy = !tracks.convert, direct: Bool = copy && tracks.audioID == nil && { if case .track = tracks.subtitle { false } else { true } }()
         var picks = tracks.audioID.flatMap(Int.init).map { ",\"AudioStreamIndex\":\($0)" } ?? ""
         switch tracks.subtitle {
         case .track(let id): picks += Int(id).map { ",\"SubtitleStreamIndex\":\($0)" } ?? ""
@@ -465,13 +466,13 @@ public final class JellyfinClient: MediaServer, Sendable {
         }
         let body = """
         {"UserId":"\(userID)","DeviceProfile":\(Self.deviceProfile(maxBitrate: kbps * 1000, emby: kind == .emby)),"StartTimeTicks":\(Int64(offset * 10_000_000)),
-         "MaxStreamingBitrate":\(kbps * 1000),"EnableDirectPlay":\(direct),"EnableDirectStream":true,"EnableTranscoding":true,
-         "AutoOpenLiveStream":true,"AllowVideoStreamCopy":true,"AllowAudioStreamCopy":\(kind != .emby)\(picks)}
+         "MaxStreamingBitrate":\(kbps * 1000),"EnableDirectPlay":\(direct),"EnableDirectStream":\(copy),"EnableTranscoding":true,
+         "AutoOpenLiveStream":true,"AllowVideoStreamCopy":\(copy),"AllowAudioStreamCopy":\(kind != .emby)\(picks)}
         """
         // Emby (verified on 4.10) reads the stream indices and the direct-play switch from the QUERY STRING only (its own web
         // client sends them there), while Jellyfin reads the body. Send both so one request shape works on either server.
         var query = ["UserId": userID, "StartTimeTicks": "\(Int64(offset * 10_000_000))", "MaxStreamingBitrate": "\(kbps * 1000)",
-                     "EnableDirectPlay": direct ? "true" : "false", "EnableDirectStream": "true", "EnableTranscoding": "true",
+                     "EnableDirectPlay": "\(direct)", "EnableDirectStream": "\(copy)", "EnableTranscoding": "true",
                      "AllowAudioStreamCopy": kind == .emby ? "false" : "true"]
         if !tracks.isDefault {
             var sid = sourceIDs.withLock { $0[itemID] }
@@ -511,7 +512,7 @@ public final class JellyfinClient: MediaServer, Sendable {
         if !path.hasPrefix("/") { path = "/" + path }
         let hevc = src.MediaStreams?.contains { $0.`Type` == "Video" && ["hevc", "h265"].contains($0.Codec?.lowercased()) } ?? false
         let hlsSubs: Bool
-        (path, hlsSubs) = Self.segments(path, kind: kind, picked: { if case .track = tracks.subtitle { true } else { false } }(), hevc: hevc)
+        (path, hlsSubs) = Self.segments(path, kind: kind, picked: { if case .track = tracks.subtitle { true } else { false } }(), hevc: hevc, convert: tracks.convert)
         // Emby omits the token from TranscodingUrl; Jellyfin includes it (api_key= or, 10.9+, ApiKey=).
         if !path.lowercased().contains("api_key=") && !path.lowercased().contains("apikey=") {
             path += (path.contains("?") ? "&" : "?") + "api_key=" + token
@@ -539,12 +540,13 @@ public final class JellyfinClient: MediaServer, Sendable {
     /// over fMP4 (tfdt from 0). AVPlayer decodes no HEVC in TS, so every switch to TS also narrows VideoCodec to H.264
     /// (an HEVC source is re-encoded; with VAAPI hardware encoding the first segment is ready in under a second). ponytail: on
     /// Jellyfin an HEVC source keeps fMP4 and late cues; extend the switch once it's checked on a Jellyfin server.
-    /// An HEVC remux stays fMP4 elsewhere.
+    /// An HEVC remux stays fMP4 elsewhere. `convert`, a re-encode to H.264, goes TS on Emby like a burn-in. Not on Jellyfin:
+    /// for an account that may not convert video it copies the HEVC all the same, which in TS is sound without a picture.
     /// Only a pick the server lists as an HLS rendition (SubtitleMethod=Hls) rides in the playlist; a burn-in (Encode) is in
     /// the picture. Returns the rewritten TranscodingUrl path and whether the pick is a playlist rendition.
-    static func segments(_ path: String, kind: ServerKind, picked: Bool, hevc: Bool) -> (path: String, subtitleInPlaylist: Bool) {
+    static func segments(_ path: String, kind: ServerKind, picked: Bool, hevc: Bool, convert: Bool = false) -> (path: String, subtitleInPlaylist: Bool) {
         let hlsSubs = picked && path.contains("SubtitleMethod=Hls")
-        guard (kind == .emby && path.contains("SubtitleMethod=Encode")) || (hlsSubs && (kind == .emby || !hevc)) else { return (path, hlsSubs) }
+        guard (kind == .emby && (convert || path.contains("SubtitleMethod=Encode"))) || (hlsSubs && (kind == .emby || !hevc)) else { return (path, hlsSubs) }
         return (path.replacingOccurrences(of: "SegmentContainer=mp4", with: "SegmentContainer=ts")
                     .replacingOccurrences(of: "VideoCodec=h264,hevc", with: "VideoCodec=h264"), hlsSubs)
     }

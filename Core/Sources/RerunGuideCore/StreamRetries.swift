@@ -39,20 +39,28 @@ public struct StreamRetries: Equatable, Sendable {
         return true
     }
 
-    /// What a program's failed stream gets: one of the tries above, its quiet second try, a load without its subtitle, or
-    /// the stand-by card.
-    public enum Answer: Equatable, Sendable { case again, second, withoutSubtitle, card }
+    /// What a program's failed stream gets: one of the tries above, its quiet second try, its video converted by the
+    /// server, a load without its subtitle, or the stand-by card.
+    public enum Answer: Equatable, Sendable { case again, second, converted, withoutSubtitle, card }
 
     /// The stream, or the request for it, failed. Once the picture had `started` it is loaded again while there are tries,
     /// and so is such a retry that shows none, unless the server is not there at all (`offline`). Before the first picture
     /// an error gets a second try with the same subtitle, once per program tuned (`tried`: it has had it); a stream that
-    /// was only too `late` gets none. Then its `subtitle` is to blame, if it has one.
-    public mutating func failed(started: Bool, offline: Bool, late: Bool, tried: Bool, subtitle: Bool) -> Answer {
+    /// was only too `late` gets none. Refused twice, the video may be one this device can't start as it is: the server
+    /// converts it (`converted`: it has, or there was no stream at all). An Apple TV refuses HEVC whose header lacks the
+    /// decoder's set-up data, which Plex copies as it is (about 100 files of one library, 2026-12-24). Then its `subtitle`
+    /// is to blame, if it has one.
+    public mutating func failed(started: Bool, offline: Bool, late: Bool, tried: Bool, converted: Bool, subtitle: Bool) -> Answer {
         if started || (used > 0 && !offline), take() { return .again }
         if started || offline { return .card }
         if used == 0, !late, !tried { return .second }
+        if used == 0, !late, !converted { return .converted }
         return subtitle ? .withoutSubtitle : .card
     }
+
+    /// Whether the server converts the program's video from here on, `failed` having given `answer`. Once its picture has
+    /// shown it is loaded the way that gave it (`now`), from the stand-by card too: an outage doesn't change what plays.
+    public func converts(after answer: Answer, started: Bool, now: Bool) -> Bool { started || used > 0 ? now : answer == .converted }
 
     /// Under the card for a stream that failed: seconds until the program is loaded again by itself, twice as long each
     /// time, five minutes at most.

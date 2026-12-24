@@ -345,6 +345,8 @@ final class AppModel {
     var pictureRuns = false
     /// The program that had its quiet second try (`StreamRetries.failed`): one for each tune, which clears it.
     @ObservationIgnored var retriedSlot: Slot? = nil
+    /// The program whose video the server converts now, as this device wouldn't start it (`StreamRetries.failed`).
+    @ObservationIgnored var convertedSlot: Slot? = nil
     var bannerVisible = false
     var bannerFocus = -1
     /// The banner's progress bar has the remote (Up from its buttons, while `bannerFocus` ≥ 0): Left / Right skip.
@@ -806,6 +808,7 @@ final class AppModel {
         pb.fromStart = pb.mode == .start   // both .start cases above play from the slot's beginning
         if pb.fromStart { reportedSlot = nil }   // a viewing of its own: its own progress report
         standBy = nil; retriedSlot = nil
+        if convertedSlot != pb.slot { convertedSlot = nil }   // Start over and Back to live: still converted
         if screen == .guide { guidePark() }
         cancelTimer("seek")   // a skip's pending reload must not load the channel we just left
         closeEntry()          // nor a typed number tune over a tap's channel

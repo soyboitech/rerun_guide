@@ -161,7 +161,7 @@ struct WatchScreen: View {
                   seek == nil || seek != replacing else { return }
             // HDR the TV can't show just now, though the device says it can: Plex tone-maps from here on, and the program
             // loads once more (a trailer goes on to the next one below). Refused again, or another server: on below like any
-            // failure. ponytail: Jellyfin and Emby copy HDR as they are; their profiles would need a range condition.
+            // failure. Jellyfin and Emby copy HDR as it is, so there the third try has it converted (`StreamRetries.failed`).
             if err == PlayerUIView.hdrRefusal, model.server?.kind == .plex, !PlexClient.hdrRefused {
                 PlexClient.hdrRefused = true
                 if l.trailer == nil, !l.spot {
@@ -419,15 +419,19 @@ struct WatchScreen: View {
         handOff?.cancel(); handOff = Task { await load(l.key, skipSpot: true) }
     }
 
-    /// The program's stream failed, or (no url) the request for it: again, without its subtitle, or the stand-by card
-    /// (`StreamRetries.failed`). Paused too, or a program held for a call would have nothing left to play when it ends.
+    /// The program's stream failed, or (no url) the request for it: again, its video converted, without its subtitle, or the
+    /// stand-by card (`StreamRetries.failed`). Paused too, or a program held for a call would have nothing left to play when it ends.
     /// `why`: the technical text. The card at once in picture in picture, where nothing is asked for, for a refusal, and
     /// for the sample's loop once it had played.
     private func failed(_ l: Loaded, _ why: String, started: Bool = false) {
-        switch model.pip || l.error?.tries == false || (started && l.loop) ? .card
-            : retries.failed(started: started, offline: l.offline, late: why == PlayerUIView.late, tried: model.retriedSlot == l.key.slot, subtitle: l.subtitleRisk) {
+        let converted = model.convertedSlot == l.key.slot
+        let answer = model.pip || l.error?.tries == false || (started && l.loop) ? .card
+            : retries.failed(started: started, offline: l.offline, late: why == PlayerUIView.late, tried: model.retriedSlot == l.key.slot,
+                             converted: l.url == nil || converted, subtitle: l.subtitleRisk)
+        model.convertedSlot = retries.converts(after: answer, started: started, now: converted) ? l.key.slot : nil
+        switch answer {
         case .again: reload(l)
-        case .second:
+        case .second, .converted:
             model.retriedSlot = l.key.slot
             let was = status.key
             reload(l); status.key = was   // the loader's caption: still tuning in, if it was
@@ -524,7 +528,8 @@ struct WatchScreen: View {
                 if unanswered == nil { break }
             }
             model.playbackTracks = tracks
-            let sel = model.trackSelection(for: tracks, itemID: key.slot.item.id)
+            var sel = model.trackSelection(for: tracks, itemID: key.slot.item.id)
+            sel.convert = model.convertedSlot == key.slot
             // The tracks can take a minute, and a live program has moved on by then. A started-over one keeps its place.
             if model.playback?.mode == .live, server.kind != .demo { from = model.watchInfo()?.position ?? 0; seek = model.seek }
             let offset = max(0, min(from, key.slot.item.runtime))
@@ -547,7 +552,7 @@ struct WatchScreen: View {
                 if result.offline { result.error = model.silent(error, line) }
                 switch error as? MediaServerError {
                 case .refused:   // it says why itself, for the viewer
-                    result.error = StandBy(sentence: line, tries: false)
+                    if !sel.convert { result.error = StandBy(sentence: line, tries: false) }   // only the conversion: the card tries it as it is
                     // A refusal never reaches the player, whose failure starts the address search: start it here. A Plex link
                     // left on the public or relay address counts as away from home, and the server can refuse it for that.
                     Task { if await model.recoverPlexAddress() { model.tunes += 1; model.foregroundSerial += 1 } }
@@ -582,8 +587,8 @@ private struct Loaded: Equatable {
     /// What was asked of the server, so the player can finish the subtitle choice (see `PlayerUIView.selectLegible`).
     var subtitleInPlaylist = false; var tracks = TrackSelection()
     /// A subtitle track was picked, or the server put its own choice in the playlist (Plex's selected text subtitle): the
-    /// one thing a second failure before the first frame is blamed on. The retry's Off writes nothing to Plex when the
-    /// Settings or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps).
+    /// last thing a failure before the first frame is blamed on (`StreamRetries.failed`). The retry's Off writes nothing to
+    /// Plex when the Settings or the server chose the subtitle (`TrackSelection.bySettings`, which the retry keeps).
     var subtitleRisk = false
     var subtitle: MediaTrack? = nil
     /// Why there is no stream: the stand-by card, for a program (a break has its station card).

@@ -374,6 +374,9 @@ public struct TrackSelection: Hashable, Sendable {
     /// The subtitle is the Settings' choice (`AppModel.trackSelection`), not one the viewer made in the banner: Plex then
     /// writes nothing for Off and puts a pick back after its decision (`PlexClient.playbackSource`). Never saved.
     public var bySettings = false
+    /// The server converts the video to H.264, whatever it is: this device wouldn't start it as it is. The player's, for
+    /// one load (`StreamRetries.failed`), never the viewer's or saved.
+    public var convert = false
     public init(audioID: String? = nil, subtitle: Subtitle = .auto) { self.audioID = audioID; self.subtitle = subtitle }
     public var isDefault: Bool { audioID == nil && subtitle == .auto }
 

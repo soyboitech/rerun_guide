@@ -625,7 +625,7 @@ public final class PlexClient: MediaServer, Sendable {
         case .auto: nil
         }
         let back = tracks.bySettings && pick != nil && put != nil ? selected ?? "0" : nil
-        let query = await transcodeQuery(ratingKey: item.id, offset: offset, session: session, subtitle: tracks.subtitle, text: text)
+        let query = await transcodeQuery(ratingKey: item.id, offset: offset, session: session, subtitle: tracks.subtitle, text: text, convert: tracks.convert)
         var answer: Data?
         if let partID = part?.partID, tracks.audioID != nil || pick != nil || put != nil {
             try Task.checkCancellation()   // nothing PUT yet, so nothing to put back
@@ -737,8 +737,10 @@ public final class PlexClient: MediaServer, Sendable {
     /// (`subtitles=burn`), or with `text` sent as WebVTT segments (`subtitles=auto` and the WebVTT target, which also
     /// sends the text subtitle Plex has selected itself under `.auto`); `.off` → `skipSubtitles=1`; `.auto` → nothing.
     /// Those are the values other Plex clients send; `subtitles=none` is not seen anywhere, so it isn't used.
+    /// `convert`: no video is copied, all of it comes as H.264, HDR in SDR colors (measured on PMS 1.43.6, 2026-12-24);
+    /// the audio is copied as ever.
     private func transcodeQuery(ratingKey: String, offset: TimeInterval, session: String, subtitle: TrackSelection.Subtitle,
-                                text: Bool) async -> [URLQueryItem] {
+                                text: Bool, convert: Bool = false) async -> [URLQueryItem] {
         // fMP4 HLS (container=mp4) with hevc in the target, so HEVC sources direct-stream instead of transcoding; HEVC over
         // HLS needs fMP4 per Apple's spec. Profile-Extra grammar as in Plex's own clients.
         // The target only counts under X-Plex-Platform "Generic" (measured on PMS 1.43.5, 2026-10-26): "tvOS", "iOS" and
@@ -746,7 +748,7 @@ public final class PlexClient: MediaServer, Sendable {
         // whatever the target says, and "macOS" is a 400. "Generic" copies HEVC (hvc1 init) and E-AC3 into fMP4 and
         // transcodes only codecs the target leaves out. So transcodes say "Generic"; every other request keeps the real platform.
         var profile = "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4"
-            + "&videoCodec=h264,hevc&audioCodec=aac,ac3,eac3)"
+            + "&videoCodec=\(convert ? "h264" : "h264,hevc")&audioCodec=aac,ac3,eac3)"
         // Copied HDR10 / Dolby Vision 8 HEVC is a lone VIDEO-RANGE=PQ variant, which AVPlayer refuses on a screen that can't
         // show HDR ("Cannot open", CoreMedia -17223; SDR TVs, the simulator). So does an Apple TV whose TV can't take HDR
         // just then, though `eligibleForHDRPlayback` says yes (AVError -11868, `hdrRefused`; seen on two Apple TVs on
@@ -759,7 +761,7 @@ public final class PlexClient: MediaServer, Sendable {
         if text { profile += "+add-transcode-target(type=subtitleProfile&context=streaming&protocol=hls&container=webvtt&subtitleCodec=webvtt)" }
         var query = [
             ("path", "/library/metadata/\(ratingKey)"), ("mediaIndex", "0"), ("partIndex", "0"),
-            ("protocol", "hls"), ("directPlay", "0"), ("directStream", "1"), ("fastSeek", "1"),
+            ("protocol", "hls"), ("directPlay", "0"), ("directStream", convert ? "0" : "1"), ("fastSeek", "1"),
             ("offset", "\(Int(offset))"), ("session", "\(clientID)-\(session)"),
             ("X-Plex-Client-Identifier", clientID), ("X-Plex-Token", token),
             ("X-Plex-Platform", "Generic"), ("X-Plex-Product", plexIdentity["X-Plex-Product"]!),

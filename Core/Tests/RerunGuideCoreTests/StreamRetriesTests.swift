@@ -24,22 +24,44 @@ final class StreamRetriesTests: XCTestCase {
         XCTAssertTrue(r.take())
     }
 
-    /// A stream that fails: before the picture a second try, then no subtitle, then the card; after it the tries first.
+    /// A stream that fails: before the picture a second try, then its video converted, then no subtitle, then the card;
+    /// after it the tries first.
     func testFailedStreams() {
         var r = StreamRetries()
-        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: false, subtitle: true), .second)
-        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: true, subtitle: true), .withoutSubtitle)
-        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: true, subtitle: false), .card)
-        XCTAssertEqual(r.failed(started: false, offline: false, late: true, tried: false, subtitle: true), .withoutSubtitle)   // too late: no second try
-        XCTAssertEqual(r.failed(started: false, offline: true, late: false, tried: false, subtitle: true), .card)   // no server: nothing else to blame
+        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: false, converted: false, subtitle: true), .second)
+        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: true, converted: false, subtitle: true), .converted)
+        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: true, converted: true, subtitle: true), .withoutSubtitle)
+        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: true, converted: true, subtitle: false), .card)
+        XCTAssertEqual(r.failed(started: false, offline: false, late: true, tried: false, converted: false, subtitle: true), .withoutSubtitle)   // too late: neither
+        XCTAssertEqual(r.failed(started: false, offline: true, late: false, tried: false, converted: false, subtitle: true), .card)   // no server: nothing else to blame
         XCTAssertEqual(r.used, 0)
 
-        XCTAssertEqual(r.failed(started: true, offline: false, late: false, tried: false, subtitle: true), .again)
-        XCTAssertEqual(r.failed(started: false, offline: false, late: true, tried: false, subtitle: true), .again)   // the retry never started
-        XCTAssertEqual(r.failed(started: false, offline: true, late: false, tried: false, subtitle: true), .card)
-        XCTAssertEqual(r.failed(started: true, offline: false, late: false, tried: false, subtitle: true), .again)
-        XCTAssertEqual(r.failed(started: true, offline: false, late: false, tried: false, subtitle: true), .card)
-        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: false, subtitle: true), .withoutSubtitle)   // its tries are spent
+        XCTAssertEqual(r.failed(started: true, offline: false, late: false, tried: false, converted: false, subtitle: true), .again)
+        XCTAssertEqual(r.failed(started: false, offline: false, late: true, tried: false, converted: false, subtitle: true), .again)   // the retry never started
+        XCTAssertEqual(r.failed(started: false, offline: true, late: false, tried: false, converted: false, subtitle: true), .card)
+        XCTAssertEqual(r.failed(started: true, offline: false, late: false, tried: false, converted: false, subtitle: true), .again)
+        XCTAssertEqual(r.failed(started: true, offline: false, late: false, tried: false, converted: false, subtitle: true), .card)
+        // Its tries are spent. Its picture had shown, so the way it is loaded was fine (`converts`).
+        XCTAssertEqual(r.failed(started: false, offline: false, late: false, tried: false, converted: false, subtitle: true), .withoutSubtitle)
+    }
+
+    /// A video that plays only converted comes back converted after an outage. One that started neither way is asked for as
+    /// it is again from the card.
+    func testStaysConverted() {
+        var r = StreamRetries(), converted = false
+        func fail(started: Bool = false, offline: Bool = false, tried: Bool = true) -> StreamRetries.Answer {
+            let a = r.failed(started: started, offline: offline, late: false, tried: tried, converted: converted, subtitle: false)
+            converted = r.converts(after: a, started: started, now: converted)
+            return a
+        }
+        XCTAssertEqual(fail(tried: false), .second); XCTAssertFalse(converted)
+        XCTAssertEqual(fail(), .converted); XCTAssertTrue(converted)
+        XCTAssertEqual(fail(), .card); XCTAssertFalse(converted)
+        XCTAssertEqual(fail(), .converted)                                             // from the card, and now it plays
+        for _ in 0..<StreamRetries.settled { XCTAssertFalse(r.tick(waiting: false)) }
+        XCTAssertEqual(fail(started: true), .again); XCTAssertTrue(converted)          // the server goes away
+        XCTAssertEqual(fail(offline: true), .card); XCTAssertTrue(converted)
+        XCTAssertEqual([fail(), fail(), fail()], [.again, .again, .card]); XCTAssertTrue(converted)   // back, but not well yet
     }
 
     /// The card's own tries come ever later, and from the start again once the program has played well.
