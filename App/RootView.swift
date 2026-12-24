@@ -29,7 +29,8 @@ struct RootView: View {
             let f = p ? (width: CGFloat(1920), scale: g.size.width / 1920, center: CGPoint(x: g.size.width / 2, y: PortraitWatch.videoTop + g.size.width * 9 / 32))
                       : Self.fit(g.size, g.safeAreaInsets)
             ZStack(alignment: .topLeading) {
-                stage(width: f.width, portrait: p).scaleEffect(f.scale, anchor: .topLeading)
+                stage(width: f.width, portrait: p, window: p ? WindowRectKey.player : Self.windowRect(f.scale, f.center, g.size, g.safeAreaInsets),
+                      phonePoint: !p && UIDevice.current.userInterfaceIdiom == .phone ? 1 / f.scale : 0).scaleEffect(f.scale, anchor: .topLeading)
                     .frame(width: f.width * f.scale, height: 1080 * f.scale, alignment: .topLeading)
                     .position(f.center)
                 if p { PortraitRoot() }
@@ -53,9 +54,7 @@ struct RootView: View {
                 .ignoresSafeArea()
                 #endif
         }
-        .background {   // the margins around the stage: its background, dimmed like the stage while an overlay is up
-            ZStack { background; if model.overlay != nil { model.theme.scrim } }.ignoresSafeArea()
-        }
+        .background(background.ignoresSafeArea())   // the margins around the stage
         .modifier(TextEntry())
         .background(InputWatcher { model.noteInput() })
         .statusBarHidden(!model.portrait)
@@ -86,31 +85,42 @@ struct RootView: View {
         return (size.width / s + 2 * spill, s, CGPoint(x: size.width / 2, y: fullH / 2 - inset.top))
     }
 
+    /// The whole window, margins and all, around a stage of that scale and center: in stage points, with the player's
+    /// 1920×1080 at (0, 0).
+    static func windowRect(_ scale: CGFloat, _ center: CGPoint, _ size: CGSize, _ inset: EdgeInsets) -> CGRect {
+        CGRect(x: 960 - (center.x + inset.leading) / scale, y: 540 - (center.y + inset.top) / scale,
+               width: (size.width + inset.leading + inset.trailing) / scale, height: (size.height + inset.top + inset.bottom) / scale)
+    }
+
     /// The player's surround is black, like the picture's own bars; everything else sits on the theme background.
     private var background: Color { model.screen == .watch ? .black : model.theme.bg }
 
     /// `width` is 1920 except off tvOS on a wide window. The guide, overlays and toast spread across it; every other
     /// screen keeps its 1920-wide layout, centered.
     /// `portrait`: only the player is drawn (the remote capture, with its window-wide drags, and the overlays are App/Portrait's).
-    private func stage(width: CGFloat, portrait: Bool = false) -> some View {
+    private func stage(width: CGFloat, portrait: Bool = false, window: CGRect = WindowRectKey.player, phonePoint: CGFloat = 0) -> some View {
         ZStack {
             if !portrait {
                 RemoteCaptureView(isActive: model.editingField == nil, passBack: Platform.isTV && model.backExitsApp,
                                   focusDescription: model.accessibilityDescription,
                                   onCommand: { model.press($0) }, onDigit: { model.pressDigit($0) }, onPage: { model.page($0, key: $1) },
                                   onScroll: { model.scroll($0) },
-                                  playerSwipes: model.screen == .watch && model.overlay == nil, onEdgeSwipe: { model.edgeSwipe() })
+                                  // Not over a phone's open track list: it shows five rows, and follows the finger to the others.
+                                  playerSwipes: model.screen == .watch && model.overlay == nil && (phonePoint == 0 || model.trackMenu == nil),
+                                  onEdgeSwipe: { model.edgeSwipe() })
             }
             background
             screen(portrait).frame(width: model.screen == .guide ? width : 1920, height: 1080)
             if !portrait {
+                // Under every overlay, to the window's edges: the player's picture is out there too. A tap on it is Back.
+                if model.overlay != nil { model.theme.scrim.backgroundTap { model.press(.back) }.at(window.offsetBy(dx: (width - 1920) / 2, dy: 0)) }
                 overlay
                 ToastView()
                 ChannelEntryView()
             }
         }
         .frame(width: width, height: 1080)
-        .environment(\.stageWidth, width)
+        .environment(\.stageWidth, width).environment(\.windowRect, window).environment(\.phonePoint, phonePoint)
         // A fixed artboard: every frame on it is sized for this type, so larger text ran into its neighbours. The text
         // size setting is App/Portrait's (Android pins the stage's font scale the same way).
         .dynamicTypeSize(.large)
@@ -147,9 +157,19 @@ struct RootView: View {
 
 private struct ThemeKey: EnvironmentKey { static let defaultValue = Theme.late }
 private struct StageWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 1920 }
+private struct WindowRectKey: EnvironmentKey {
+    static let player = CGRect(x: 0, y: 0, width: 1920, height: 1080), defaultValue = player
+}
+private struct PhonePointKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues {
     /// The current profile's theme, so views can write `@Environment(\.theme) var t`.
     var theme: Theme { get { self[ThemeKey.self] } set { self[ThemeKey.self] = newValue } }
     /// The stage's width: 1920, or wider off tvOS when the window is (RootView). The guide and overlays fill it.
     var stageWidth: CGFloat { get { self[StageWidthKey.self] } set { self[StageWidthKey.self] = newValue } }
+    /// The window in the player's points, whose 1920×1080 are at (0, 0): just those on tvOS and held upright, more
+    /// elsewhere (`RootView.windowRect`). The picture and what covers it fill it; text and buttons stay on the stage.
+    var windowRect: CGRect { get { self[WindowRectKey.self] } set { self[WindowRectKey.self] = newValue } }
+    /// A point of the screen in stage points on a phone held sideways, whose stage is drawn at about a third of its size:
+    /// the player's buttons are sized for a finger with it (`max(design, 44 * phonePoint)`). 0 everywhere else.
+    var phonePoint: CGFloat { get { self[PhonePointKey.self] } set { self[PhonePointKey.self] = newValue } }
 }

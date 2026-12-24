@@ -46,12 +46,12 @@ extension View {
         #endif
     }
 
-    /// A tap on empty space (a scrim, the picture). Elements on top keep their own taps.
-    func backgroundTap(_ action: @escaping () -> Void) -> some View {
+    /// A tap on empty space (a scrim, the picture), all of the view's or `shape`'s. Elements on top keep their own taps.
+    func backgroundTap(_ shape: some Shape = Rectangle(), _ action: @escaping () -> Void) -> some View {
         #if os(tvOS)
         return self
         #else
-        return contentShape(Rectangle()).tap(action)
+        return contentShape(shape).tap(action)
         #endif
     }
 

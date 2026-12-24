@@ -65,6 +65,8 @@ final class RemoteCaptureUIView: UIView {
     /// (it allows a tap to move), and a swipe must not also press what it started on, or pause the picture. The
     /// stage's taps ask here (`View.tap`, Touch.swift).
     static var swiping = false
+    /// That drag slid a phone's row of banner buttons along (`Banner.buttons`, WatchScreen), so it is no Left / Right too.
+    static var slid = false
     #if os(tvOS)
     override var canBecomeFocused: Bool { isActive }
     #else
@@ -294,9 +296,9 @@ final class RemoteCaptureUIView: UIView {
     }
 
     /// Lists and the guide follow the finger, one press per 100 pt (about a row); a flick adds the rows it would have
-    /// coasted, and a sideways swipe presses Left / Right once. On the player the whole drag is one remote swipe.
+    /// coasted, and a sideways swipe presses Left / Right once. On the player the whole drag is one remote swipe (`slid` aside).
     @objc private func dragged(_ g: UIPanGestureRecognizer) {
-        if g.state == .began { dragSent = 0 }
+        if g.state == .began { dragSent = 0; Self.slid = false }
         switch g.state {
         case .began, .changed: Self.swiping = true
         default: Task { @MainActor in try? await Task.sleep(for: .milliseconds(100)); Self.swiping = false }   // after SwiftUI's tap for the same lift
@@ -308,7 +310,7 @@ final class RemoteCaptureUIView: UIView {
             if !playerSwipes, abs(dy) > abs(dx) { step(&dragSent, to: Int(-dy / 100)) }
         case .ended:
             if playerSwipes {
-                guard max(abs(dx), abs(dy)) > 60 else { return }
+                guard max(abs(dx), abs(dy)) > 60, !Self.slid || abs(dy) > abs(dx) else { return }
                 onCommand?(abs(dy) > abs(dx) ? (dy < 0 ? .up : .down) : (dx > 0 ? .right : .left))
             } else if dragSent != 0 || abs(dy) > abs(dx) {
                 let coast = Int(-(dy + stage(g.velocity(in: self)).y / 4) / 100)   // where a quarter second more would land

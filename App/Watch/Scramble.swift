@@ -24,6 +24,9 @@ struct ScrambleView: View {
                 VStack(spacing: 0) { picture(size); picture(size) }
                     .offset(y: -roll)
                     .frame(width: size.width, height: size.height, alignment: .top).clipped()
+                    // shortcut: the layer this draws in is 1.8 times the width at the screen's scale, and past 16,384 px it
+                    // stays black: a window over four times as wide as it is high (past 8,192 px in the simulator, so any
+                    // iPhone there). Draw it smaller and scale it up when someone watches 99 in such a window.
                     .distortionEffect(ShaderLibrary.scrambleWarp(.float(Float(t)), .float2(size)), maxSampleOffset: CGSize(width: size.width * 0.4, height: 2))
                     .colorEffect(ShaderLibrary.scrambleColor(.float(Float(t)), .float2(size)))
             }

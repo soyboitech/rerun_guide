@@ -5,11 +5,12 @@ import AVFoundation
 /// before a trailer break ("WE'LL BE RIGHT BACK"). WatchScreen decides when; this is the picture and the sting.
 struct StationIdentCard: View {
     @Environment(\.theme) private var t
+    @Environment(\.windowRect) private var window
     let number: Int, name: String, tag: String, kicker: String, sub: String
 
     var body: some View {
         ZStack {
-            t.bg
+            t.bg.at(window)
             // The onboarding Stage's radial-gradient(1100px 700px …) glow, centered behind the card.
             RadialGradient(colors: [t.glow, .clear], center: .center, startRadius: 0, endRadius: 770)
                 .frame(width: 2200, height: 2200).scaleEffect(x: 1, y: 700 / 1100).position(x: 960, y: 540)
@@ -26,7 +27,7 @@ struct StationIdentCard: View {
             }
             .fixedSize()
         }
-        .frame(width: 1920, height: 1080).clipped()
+        .frame(width: 1920, height: 1080)
     }
 }
 

@@ -160,6 +160,7 @@ extension View {
     func at(_ x: CGFloat, _ y: CGFloat, w: CGFloat, h: CGFloat, alignment: Alignment = .topLeading) -> some View {
         frame(width: w, height: h, alignment: alignment).position(x: x + w / 2, y: y + h / 2)
     }
+    func at(_ r: CGRect) -> some View { at(r.minX, r.minY, w: r.width, h: r.height) }
     /// Letter-spacing in em, like the CSS in the handoff.
     func tracking(em: Double, size: CGFloat) -> some View { tracking(em * size) }
 }

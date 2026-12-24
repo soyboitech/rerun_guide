@@ -569,7 +569,7 @@ extension AppModel {
         return spoken ? "\(m) minute\(m == 1 ? "" : "s") left" : "Sleep in \(m) min"
     }
 
-    /// Banner buttons: [Pause | Play | Try again] (not in a break), [Start over | Back to live], Program info, Audio, Subtitles,
+    /// Banner buttons: [Pause | Play | Try again] (not in a break; no Pause or Play on a phone), [Start over | Back to live], Program info, Audio, Subtitles,
     /// Last channel · N, Sleep · Off. Audio and Subtitles open a list of the program's tracks over the button, the one on checked.
     func watchActions() -> [(label: String, run: @MainActor () -> Void)] {
         guard let info = watchInfo() else { return [] }
@@ -584,6 +584,7 @@ extension AppModel {
         }
         if let last = lastChannel { a.append(("Last channel · \(last.number)", { [weak self] in self?.goLast() })) }
         a.append(("Sleep · " + Self.sleepLabel(sleep?.minutes), { [weak self] in self?.cycleSleep() }))
+        if UIDevice.current.userInterfaceIdiom == .phone, ["Pause", "Play"].contains(a[0].label) { a.removeFirst() }   // the picture's own is up with these (`PictureControls`)
         return a
     }
 

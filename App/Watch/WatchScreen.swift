@@ -11,6 +11,8 @@ import RerunGuideCore
 struct WatchScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var t
+    @Environment(\.windowRect) private var window
+    @Environment(\.phonePoint) private var pt
     @State private var loaded: Loaded?
     /// The station card on screen (tune-in / break), cleared 1.5 s after it was set.
     @State private var ident: Ident?
@@ -40,7 +42,7 @@ struct WatchScreen: View {
                     stage(info, current: current, now: now)
                 }
             }
-            .backgroundTap { model.watchTap() }
+            .backgroundTap(Path(window)) { model.watchTap() }
             .task(id: key) { await load(key) }
             .task(id: ident) {
                 guard ident != nil, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
@@ -136,7 +138,8 @@ struct WatchScreen: View {
         let tr = current?.trailer ?? (info.isBreak && trailerOn ? model.breakTrailerCandidate(ch, slot: info.slot) : nil)
         let fx: CGFloat = tv ? 240 : 0, fw: CGFloat = tv ? 1440 : 1920
 
-        if !ch.isScrambled { Picture(hue: ch.hue, art: model.server?.backdropURL(for: tr ?? item)).at(fx, 0, w: fw, h: 1080) }
+        // An episode's art in the TV's old 4:3 on the Apple TV and held upright only: elsewhere all art fills the window.
+        if !ch.isScrambled { Picture(hue: ch.hue, art: model.server?.backdropURL(for: tr ?? item)).at(Platform.isTV || model.portrait ? CGRect(x: fx, y: 0, width: fw, height: 1080) : window) }
         // Held while a plain-http link is dropped (its return's pick pending): the old item would play on behind the clock.
         // Channel 99 keeps it, empty and silent under the scramble: the TV stays in the last program's mode (Match frame rate).
         // Held for a call or another app's music: not paused as far as the player goes. `sync` keeps asking it to play
@@ -145,6 +148,7 @@ struct WatchScreen: View {
                    paused: ((model.playback?.paused ?? false) && model.playback?.held != true) || (model.server == nil && !model.pip),
                    held: model.playback?.held == true,
                    lifted: (model.playback?.paused == true || model.bannerVisible) && !model.portrait && !model.pip,   // clear of the pause bar and the banner
+                   liftedTo: (749 - buttonRow(pt) - window.minY) / window.height,
                    match: model.settings.matchContent, seek: model.seek, tune: model.tunes,
                    nowPlaying: ch.isScrambled ? nil : NowPlayingInfo(title: item.displayTitle, channel: "Channel \(ch.number) · \(ch.name)",
                                                                      art: model.server?.artworkURL(path: item.artworkPath), live: info.live || info.isBreak,
@@ -203,17 +207,17 @@ struct WatchScreen: View {
         } onLanded: {
             if loaded?.key == loadKey(model.watchInfo()) { model.seekLanded(behind: $0) }   // not onto a program tuned to since
         } onRemote: { model.remote($0) }
-        .at(0, 0, w: 1920, h: 1080)
+        .at(window)
         // Its view takes no taps (WatchScreen's do), and so tvOS no longer counts it as covering RemoteCaptureView: a
         // keyboard that closed over a tune (Options › Go to channel) could hand the focus back to nothing, the remote dead.
         .allowsHitTesting(false)
         if ch.isScrambled {
-            ScrambleView(seed: Int(info.slot.start.timeIntervalSince1970 / 60), audio: true).at(0, 0, w: 1920, h: 1080)
+            ScrambleView(seed: Int(info.slot.start.timeIntervalSince1970 / 60), audio: true).at(window)
         } else {
             // Paused a while with no press: the program's art (a show's own for an episode) over the paused picture.
             let art = model.pauseArtShown(at: now)
             ZStack { if art { Picture(hue: ch.hue, art: model.server?.backdropURL(for: item)).transition(.opacity) } }
-                .at(0, 0, w: 1920, h: 1080).animation(.easeInOut(duration: 0.8), value: art)
+                .at(window).animation(.easeInOut(duration: 0.8), value: art)
         }
         // On the picture only, under the Late Show banner (Midnight Movie's draws its own boxes) and the pause bar: the
         // cards and chips drawn next keep their own colors.
@@ -260,8 +264,8 @@ struct WatchScreen: View {
                     .padding(.top, 24)
                 }
             }
-            .scaleEffect(model.portrait ? 1.6 : 1)
-            .foregroundStyle(t.ink).frame(maxWidth: .infinity, maxHeight: .infinity).background(t.bg)
+            .scaleEffect(model.portrait ? 1.6 : 1).offset(y: 52 - buttonRow(pt))   // up with the pause bar and the banner
+            .foregroundStyle(t.ink).frame(maxWidth: .infinity, maxHeight: .infinity).background { t.bg.at(window) }
         }
         if let card = model.standBy, !info.isBreak { standByCard(card, info, now: now) }
         // Portrait: Now playing's status chip says Ad and its first button skips (App/Portrait/PortraitWatch).
@@ -326,7 +330,7 @@ struct WatchScreen: View {
                              sub: ident.title == nil ? ident.sub : [ch.name, ch.tag].filter { !$0.isEmpty }.joined(separator: " · "))
                 .transition(.asymmetric(insertion: UIAccessibility.isReduceMotionEnabled ? .opacity : .opacity.combined(with: .scale(scale: 0.96)), removal: .opacity))
         }
-        if model.flips > 0 { StaticFlash().id(model.flips) }
+        if model.flips > 0 { StaticFlash().at(window).id(model.flips) }
     }
 
     /// The stand-by card, the station card's sibling, for a program with no picture (`AppModel.standBy`): what is wrong in
@@ -342,7 +346,6 @@ struct WatchScreen: View {
                     // A program behind the clock waits: nothing follows it by the clock.
                     if info.live, let next = info.next, next.start > now {
                         Text("Next: \(next.item.displayTitle) at \(Clock.time(next.start))").foregroundStyle(t.mute).multilineTextAlignment(.center)
-                            .opacity(model.bannerVisible ? 0 : 1)   // the banner says it too, and on a phone it reaches this line
                     }
                 }
             }
@@ -352,14 +355,14 @@ struct WatchScreen: View {
                     .opacity(model.bannerVisible ? 0 : 1)   // it would touch the banner, whose first button does this
             }
         }
-        .scaleEffect(model.portrait ? 1.6 : 1)
+        .scaleEffect(model.portrait ? 1.6 : 1).offset(y: 52 - buttonRow(pt))   // as the station card
         .foregroundStyle(t.ink).frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {   // where the banner and the pause bar go
             if let why = card.detail, !model.portrait, !model.bannerVisible, model.playback?.paused != true {
                 Text(why).font(t.body(22)).foregroundStyle(t.dim).lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: 1400).padding(.bottom, 60)
             }
         }
-        .background(t.bg)
+        .background { t.bg.at(window) }
     }
 
     /// The house spot is an ad (App Store 2.5.18): an "Ad" label top left (below a Paused chip), and a Skip chip bottom
@@ -382,7 +385,7 @@ struct WatchScreen: View {
             .padding(.vertical, 18).padding(.horizontal, 28).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: t.radius))
             .onTouch { model.skipSpot() }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            .padding(.trailing, 72).padding(.bottom, model.bannerVisible || paused ? 300 : 64)
+            .padding(.trailing, 72).padding(.bottom, model.bannerVisible || paused ? 248 + buttonRow(pt) : 64)
     }
 
     private func showIdent(_ kicker: String, sub: String, title: String? = nil, _ sting: StationSting.Kind) {
@@ -608,9 +611,9 @@ private struct PlayerView: UIViewRepresentable {
     let paused: Bool
     /// The system took the sound and the model holds the program for it (`AppModel.audioInterrupted`).
     let held: Bool
-    /// Paused or with the banner up, on the stage: the subtitles rise clear of the pause bar and the banner (see
-    /// `PlayerUIView.lift`).
-    let lifted: Bool
+    /// Paused or with the banner up, on the stage: the subtitles rise clear of the pause bar and the banner, two lines of
+    /// them ending `liftedTo` of the way down the window (see `PlayerUIView.lift`).
+    let lifted: Bool, liftedTo: CGFloat
     /// Settings › Match frame rate and HDR (Apple TV).
     let match: Bool
     /// The model's skips (`AppModel.seek`).
@@ -643,7 +646,7 @@ private struct PlayerView: UIViewRepresentable {
     /// A command from Control Center, the lock screen, headphones, a TV's own remote or the Mac's media keys (`NowPlaying`).
     var onRemote: (MediaCommand) -> Void = { _ in }
     func makeUIView(context: Context) -> PlayerUIView { PlayerUIView() }
-    func updateUIView(_ v: PlayerUIView, context: Context) { v.onFail = onFail; v.onEnd = onEnd; v.onStatus = onStatus; v.onPiP = onPiP; v.onFocusLoss = onFocusLoss; v.onInterruption = onInterruption; v.onSeek = onSeek; v.onLanded = onLanded; v.match = match; v.onRemote = onRemote; v.sync(loaded, paused: paused, held: held, seek: seek, tune: tune); v.lift(lifted); v.showNowPlaying(nowPlaying) }
+    func updateUIView(_ v: PlayerUIView, context: Context) { v.onFail = onFail; v.onEnd = onEnd; v.onStatus = onStatus; v.onPiP = onPiP; v.onFocusLoss = onFocusLoss; v.onInterruption = onInterruption; v.onSeek = onSeek; v.onLanded = onLanded; v.match = match; v.onRemote = onRemote; v.sync(loaded, paused: paused, held: held, seek: seek, tune: tune); v.lift(to: lifted ? liftedTo : nil); v.showNowPlaying(nowPlaying) }
     static func dismantleUIView(_ v: PlayerUIView, coordinator: ()) { v.stop() }
 }
 
@@ -1068,22 +1071,29 @@ private final class PlayerUIView: UIView {
         if !l.startsAtOffset, offset > 0 { player.seek(to: CMTime(seconds: offset, preferredTimescale: 600)) }   // `offset`: asked for again after a skip, it has moved since `sync`
     }
 
-    /// Paused or with the banner up: the cues start 52% down the picture, clear of the pause bar and the banner and of the
-    /// dark part of `BottomScrim` under them (a second line ends where it is about 20% black), as the web's and Android's rise. Set on whatever item is current, every update, so a new item gets it too. A cue already
-    /// on screen keeps its place until it's drawn again, so while paused the frame is drawn again where it is, up or down
-    /// (playing, the next cue goes up or comes back down).
-    func lift(_ on: Bool) {
-        guard let player, let item = player.currentItem, (item.textStyleRules?.isEmpty == false) != on else { return }
-        item.textStyleRules = on ? Self.lifted : nil
+    /// Paused or with the banner up: the cues rise clear of the pause bar and the banner and of the dark part of
+    /// `BottomScrim` under them, as the web's and Android's do. Two lines end `end` of the way down this view, where it is
+    /// about 20% black, and a third still ends above the banner. AVPlayer takes the text's top, in percent of the picture
+    /// from the picture's own top, and draws a line a sixteenth of the picture's shorter side high: so the taller the
+    /// picture, the higher up. 52 at most, what any picture gets on a TV. Set on whatever item is current, every update,
+    /// so a new item gets it too, and a turned device or another window size its own. A cue already on screen keeps its
+    /// place until it's drawn again, so while paused the frame is drawn again where it is, up or down (playing, the next
+    /// cue goes up or comes back down).
+    func lift(to end: CGFloat?) {
+        guard let player, let item = player.currentItem else { return }
+        let v = playerLayer.videoRect, r = v.isEmpty ? bounds : v   // no picture yet: as if it filled the view
+        let top = end.map { r.isEmpty ? 52 : Int(min(52, 100 * ($0 * bounds.height - r.minY - min(r.width, r.height) / 8) / r.height)) }
+        guard item.textStyleRules?.first?.textMarkupAttributes[Self.cueTop] as? Int != top else { return }
+        item.textStyleRules = top.flatMap { AVTextStyleRule(textMarkupAttributes: [Self.cueTop: $0]) }.map { [$0] }
         // A tick past where it is (a seek to that very time is skipped); only once the picture is up, so a load's own seek
         // to its offset is never undone. Nor a skip's on its way: that one draws the frame anew where it lands.
         // On the way up, not playing rather than paused: a held player is asked to play and waits, and its cue has to
         // move as well. On the way down only a paused one: a seek into a player that is just starting would hold it up.
-        if started, seeking == nil, on ? player.timeControlStatus != .playing : player.timeControlStatus == .paused {
+        if started, seeking == nil, top != nil ? player.timeControlStatus != .playing : player.timeControlStatus == .paused {
             player.seek(to: item.currentTime() + CMTime(value: 1, timescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
-    private static let lifted = [AVTextStyleRule(textMarkupAttributes: [kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String: 52])].compactMap { $0 }
+    private static let cueTop = kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String
 
     /// The servers carry a chosen subtitle as an HLS text rendition (Emby marks none DEFAULT, so AVPlayer shows nothing
     /// unless told): pick it by its name (the server's DisplayTitle), else by its language (as forced as the pick first),
@@ -1158,6 +1168,7 @@ private struct Picture: View {
                                    .init(color: .channel(hue: hue, lightness: 0.1, chroma: 0.02), location: 1)],
                            center: UnitPoint(x: 0.3, y: 0.25), startRadius: 0, endRadius: 1700)
             AsyncImage(url: art) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)   // cropped around its middle
             RadialGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black.opacity(0.5), location: 1)],
                            center: .center, startRadius: 0, endRadius: 1100)
         }
@@ -1198,6 +1209,7 @@ struct StaticFlash: View {
 private struct RewindEffect: View {
     let rewind: AppModel.Rewind
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.windowRect) private var window
 
     var body: some View {
         TimelineView(.animation) { ctx in
@@ -1213,7 +1225,7 @@ private struct RewindEffect: View {
                             g.fill(Path(CGRect(x: .random(in: -60...0), y: y, width: size.width + 60, height: 90)), with: shade)
                         }
                     }
-                    .opacity(0.85)
+                    .opacity(0.85).at(window)
                 }
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 16) { Image(systemName: "backward.fill"); Text("REW") }
@@ -1292,9 +1304,19 @@ private struct RewindEffect: View {
     }
 }
 
+/// The height of the banner's row of buttons: the design's 52, or on a phone held sideways a finger's 44 points.
+private func buttonRow(_ phonePoint: CGFloat) -> CGFloat { max(52, 44 * phonePoint) }
+
+/// On a phone, the button whose track list is open: `Banner.buttons` puts the list over it.
+private struct ListAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
 private struct Banner: View {
     let d: BannerData
     @Environment(\.theme) private var t
+    @Environment(\.phonePoint) private var pt
     @Environment(AppModel.self) private var model
 
     /// " · Press ⓢ for options" while OK would bring up the buttons (`BannerData.options`); the remote glyph is tvOS only.
@@ -1304,12 +1326,48 @@ private struct Banner: View {
                              : Text(" · \(Platform.verb) for options")
     }
 
-    /// The remote's way to run a banner button: focus it, then Select (not the number box's OK).
-    private func run(_ i: Int) { model.closeEntry(); model.bannerFocus = i; model.barFocused = false; model.press(.select) }
+    /// The remote's way to run a banner button: focus it, then Select (not the number box's OK). An open track list only
+    /// goes away, as with a tap beside it: Select would pick the row a finger had scrolled to.
+    private func run(_ i: Int) {
+        model.closeEntry()
+        if model.trackMenu != nil { model.trackMenu = nil; model.bannerLater(); return }
+        model.bannerFocus = i; model.barFocused = false; model.press(.select)
+    }
 
-    /// The open track list over button `i` (TrackList lifts itself above the button).
-    @ViewBuilder private func trackList(over i: Int) -> some View {
-        if let m = d.menu, m.anchor == i { TrackList(menu: m) }
+    /// The row of buttons, with the open track list over its button. On a phone it is as tall as a finger, so it seldom
+    /// fits: it slides sideways then, and keeps the focused button in view. The list is the row's there, not its button's:
+    /// what slides is cut off at the row's edges, and a list near the right one stays inside it.
+    private func buttons<B: View>(spacing: CGFloat, @ViewBuilder _ button: @escaping (Int, String) -> B) -> some View {
+        let row = HStack(spacing: spacing) {
+            ForEach(Array(d.actions.enumerated()), id: \.offset) { i, label in
+                let open = d.menu?.anchor == i
+                button(i, label)
+                    .overlay(alignment: .topLeading) { if open, pt == 0, let m = d.menu { TrackList(menu: m) } }
+                    .anchorPreference(key: ListAnchor.self, value: .bounds) { open && pt > 0 ? $0 : nil }
+            }
+        }
+        return Group {
+            if pt > 0 {
+                ScrollViewReader { scroll in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        // A finger sliding the row holds the banner up, as a press does, and is no swipe for the player.
+                        row.onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { _ in
+                            RemoteCaptureUIView.slid = true; model.bannerLater()
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .onChange(of: d.actions + ["\(d.focus)"], initial: true) { withAnimation(.easeOut(duration: 0.15)) { scroll.scrollTo(d.focus) } }
+                }
+            } else { row }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlayPreferenceValue(ListAnchor.self) { button in
+            GeometryReader { g in
+                if let button, let m = d.menu {
+                    TrackList(menu: m).offset(x: max(0, min(g[button].minX, g.size.width - TrackList.width(pt))), y: g[button].minY)
+                }
+            }
+        }
     }
     var body: some View {
         Group { if t.id == .midnight { midnight } else { late } }
@@ -1357,13 +1415,12 @@ private struct Banner: View {
             .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
             HStack(spacing: 14) {
                 if d.focus >= 0 {
-                    ForEach(Array(d.actions.enumerated()), id: \.offset) { i, label in
+                    buttons(spacing: max(14, 8 * pt)) { i, label in
                         let f = i == d.focus && !d.bar
-                        Text(label).font(t.body(24, weight: .semibold)).foregroundStyle(f ? t.focusInk : t.ink)
-                            .padding(.vertical, 10).padding(.horizontal, 24).background(f ? t.focusBg : t.panel2, in: Capsule())
+                        Text(label).font(t.body(max(24, 16 * pt), weight: .semibold)).foregroundStyle(f ? t.focusInk : t.ink)
+                            .padding(.vertical, 10).padding(.horizontal, max(24, 16 * pt)).frame(minHeight: pt > 0 ? 44 * pt : nil).background(f ? t.focusBg : t.panel2, in: Capsule())
                             .onTouch { run(i) }
-                            .scaleEffect(f ? 1.05 : 1).animation(.easeOut(duration: 0.15), value: f)
-                            .overlay(alignment: .topLeading) { trackList(over: i) }
+                            .scaleEffect(f && pt == 0 ? 1.05 : 1).animation(.easeOut(duration: 0.15), value: f)   // a phone's row would cut it off
                     }
                 } else {
                     // The first of `StripTry.all` that fits (ViewThatFits measures ideal widths, and a cut title's is
@@ -1391,7 +1448,7 @@ private struct Banner: View {
                 }
             }
             // Full width for both of SwiftUI's layout passes (the second got only the width the first reported, and cut titles).
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.top, 18)
+            .frame(maxWidth: .infinity, minHeight: buttonRow(pt), alignment: .leading).padding(.top, 18)
         }
         .padding(.horizontal, 8).padding(.bottom, 4)   // 80 from the sides and 60 from the bottom (the pause bar's rows sit on the title and progress rows)
         .background { Color.clear.contentShape(Rectangle()) }   // a tap between the rows is still the banner's (`plainTap`)
@@ -1430,16 +1487,12 @@ private struct Banner: View {
                 HStack(spacing: 20) {
                     if d.focus >= 0 {
                         // The chips take the whole row: five of them at this size leave no room for the Next line.
-                        HStack(spacing: 8) {
-                            ForEach(Array(d.actions.enumerated()), id: \.offset) { i, label in
-                                let f = i == d.focus && !d.bar
-                                Text(label.uppercased()).font(t.heading(22)).tracking(em: 0.04, size: 22).foregroundStyle(f ? t.focusInk : t.ink).lineLimit(1)
-                                    .padding(.vertical, 6).padding(.horizontal, 14).background(f ? t.focusBg : t.panel2)
-                                    .onTouch { run(i) }
-                                    .overlay(alignment: .topLeading) { trackList(over: i) }
-                            }
+                        buttons(spacing: max(8, 8 * pt)) { i, label in
+                            let f = i == d.focus && !d.bar, size = max(22, 17 * pt)
+                            Text(label.uppercased()).font(t.heading(size)).tracking(em: 0.04, size: size).foregroundStyle(f ? t.focusInk : t.ink).lineLimit(1)
+                                .padding(.vertical, 6).padding(.horizontal, max(14, 14 * pt)).frame(minHeight: pt > 0 ? 44 * pt : nil).background(f ? t.focusBg : t.panel2)
+                                .onTouch { run(i) }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     } else if d.tonight.isEmpty {
                         // The prototype's Next line; the "Tonight on" strip says the same and more, so it takes the row when it has entries.
                         (Text("Next\(d.nextTime.isEmpty ? "" : " " + d.nextTime): ".uppercased()) + Text(d.nextTitle.uppercased()).foregroundStyle(t.ink))
@@ -1467,7 +1520,7 @@ private struct Banner: View {
                         .frame(maxWidth: .infinity, alignment: .leading)   // full width for both layout passes, as in Late Show
                     }
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: max(44, 44 * pt))
             }
             .padding(.vertical, 16).padding(.horizontal, 28)
             .bevelled(t.bg, light: t.bevelLight, dark: t.bevelDark)
@@ -1490,36 +1543,39 @@ private struct StripTry: Hashable {
     }
 }
 
-/// The banner's Audio or Subtitles list: a check by the choice that's on, the remote's focus, seven rows at most (the list
-/// slides to keep the focus on the middle row, with a scroll bar when rows are out of view). It sits with its bottom 16
-/// above its button's top. A tap plays a row, as the remote's Select does.
+/// The banner's Audio or Subtitles list: a check by the choice that's on, the remote's focus, seven rows at most, or five
+/// of a finger's height on a phone (the list slides to keep the focus on the middle row, with a scroll bar when rows are
+/// out of view). It sits with its bottom 16 above its button's top. A tap plays a row, as the remote's Select does.
 private struct TrackList: View {
     let menu: BannerData.Menu
     @Environment(\.theme) private var t
+    @Environment(\.phonePoint) private var pt
     @Environment(AppModel.self) private var model
-    /// An odd count, so the middle row is whole and so are the rows around it.
-    private static let rowH: CGFloat = 64, shown = 7, width: CGFloat = 560
+    /// With the 10 around the rows.
+    static func width(_ phonePoint: CGFloat) -> CGFloat { max(560, 300 * phonePoint) + 20 }
 
     var body: some View {
-        let n = menu.rows.count, h = CGFloat(min(n, Self.shown)) * Self.rowH, travel = CGFloat(n) * Self.rowH - h
-        let ty = max(0, min(travel, CGFloat(menu.focus) * Self.rowH - (h - Self.rowH) / 2))
-        let thumb = h * h / (CGFloat(n) * Self.rowH)
+        // An odd count, so the middle row is whole and so are the rows around it.
+        let rowH = max(64, 44 * pt), shown = pt > 0 ? 5 : 7, width = Self.width(pt) - 20
+        let n = menu.rows.count, h = CGFloat(min(n, shown)) * rowH, travel = CGFloat(n) * rowH - h
+        let ty = max(0, min(travel, CGFloat(menu.focus) * rowH - (h - rowH) / 2))
+        let thumb = h * h / (CGFloat(n) * rowH)
         VStack(spacing: 0) {
             ForEach(Array(menu.rows.enumerated()), id: \.offset) { i, label in
                 let f = i == menu.focus
                 HStack(spacing: 14) {
-                    Image(systemName: "checkmark").font(.system(size: 22, weight: .bold)).opacity(i == menu.on ? 1 : 0)
-                    Text(label).font(t.body(28, weight: .semibold)).lineLimit(1)
+                    Image(systemName: "checkmark").font(.system(size: max(22, 13 * pt), weight: .bold)).opacity(i == menu.on ? 1 : 0)
+                    Text(label).font(t.body(max(28, 16 * pt), weight: .semibold)).lineLimit(1)
                 }
                 .foregroundStyle(f ? t.focusInk : t.ink)
-                .padding(.horizontal, 22).frame(maxWidth: .infinity, minHeight: Self.rowH, maxHeight: Self.rowH, alignment: .leading)
+                .padding(.horizontal, 22).frame(maxWidth: .infinity, minHeight: rowH, maxHeight: rowH, alignment: .leading)
                 .background(f ? t.focusBg : .clear, in: RoundedRectangle(cornerRadius: t.radius == 0 ? 0 : 14))
                 .onTouch { model.trackMenu?.focus = i; model.press(.select) }
             }
         }
-        .frame(width: Self.width, height: CGFloat(n) * Self.rowH, alignment: .top)
+        .frame(width: width, height: CGFloat(n) * rowH, alignment: .top)
         .offset(y: -ty)
-        .frame(width: Self.width, height: h, alignment: .top).clipped().contentShape(Rectangle())   // rows out of view take no taps
+        .frame(width: width, height: h, alignment: .top).clipped().contentShape(Rectangle())   // rows out of view take no taps
         .padding(10)
         .overlay(alignment: .topTrailing) {   // the scroll bar, in the right padding
             if travel > 0 {
@@ -1529,27 +1585,32 @@ private struct TrackList: View {
         .animation(.easeInOut(duration: 0.22), value: ty)
         .background(t.panel, in: RoundedRectangle(cornerRadius: t.radius == 0 ? 0 : 24))
         .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
-        .offset(y: -(h + 20 + 16))   // the button's overlay puts this top on its top: lift it clear, with a 16 gap
+        .offset(y: -(h + 20 + 16))   // `Banner.buttons` puts this top on the button's top: lift it clear, with a 16 gap
     }
 }
 
-/// The fade up from the bottom of the picture under the Late Show banner and the pause bar: one view for both, so the
-/// banner going away over a pause doesn't darken it twice.
+/// The fade up from the bottom of the window under the Late Show banner and the pause bar: one view for both, so the
+/// banner going away over a pause doesn't darken it twice. 460 of the stage, more with a phone's taller buttons; what the
+/// window has below the stage is as dark as its end.
 private struct BottomScrim: View {
+    @Environment(\.windowRect) private var window
+    @Environment(\.phonePoint) private var pt
     var body: some View {
+        let top = 672 - buttonRow(pt), h = window.maxY - top
         LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.4),
-                               .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
-            .frame(height: 460).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                               .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 460 / h))
+            .at(window.minX, top, w: window.width, h: h)
             .allowsHitTesting(false)
     }
 }
 
 /// Paused with the banner down: the program and the banner's progress bar, over `BottomScrim`. Its two rows are where
-/// the Late Show banner's title and progress rows are (60 from the bottom, plus the strip's 52 and the 18 above it), so
+/// the Late Show banner's title and progress rows are (60 from the bottom, plus the strip's row and the 18 above it), so
 /// the banner going away leaves the title in place; the bar runs on where the banner's status was.
 private struct PauseBar: View {
     let info: WatchInfo, now: Date
     @Environment(\.theme) private var t
+    @Environment(\.phonePoint) private var pt
     @Environment(AppModel.self) private var model
     var body: some View {
         let b = info.bar(at: now), item = info.slot.item, mm = t.id == .midnight
@@ -1567,7 +1628,7 @@ private struct PauseBar: View {
             .font(t.body(24, weight: .semibold))
         }
         .foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 8, y: 2)
-        .padding(.horizontal, 80).padding(.top, 160).padding(.bottom, 60 + 52 + 18)
+        .padding(.horizontal, 80).padding(.top, 160).padding(.bottom, 60 + buttonRow(pt) + 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         // A tap on the bar is not a tap on the picture (Play): it brings the banner's buttons and Back, the pause
         // held. In a paused break and on the stand-by card the bar takes no taps: the card's pills and the spot's Skip

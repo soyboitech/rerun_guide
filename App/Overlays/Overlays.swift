@@ -10,7 +10,6 @@ struct OptionsOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            t.scrim.backgroundTap { model.press(.back) }
             VStack(alignment: .leading, spacing: 6) {   // 6, with rows of 68: ten rows fit above the footer
                 HStack(spacing: 14) {
                     Circle().fill(t.accent).frame(width: 14, height: 14)
@@ -143,7 +142,6 @@ struct InfoOverlay: View {
 
     var body: some View {
         ZStack {
-            t.scrim.backgroundTap { model.press(.back) }
             if let p = model.program(key) {
                 TimelineView(.periodic(from: .timelineOrigin, by: 10)) { ctx in sheet(p.channel, p.slot, now: ctx.date) }
                     .modifier(Enter(dy: 14))
@@ -210,7 +208,6 @@ struct NewChannelOverlay: View {
         // ponytail: 2-row window around the focus (4 rows of 240 don't fit the stage); upgrade: animated row scroll.
         let first = max(0, min(model.focusIndex / 3 - 1, rows - 2)) * 3
         ZStack {
-            t.scrim.backgroundTap { model.press(.back) }
             VStack(alignment: .leading, spacing: 18) {
                 Text("NEW CHANNEL").font(t.body(26, weight: .bold)).tracking(em: 0.14, size: 26).foregroundStyle(t.accent)
                 Text(t.heading(title)).font(t.heading(76)).tracking(em: t.headingTracking, size: 76).foregroundStyle(t.ink)
@@ -275,7 +272,6 @@ struct MakeChannelOverlay: View {
 
     var body: some View {
         ZStack {
-            t.scrim.backgroundTap { model.press(.back) }
             if let e = model.searchSelection {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(([e.isShow ? "Show" : "Movie"] + [e.year.map(String.init)].compactMap { $0 }).joined(separator: " · ").uppercased())
