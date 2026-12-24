@@ -103,13 +103,13 @@ class ListChannelTests {
 
     /** Plex: the video playlists and a library's collections, and what one holds, page after page from where the last one
      *  ended (a page may come back short before the end): with `totalSize` until it is reached, without it until a page
-     *  comes back empty. A show is a show; a season is left out. */
+     *  comes back empty. A show is a show; a season is left out. An older server's sizes are text. */
     @Test fun testPlex() {
         fun films(r: IntRange) = r.joinToString(",") { """{"ratingKey":"f$it","type":"movie","title":"F$it","year":1990,"duration":6000000}""" }
         routes += mapOf(
             "/playlists" to """{"MediaContainer":{"size":1,"Metadata":[{"ratingKey":"7","title":"Bond","type":"playlist","leafCount":501}]}}""",
             "/playlists#1" to """{"MediaContainer":{"size":0}}""",
-            "/library/sections/1/collections" to """{"MediaContainer":{"size":2,"totalSize":2,"Metadata":[{"ratingKey":"9","title":"Pixar","childCount":12},
+            "/library/sections/1/collections" to """{"MediaContainer":{"size":2,"totalSize":2,"Metadata":[{"ratingKey":"9","title":"Pixar","childCount":"12"},
                 {"ratingKey":"10","title":"Empty","childCount":0}]}}""",
             "/playlists/7/items#0" to """{"MediaContainer":{"size":500,"totalSize":801,"Metadata":[${films(0 until 500)}]}}""",
             "/playlists/7/items#500" to """{"MediaContainer":{"size":200,"totalSize":801,"Metadata":[${films(500 until 700)}]}}""",
