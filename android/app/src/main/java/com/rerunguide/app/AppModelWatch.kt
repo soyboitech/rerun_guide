@@ -294,7 +294,7 @@ fun AppModel.returnedToForeground() {
 /** The bundled spots (res/raw), in the order they take turns, as URI strings ExoPlayer's MediaItem.fromUri takes. Each is
  *  30 s, 1080p H.264 + AAC. */
 val AppModel.Companion.spotURLs: List<String>
-    get() = listOf(R.raw.beacon_they_live, R.raw.beacon_rental, R.raw.beacon_trail, R.raw.beacon_cafe).map { "android.resource://${BuildConfig.APPLICATION_ID}/$it" }
+    get() = listOf(R.raw.beacon_they_live, R.raw.beacon_rental, R.raw.beacon_trail, R.raw.beacon_cafe, R.raw.beacon_followed_home, R.raw.beacon_protest).map { "android.resource://${BuildConfig.APPLICATION_ID}/$it" }
 val AppModel.Companion.spotLength: Double get() = 30.0
 
 /** The spot this break opens with, or null. One trailer break in 15 with room for a whole spot (counted once per
