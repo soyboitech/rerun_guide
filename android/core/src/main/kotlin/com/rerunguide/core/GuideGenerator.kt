@@ -14,23 +14,23 @@ object ChannelBuilder {
     /**
      * The automatic channel lineup. Up front, when the library has enough for them: New Releases (films from this year and last),
      * New This Season (TV from this year and last), Just Added (anything added in the last 60 days), Unwatched (films the
-     * signed-in user hasn't seen), then the classic channels (TV and films from before 1970). After that every genre, theme,
-     * marathon, director, actor and year channel, scattered with a fixed seed so the lineup feels like cable, not an
-     * alphabetical list, yet is identical on every device.
+     * signed-in user hasn't seen), the holiday's films, then the classic channels (TV and films from before 1970). After that
+     * every genre, theme, marathon, director, actor and year channel, scattered (`place`) so the lineup feels like cable, not
+     * an alphabetical list, yet is identical on every device.
      * Genre channels get retro names ("Studio Audience", "Gumshoe", "Toon Block"); unknown genres keep their own name.
      * No channel mixes films and TV: a genre gets a films channel with ≥ `minItems` films and a TV channel with
      * ≥ `minItems` episodes, and director, actor and year channels are films. Only the biggest groups make the lineup
      * (`maxSeries` marathons, `maxPeople` directors and actors, 3 years), by the titles that were there when the day began:
      * one added today takes no other channel off the dial before tomorrow. A channel whose episodes are all one show's
-     * plays In order, like a marathon (`isOneShow`). `lists` (`automaticLists`) end it, a channel each, In order as the
-     * list is.
+     * plays In order, like a marathon (`isOneShow`). The viewer's favorites and `lists` (`automaticLists`, a channel each,
+     * In order as the list is) end it.
      */
     fun automaticChannels(from: List<MediaItem>, minItems: Int = 4, maxSeries: Int = 24, maxPeople: Int = 12,
                           now: Instant = Instant.now(), lists: List<RuleChip> = emptyList()): List<ChannelDefinition> {
         val library = from
         val today = GuideGenerator.startOfDay(now, ZoneId.systemDefault()).toInstant()   // the same lineup all day
         fun def(id: String, name: String, tag: String, rule: List<RuleChip>, order: PlayOrder = PlayOrder.shuffle) =
-            ChannelDefinition(id = id, number = 0, name = name, tag = tag, rule = rule, order = order)
+            ChannelDefinition(id = id, number = place(id), name = name, tag = tag, rule = rule, order = order)
         fun span(items: List<MediaItem>): List<RuleChip> {
             val years = items.mapNotNull { it.year }
             return if (years.isEmpty()) emptyList() else listOf(RuleChip.years(years.min() / 10 * 10, years.max()))
@@ -121,11 +121,8 @@ object ChannelBuilder {
         val years = biggest(byYear, 3, naturalOrder())
             .map { def("year:$it", "Class of ’" + String.format(Locale.ROOT, "%02d", it % 100), "Films from $it", listOf(RuleChip.year(it), RuleChip.movies)) }
 
-        // Scatter the rest with a fixed seed: same channels → same order on every device and launch.
-        val rng = SeededGenerator(seed = "retro-binge-dial")
-        val rest = (genres + themes + series + directors + actors + years).sortedWith { a, b -> swiftCompare(a.id, b.id) }.shuffled(using = rng)
-        val all = (lead + rest).toMutableList()
-        // Last, so they renumber nothing: the viewer's favorites (`MediaItem.favorite`), films and TV.
+        val all = (lead + genres + themes + series + directors + actors + years).toMutableList()
+        // The viewer's favorites (`MediaItem.favorite`), films and TV.
         for ((id, name, tag, rule) in listOf(
             Lead("favorites:movies", "Viewer’s Choice", "Your favorite films", listOf(RuleChip.favorite, RuleChip.movies), PlayOrder.shuffle),
             Lead("favorites:tv", "Viewer’s Choice TV", "Your favorite shows", listOf(RuleChip.favorite, RuleChip.tv), PlayOrder.shuffle),
@@ -138,22 +135,26 @@ object ChannelBuilder {
             is RuleChip.collection -> all.add(def("collection:${chip.id}", chip.title, "Collection", listOf(chip), order = PlayOrder.inOrder))
             else -> {}
         }
-        var n = 0
-        for (i in all.indices) {
-            n = if (i == 0) 2 else n + 1 + (StableHash.fnv1a(all[i].id) % 3u).toInt()
-            if (n == Channel.scrambledNumber) n += 1   // 99 belongs to the scrambled channel
-            all[i] = all[i].copy(number = n)
-        }
-        // Films for the nearest holiday, picked day by day (`Holiday`), after the new arrivals. The tag stays put: a lineup
-        // built on February 1 can still be up on the 2nd. Added once the rest are numbered, so only the few channels right
-        // behind it step up.
-        if (Holiday.airs(library, from = maxOf(minItems, Holiday.minFilms))) {
-            val at = all.takeWhile { it.id.startsWith("lead:") && !it.id.startsWith("lead:classic") }.size
-            val holiday = def("holiday", "Holiday Special", "Films for the nearest holiday", listOf(RuleChip.holiday))
-            all.add(at, holiday.copy(number = if (at == 0) 2 else all[at - 1].number + 1))
-            return numberedOnce(all, taken = setOf(Channel.scrambledNumber), kept = emptySet())
-        }
-        return all
+        // Films for the nearest holiday, picked day by day (`Holiday`). The tag stays put: a lineup built on February 1 can
+        // still be up on the 2nd.
+        if (Holiday.airs(library, from = maxOf(minItems, Holiday.minFilms)))
+            all.add(def("holiday", "Holiday Special", "Films for the nearest holiday", listOf(RuleChip.holiday)))
+        return numberedOnce(all.sortedWith { a, b -> swiftCompare(a.id, b.id) }, taken = setOf(Channel.scrambledNumber), kept = emptySet())
+            .sortedBy { it.number }
+    }
+
+    /** The channels up front, in order. */
+    private val front = listOf("lead:new-movies", "lead:new-tv", "lead:just-added", "lead:unwatched", "lead:just-added-tv", "holiday",
+                               "lead:classic-tv", "lead:classic-movies")
+
+    /** An automatic channel's number, from its id alone: 2 to 9 up front, 10 to 309 for the rest, 400 to 499 for the
+     *  viewer's favorites and lists. So a channel that comes or goes leaves the others theirs, but for the few beside it that
+     *  met on one number and stepped on (`numberedOnce`): of 130 channels 0.4 on average. */
+    private fun place(id: String): Int {
+        val i = front.indexOf(id)
+        if (i >= 0) return 2 + i
+        val own = (StableHash.fnv1a(id) % 300u).toInt()
+        return if (listOf("favorites:", "playlist:", "collection:").any { id.startsWith(it) }) 400 + own % 100 else 10 + own
     }
 
     private data class Lead(val id: String, val name: String, val tag: String, val rule: List<RuleChip>, val order: PlayOrder)
@@ -482,52 +483,6 @@ class SeededGenerator(private var state: ULong) {
         z = (z xor (z shr 27)) * 0x94d049bb133111ebuL
         return z xor (z shr 31)
     }
-
-    /** Swift's `RandomNumberGenerator.next(upperBound:)`: Lemire's nearly divisionless method, same draws, same result. */
-    fun next(upperBound: ULong): ULong {
-        require(upperBound != 0uL) { "upperBound cannot be zero." }
-        var random = next()
-        var low = random * upperBound
-        if (low < upperBound) {
-            val t = (0uL - upperBound) % upperBound
-            while (low < t) {
-                random = next()
-                low = random * upperBound
-            }
-        }
-        return multiplyHighUnsigned(random, upperBound)
-    }
-
-    /** Swift's `Int.random(in: 0..<until, using:)`. */
-    fun nextInt(until: Int): Int {
-        require(until > 0) { "Can't get random value with an empty range" }
-        return next(until.toULong()).toInt()
-    }
-
-    private fun multiplyHighUnsigned(a: ULong, b: ULong): ULong {
-        val aLo = a and 0xffffffffuL
-        val aHi = a shr 32
-        val bLo = b and 0xffffffffuL
-        val bHi = b shr 32
-        val lh = aLo * bHi
-        val hl = aHi * bLo
-        val mid = ((aLo * bLo) shr 32) + (lh and 0xffffffffuL) + (hl and 0xffffffffuL)
-        return aHi * bHi + (lh shr 32) + (hl shr 32) + (mid shr 32)
-    }
-}
-
-/** Swift's `shuffled(using:)`: Fisher–Yates front to back, each swap partner from `Int.random(in: 0..<remaining)`. */
-fun <T> List<T>.shuffled(using: SeededGenerator): List<T> {
-    val result = toMutableList()
-    var amount = result.size
-    var i = 0
-    while (amount > 1) {
-        val r = using.nextInt(amount)
-        amount -= 1
-        java.util.Collections.swap(result, i, i + r)
-        i += 1
-    }
-    return result
 }
 
 /** Deterministic scheduler. Same (lineup, day) → identical schedule on every device, every launch. No server state. */
@@ -661,7 +616,7 @@ object GuideGenerator {
 
     /** The lineup by tier, in it the viewer's own channels last, then by id, hidden channels and channel 99 included. What a
      *  channel airs can move only the channels after it, so the ones whose items differ by device or by user go last (`tier`).
-     *  Never by number: one new channel gives most of the others another. */
+     *  Never by number: a new channel can take another's. */
     internal fun dependencyOrder(channels: List<Channel>): List<Channel> =
         channels.map { tier(it) to it }.sortedWith { a, b ->
             if (a.first != b.first) a.first - b.first else if (a.second.isCustom != b.second.isCustom) a.second.isCustom.compareTo(b.second.isCustom)

@@ -36,10 +36,6 @@ class ParityTest {
     @Test fun testSeededGenerator() {
         val g = SeededGenerator(seed = "parity|2026-10-24")
         assertEquals(strings(f.getJSONArray("seeded")), List(8) { g.next().toString() })
-        val g2 = SeededGenerator(seed = "shuffle-check")
-        assertEquals(strings(f.getJSONArray("shuffle20")), (0 until 20).toList().shuffled(using = g2).map { it.toString() })
-        val g3 = SeededGenerator(seed = "bounded")
-        assertEquals(strings(f.getJSONArray("bounded")), (0 until 12).map { i -> g3.nextInt((i + 3) * 7).toString() })
     }
 
     @Test fun testFnv1a() {

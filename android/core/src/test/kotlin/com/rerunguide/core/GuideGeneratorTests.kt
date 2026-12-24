@@ -451,8 +451,8 @@ class GuideGeneratorTests {
      *  they always been there, and the tape comes round to each. */
     @Test fun testNewTitlesMoveNothingToday() {
         for (seed in 0 until 40) {
-            val g = SeededGenerator(seed = "new titles $seed")
-            fun some(r: IntRange) = r.first + g.nextInt(r.last - r.first + 1)
+            val g = kotlin.random.Random(seed)
+            fun some(r: IntRange) = r.random(g)
             val day = listOf(date(2026, 1, 1), date(2026, 3, 8), date(2026, 5, 17), date(2026, 12, 31))[seed % 4]; val shows = 1 + seed % 5
             fun old() = if (some(0..2) == 0) null else day.minusSeconds(some(1..300 * 86_400).toLong())
             val lib = (0 until some(4..20)).map { title("f$it", minutes = some(60..170), added = old()) }.toMutableList()
@@ -543,7 +543,7 @@ class GuideGeneratorTests {
         assertTrue((0 until 20).map { days(Channel(id = "n$it", number = 2, name = "N", items = daily, order = PlayOrder.inOrder), day, 1)[0][0].item.id }.toSet().size > 1)
     }
 
-    /** A new channel gives most of the others another number (`ChannelBuilder.automaticChannels`). Neither moves what they air. */
+    /** Neither a new channel nor another number moves what the others air. */
     @Test fun testNewChannelMovesNothingToday() {
         val day = date(2026, 5, 17); val old = conflictLineup; val was = GuideGenerator.schedule(old, day, cal)
         val new = Channel(id = "a", number = 2, name = "A", items = old[0].items.take(3) + title("n", minutes = 95, added = day.plusSeconds(36_000)))
@@ -660,12 +660,11 @@ class GuideGeneratorTests {
         assertEquals(ChannelBuilder.automaticChannels(from = demo), defs)
         assertEquals(lineup.map { it.id }, defs.map { it.id })            // every automatic channel has something to air
 
-        // Numbers: start at 2, strictly increasing, with gaps like cable channel numbers.
-        assertEquals(2, defs.first().number)
+        // Numbers: each once and in order, the front channels' always the same, the rest from 10.
         val nums = defs.map { it.number }
         assertEquals(nums.sorted(), nums); assertEquals(nums.size, nums.toSet().size)
-        assertTrue(nums.zipWithNext().all { (a, b) -> (b - a) in 1..3 })
-        assertTrue(nums.zipWithNext().any { (a, b) -> b - a > 1 })
+        assertEquals(listOf(4, 5, 7), nums.filter { it < 10 })   // Just Added, Unwatched and the holiday's films
+        assertTrue(nums.last() < 310)
 
         // Lead channels first (the demo library is 1978–1999 with movies added over the last ~120 days, none watched →
         // only Just Added and Unwatched).
@@ -716,7 +715,6 @@ class GuideGeneratorTests {
         assertEquals(emptyList<Channel>(), ChannelBuilder.channels(from = emptyList()))
         val noID = (1..4).map { i -> MediaItem(id = "n$i", kind = MediaItem.Kind.episode, title = "e$i", seriesTitle = "Orphan Show", episode = i, runtime = 1.0) }
         assertEquals(listOf("series:Orphan Show"), ChannelBuilder.channels(from = noID).map { it.id })
-        assertEquals(2, ChannelBuilder.channels(from = noID).first().number)
     }
 
     @Test fun testYearChannelsCappedAtThreeBiggest() {
@@ -830,7 +828,7 @@ class GuideGeneratorTests {
      * once there are `minItems` of them.
      */
     /** Viewer’s Choice: the viewer's favorites on two channels, films and TV, from 4 items as every automatic channel.
-     *  They come last, so no other channel's number moves; one show's episodes play In
+     *  They come last, and no other channel's number moves; one show's episodes play In
      *  order, and both give way to every other channel, as Unwatched does. */
     @Test fun testViewersChoice() {
         val now = instantOf(1_800_000_000.0)
@@ -842,10 +840,10 @@ class GuideGeneratorTests {
         assertEquals(plain.map { it.id }, ChannelBuilder.automaticChannels(fav(base, setOf("m1", "m2", "m3")), now = now).map { it.id })   // 3 is too few
         val lib = fav(base, setOf("m1", "m2", "m3", "m4", "smh"))
         val defs = ChannelBuilder.automaticChannels(lib, now = now)
-        assertEquals(listOf("favorites:movies", "favorites:tv"), defs.takeLast(2).map { it.id })
+        assertEquals(setOf("favorites:movies", "favorites:tv"), defs.takeLast(2).map { it.id }.toSet())
         val before = plain.associate { it.id to it.number }
         for (d in defs) before[d.id]?.let { assertEquals(d.id, it, d.number) }   // the holiday channel's too
-        val (films, tv) = defs.takeLast(2)
+        val films = defs.first { it.id == "favorites:movies" }; val tv = defs.first { it.id == "favorites:tv" }
         assertEquals(listOf("Viewer’s Choice", "Your favorite films", "Viewer’s Choice TV", "Your favorite shows"), listOf(films.name, films.tag, tv.name, tv.tag))
         assertEquals(listOf(RuleChip.favorite, RuleChip.movies), films.rule); assertEquals(listOf(RuleChip.favorite, RuleChip.tv), tv.rule)
         assertEquals(listOf(PlayOrder.shuffle, PlayOrder.inOrder), listOf(films.order, tv.order))   // one show's episodes, as a marathon

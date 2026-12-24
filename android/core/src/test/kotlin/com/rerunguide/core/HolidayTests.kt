@@ -169,8 +169,7 @@ class HolidayTests {
         assertTrue(Holiday.halloween.has(film("Terrifier 3", 2024, "Horror", "Five years after the Halloween massacre, it is Christmas.")))
     }
 
-    /** The channel follows the new arrivals, and only when some holiday has enough films. The channels right behind it step
-     *  up to make room; every other keeps its number. */
+    /** The channel follows the new arrivals, and only when some holiday has enough films. Every other keeps its number. */
     @Test fun testLineup() {
         val now = date(2026, 12, 1)
         val base = DemoMediaServer.items.filter { "Horror" !in it.genres }   // the demo's horror is Halloween's
@@ -181,14 +180,8 @@ class HolidayTests {
         assertEquals(listOf("holiday", "Holiday Special", "Films for the nearest holiday"), listOf(h.id, h.name, h.tag))
         assertEquals(listOf(RuleChip.holiday), h.rule)
         assertEquals(listOf("Nearest holiday"), h.rule.map { it.label })
-        assertEquals(plain.map { it.id }, festive.filter { it.id != "holiday" }.map { it.id })
+        assertEquals(plain.map { it.id to it.number }, festive.filter { it.id != "holiday" }.map { it.id to it.number })
         assertEquals(plain.last { it.id in setOf("lead:new-movies", "lead:new-tv", "lead:just-added", "lead:unwatched", "lead:just-added-tv") }.id, festive[i - 1].id)
-        assertEquals(festive[i - 1].number + 1, h.number)
-        assertTrue(festive.zipWithNext().all { (a, b) -> a.number < b.number })
-        assertEquals(plain.take(i).map { it.number }, festive.take(i).map { it.number })
-        val moved = festive.drop(i + 1).zip(plain.drop(i)).takeWhile { (a, b) -> a.number != b.number }.size
-        assertEquals(plain.drop(i + moved).map { it.number }, festive.drop(i + 1 + moved).map { it.number })
-        assertTrue(moved < 8)
         val ch = ChannelBuilder.channels(listOf(h), base + films, now = now)[0]
         assertEquals(films.size, ch.items.size)   // every holiday's films, Groundhog Day too; the day picks
         assertFalse(ch.items.any { it.kind == MediaItem.Kind.episode })

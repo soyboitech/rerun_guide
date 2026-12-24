@@ -693,7 +693,7 @@ class AppModel(val context: Context, launchArgs: Bundle? = null) {
                     trailerBreaks = e.trailerBreaks ?: d.trailerBreaks, tuneMode = e.tuneMode ?: d.tuneMode,
                 )
             }
-            // A new title can renumber most of the automatic lineup, onto a number the viewer gave to another channel.
+            // A new automatic channel can come with a number the viewer gave to another.
             val defs = ChannelBuilder.numberedOnce(edited, taken = custom.map { it.number }.toSet() + scrambled(edits[Channel.scrambledID]).number,
                 kept = edits.filterValues { it.number != null }.keys)
             val resolved = ChannelBuilder.channels(defs + custom, library + fresh, lists = lists).toMutableList()

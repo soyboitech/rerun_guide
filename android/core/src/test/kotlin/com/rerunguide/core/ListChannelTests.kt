@@ -73,11 +73,11 @@ class ListChannelTests {
         val plain = ChannelBuilder.automaticChannels(demo, now = now)
         val defs = ChannelBuilder.automaticChannels(demo, now = now, lists = lists + RuleChip.collection("c", "C"))
         assertEquals(plain, defs.dropLast(2))
-        assertEquals(listOf(listOf("playlist:a", "A", "Playlist"), listOf("collection:c", "C", "Collection")), defs.takeLast(2).map { listOf(it.id, it.name, it.tag) })
+        assertEquals(setOf(listOf("playlist:a", "A", "Playlist"), listOf("collection:c", "C", "Collection")), defs.takeLast(2).map { listOf(it.id, it.name, it.tag) }.toSet())
         assertTrue(defs.takeLast(2).all { it.order == PlayOrder.inOrder && !it.isCustom })
         val bare = ChannelBuilder.channels(plain, demo, now = now)
         val channels = ChannelBuilder.channels(defs, demo, now = now, lists = mapOf("a" to rows.getValue("a"), "c" to films))
-        assertEquals(rows["a"], channels[channels.size - 2].items.map { it.id })
+        assertEquals(rows["a"], channels.first { it.id == "playlist:a" }.items.map { it.id })
         for (d in 0 until 60) {   // one day alone says little: they have to want the same film at the same time
             val day = now.plusSeconds(d * 86_400L); val after = GuideGenerator.schedule(channels, day)
             for ((id, slots) in GuideGenerator.schedule(bare, day)) assertEquals("$id on day $d", slots, after[id])
