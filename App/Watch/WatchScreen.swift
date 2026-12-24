@@ -28,6 +28,8 @@ struct WatchScreen: View {
     @State private var replacing: AppModel.Seek?
     /// What the key on screen has left of loading a lost program again by itself (`checkStream`).
     @State private var retries = StreamRetries()
+    /// Counts the players this screen has had: a failed one never plays again (`PlayerView.onLost`).
+    @State private var playerID = 0
 
     var body: some View {
         TimelineView(.periodic(from: .timelineOrigin, by: 1)) { ctx in
@@ -206,7 +208,16 @@ struct WatchScreen: View {
             }
         } onLanded: {
             if loaded?.key == loadKey(model.watchInfo()) { model.seekLanded(behind: $0) }   // not onto a program tuned to since
-        } onRemote: { model.remote($0) }
+        } onRemote: { model.remote($0) } onLost: { dead in
+            // A load whose failure `onFail` let pass is asked for again anyway: the next player must not take up the old one.
+            if let l = loaded, l.url != nil, l.attached == dead {
+                status = PlayerStatus(key: l.key)
+                loaded = Loaded(key: l.key, url: nil, startsAtOffset: false, offset: 0, trailer: nil, loop: false)
+            }
+            AppAudio.program(true, active: model.playback?.paused != true)   // the audio session may have gone with the player
+            playerID += 1
+        }
+        .id(playerID)
         .at(window)
         // Its view takes no taps (WatchScreen's do), and so tvOS no longer counts it as covering RemoteCaptureView: a
         // keyboard that closed over a tune (Options › Go to channel) could hand the focus back to nothing, the remote dead.
@@ -650,8 +661,13 @@ private struct PlayerView: UIViewRepresentable {
     var onLanded: (TimeInterval) -> Void = { _ in }
     /// A command from Control Center, the lock screen, headphones, a TV's own remote or the Mac's media keys (`NowPlaying`).
     var onRemote: (MediaCommand) -> Void = { _ in }
+    /// The player itself failed (the system's media service died, say of a file it can't take) and will play nothing more:
+    /// it takes a new one. After `onFail`, with the load it had (`Loaded.attached`).
+    /// ponytail: a program held for another app's music plays over it then, as the new player doesn't know of that music
+    /// (`PlayerUIView.systemStopped`). Hand it on if that ever shows.
+    var onLost: (Date?) -> Void = { _ in }
     func makeUIView(context: Context) -> PlayerUIView { PlayerUIView() }
-    func updateUIView(_ v: PlayerUIView, context: Context) { v.onFail = onFail; v.onEnd = onEnd; v.onStatus = onStatus; v.onPiP = onPiP; v.onFocusLoss = onFocusLoss; v.onInterruption = onInterruption; v.onSeek = onSeek; v.onLanded = onLanded; v.match = match; v.onRemote = onRemote; v.sync(loaded, paused: paused, held: held, seek: seek, tune: tune); v.lift(to: lifted ? liftedTo : nil); v.showNowPlaying(nowPlaying) }
+    func updateUIView(_ v: PlayerUIView, context: Context) { v.onFail = onFail; v.onEnd = onEnd; v.onStatus = onStatus; v.onPiP = onPiP; v.onFocusLoss = onFocusLoss; v.onInterruption = onInterruption; v.onSeek = onSeek; v.onLanded = onLanded; v.match = match; v.onRemote = onRemote; v.onLost = onLost; v.sync(loaded, paused: paused, held: held, seek: seek, tune: tune); v.lift(to: lifted ? liftedTo : nil); v.showNowPlaying(nowPlaying) }
     static func dismantleUIView(_ v: PlayerUIView, coordinator: ()) { v.stop() }
 }
 
@@ -696,11 +712,14 @@ private final class PlayerUIView: UIView {
     var onSeek: ((Bool) -> Void)?
     var onLanded: ((TimeInterval) -> Void)?
     var onRemote: ((MediaCommand) -> Void)?
+    var onLost: ((Date?) -> Void)?
     /// The model's skips (`AppModel.seek`) the picture has in it: the load's own (`loadSeek`), then every one the stream
     /// followed. Nil while nothing on screen follows them. `seekAsked`: the last press a miss was reported for (once each).
     private var seekSeen: AppModel.Seek?, loadSeek: AppModel.Seek?, seekAsked = 0
     /// The load on screen, by when it got here (`Loaded.attached`).
     private var loadedAt: Date?
+    /// When this player was made (`onLost`).
+    private let born = Date.now
     /// Where the last skip sent the player, until it is there: the next one counts on from it, not from where the
     /// picture still is. Only the newest seek (`seeks` counts them) may say it has landed: two can share a spot, at
     /// either end of the film, and the older one reports after the newer has begun.
@@ -798,6 +817,17 @@ private final class PlayerUIView: UIView {
                 onFail?(Self.failure(item.error), started, key, url, loadSeek)
             }
             .store(in: &observers)
+        player?.publisher(for: \.status).receive(on: DispatchQueue.main)
+            .sink { [weak self] s in
+                guard s == .failed, let self, let player else { return }
+                let dead = loadedAt
+                if !reported { reported = true; landed(over: true); onFail?(Self.failure(player.error), started, key, url, loadSeek) }
+                // At once, but one new player a second at most: the media service may not be back yet.
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 1 + born.timeIntervalSinceNow)) { [weak self] in
+                    if let self, self.player != nil { onLost?(dead) }   // nil: stopped meanwhile, the viewer has left
+                }
+            }
+            .store(in: &observers)
         // App-wide too (the guide preview's items post it), so only this load's items.
         NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification).receive(on: DispatchQueue.main)
             .sink { [weak self] n in
@@ -879,7 +909,7 @@ private final class PlayerUIView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func sync(_ l: Loaded?, paused: Bool, held: Bool, seek: AppModel.Seek, tune: Int) {
-        guard let player else { return }
+        guard let player, player.status != .failed else { return }   // failed: the next player's to load (`onLost`)
         // Another tune gives the program the sound back, unless the model waits on (a reload while held, the way back from
         // Home): seen when it happens, before its stream lands, and on channel 99 too.
         if let k = lastTune, tune != k, !(paused || held) { systemStopped = nil }

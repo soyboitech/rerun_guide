@@ -41,12 +41,13 @@ struct StationIdentCard: View {
 enum AppAudio {
     static let queue = DispatchQueue(label: "rerunguide.audio", qos: .userInitiated)
 
-    /// RootView's: true while the screen is the player (`.watch`).
-    static func program(_ on: Bool) {
+    /// RootView's: true while the screen is the player (`.watch`). `active` false: a paused program leaves the sound to
+    /// whoever has it.
+    static func program(_ on: Bool, active: Bool = true) {
         queue.async {
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, options: on ? [] : .mixWithOthers)
-            if on { try? session.setActive(true) }   // a sting or the player may have made it active as mixable already
+            if on, active { try? session.setActive(true) }   // a sting or the player may have made it active as mixable already
         }
     }
 

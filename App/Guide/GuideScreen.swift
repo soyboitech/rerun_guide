@@ -419,6 +419,7 @@ struct PreviewWindow: View {
         if !UIAccessibility.isVideoAutoplayEnabled { load?.cancel(); ready = false; player?.pause(); player?.replaceCurrentItem(with: nil); return }
         load?.cancel()
         let gi = gi
+        if self.player?.status == .failed { self.player = nil; AppAudio.program(false) }   // it plays nothing more (`PlayerView.onLost`), and the audio session may have gone with it
         if self.player == nil { (self.player, audioOff) = Self.makePlayer() }   // made before the wait: its audio disconnect is asynchronous
         guard let player = self.player else { return }
         let stop = model.watchStop, off = audioOff
