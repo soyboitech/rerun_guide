@@ -89,7 +89,6 @@ fun OptionsOverlay() {
     val t = LocalTheme.current
     val sw = LocalStageWidth.current
     Box(Modifier.size(sw.dp, 1080.dp)) {
-        Box(Modifier.matchParentSize().background(t.scrim).backgroundTap { model.press(RemoteCommand.back) })
         Column(
             Modifier.at(0, 0, 620, 1080).enter(dx = -40f).blocksTaps()
                 // Off TV the panel runs on to the window's left, top and bottom edges past the stage (600 covers the margins).
@@ -178,7 +177,6 @@ fun InfoOverlay(key: ProgramKey) {
     val t = LocalTheme.current
     val sw = LocalStageWidth.current
     Box(Modifier.size(sw.dp, 1080.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().background(t.scrim).backgroundTap { model.press(RemoteCommand.back) })
         val p = model.program(key)
         if (p != null) {
             val now by produceState(Instant.now()) { while (true) { delay(10_000); value = Instant.now() } }   // TimelineView(.periodic(by: 10))
@@ -238,7 +236,6 @@ fun NewChannelOverlay() {
     val kind = model.newChannelType
     val title = if (model.newChannelStep != 1 || kind == null) "Build it from…" else kind.pickTitle
     Box(Modifier.size(sw.dp, 1080.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().background(t.scrim).backgroundTap { model.press(RemoteCommand.back) })
         Column(
             Modifier.enter(dy = 14f).blocksTaps().width(1440.dp)
                 .fillWithShadow(t.panel, t.radius, Color.Black.copy(alpha = 0.6f), blur = 60f, y = 40f).padding(64.dp),
@@ -325,7 +322,6 @@ fun MakeChannelOverlay() {
     val t = LocalTheme.current
     val sw = LocalStageWidth.current
     Box(Modifier.size(sw.dp, 1080.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().background(t.scrim).backgroundTap { model.press(RemoteCommand.back) })
         val e = model.searchSelection
         if (e != null) {
             Column(

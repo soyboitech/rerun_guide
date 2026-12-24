@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
@@ -44,7 +43,7 @@ import kotlin.math.sin
 fun StationIdentCard(number: Int, name: String, tag: String, kicker: String, sub: String, modifier: Modifier = Modifier) {
     val t = LocalTheme.current
     Box(
-        modifier.requiredSize(1920.dp, 1080.dp).clipToBounds().background(t.bg).drawBehind {
+        modifier.fillMaxSize().background(t.bg).stageIn(LocalWindowRect.current).drawBehind {
             // The onboarding Stage's radial-gradient(1100px 700px …) glow, centered behind the card.
             scale(1f, 700f / 1100f, pivot = center) {
                 val r = 770.dp.toPx()   // transparent past its radius: the circle is the whole glow

@@ -541,7 +541,7 @@ fun AppModel.sleepText(at: Instant = Instant.now(), spoken: Boolean = false): St
     return if (spoken) "$m minute${if (m == 1) "" else "s"} left" else "Sleep in $m min"
 }
 
-/** Banner buttons: [Pause | Play | Try again] (not in a break), [Start over | Back to live], Program info, Audio, Subtitles,
+/** Banner buttons: [Pause | Play | Try again] (not in a break; no Pause or Play on a phone), [Start over | Back to live], Program info, Audio, Subtitles,
  *  Last channel · N, Sleep · Off. Audio and Subtitles open a list of the program's tracks over the button, the one on checked. */
 fun AppModel.watchActions(): List<WatchAction> {
     val info = watchInfo() ?: return emptyList()
@@ -556,6 +556,7 @@ fun AppModel.watchActions(): List<WatchAction> {
     }
     lastChannel?.let { last -> a += WatchAction("Last channel · ${last.number}") { goLast() } }
     a += WatchAction("Sleep · " + AppModel.sleepLabel(sleep?.minutes)) { cycleSleep() }
+    if (Platform.device == "phone" && a[0].label in listOf("Pause", "Play")) a.removeAt(0)   // the picture's own is up with these (`PictureControls`)
     return a
 }
 

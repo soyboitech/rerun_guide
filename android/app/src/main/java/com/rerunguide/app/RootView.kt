@@ -13,7 +13,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
@@ -34,11 +33,13 @@ fun RootView() {
             // picture box, so turning the device keeps the same player (and its stream) going.
             val portrait = !Platform.isTV && maxHeight > maxWidth && model.portraitReady
             SideEffect { model.portrait = portrait }
-            // The margins around the stage: its background, dimmed like the stage while an overlay is up.
-            Stage(if (model.overlay != null) t.scrim.compositeOver(background) else background, window = { scale ->
+            // The margins around the stage: its background.
+            Stage(background, window = { scale ->
                 // Drags and wheel scrolls anywhere in the window, margins included (Swift's pans live on the window).
                 Modifier.remoteDrags(scale, isActive = model.editingField == null && !portrait, onCommand = { model.press(it) },
-                    onScroll = { model.scroll(it) }, playerSwipes = model.screen == Screen.watch && model.overlay == null,
+                    onScroll = { model.scroll(it) },
+                    // Not over a phone's open track list: it shows five rows, and follows the finger to the others.
+                    playerSwipes = model.screen == Screen.watch && model.overlay == null && (Platform.device != "phone" || model.trackMenu == null),
                     onEdgeSwipe = { model.edgeSwipe() })
             }, videoTop = if (portrait) PORTRAIT_VIDEO_TOP else null) { width ->
                 Box(Modifier.fillMaxSize()
@@ -62,6 +63,9 @@ fun RootView() {
                             Screen.search -> SearchScreen()
                         }
                     }
+                    // Under every overlay, to the window's edges: the player's picture is out there too. A tap on it is Back.
+                    if (!model.pip && !portrait && model.overlay != null) Box(Modifier.at(LocalWindowRect.current.translate((width - STAGE_W) / 2, 0f))
+                        .background(t.scrim).backgroundTap { model.press(RemoteCommand.back) })
                     // A picture-in-picture window shows the picture alone (WatchScreen drops its own chrome).
                     if (!model.pip && !portrait) when (val o = model.overlay) {
                         Overlay.options -> OptionsOverlay()

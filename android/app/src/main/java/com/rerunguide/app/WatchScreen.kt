@@ -28,6 +28,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,11 +38,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -54,11 +58,13 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +76,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,7 +92,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -194,7 +205,8 @@ fun WatchScreen() {
         StationSting.shared.play(sting)
     }
 
-    Box(Modifier.size(1920.dp, 1080.dp).background(Color.Black).backgroundTap { model.watchTap() }) {
+    val window = LocalWindowRect.current
+    Box(Modifier.at(window).background(Color.Black).backgroundTap { model.watchTap() }.stageIn(window)) {
         if (info != null) {
             stage(info, current, now, loaded, ident) { k, tries -> handOff?.cancel(); handOff = scope.launch { load(model, loaded, k, skipSpot = true, tries = tries) } }
         }
@@ -258,6 +270,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     val tr = current?.trailer ?: (if (info.isBreak && trailerOn) model.breakTrailerCandidate(ch, info.slot) else null)
     val fx = if (tv) 240f else 0f
     val fw = if (tv) 1440f else 1920f
+    val window = LocalWindowRect.current
     /** What the player last said about its load: first frame shown, stalled (the loader's cue). */
     var status by remember { mutableStateOf(PlayerStatus()) }
     /** The skips of the load a skip's reload is replacing (`Loaded.seek`): asking the server for the next stream ends the
@@ -368,10 +381,11 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     }
 
     if (ch.isScrambled) {
-        ScrambleView((info.slot.start.epochSecond / 60).toInt(), Modifier.at(0, 0, 1920, 1080), audio = true)
+        ScrambleView((info.slot.start.epochSecond / 60).toInt(), Modifier.at(window), audio = true)
     } else {
-        Picture(ch.hue, model.server?.backdropURL(tr ?: item), Modifier.at(fx, 0, fw, 1080))
-        PlayerView(current, Modifier.at(0, 0, 1920, 1080), onFail = { err, started, k, u, seek ->
+        // An episode's art in the TV's old 4:3 on a TV and held upright only: elsewhere all art fills the window.
+        Picture(ch.hue, model.server?.backdropURL(tr ?: item), if (Platform.isTV || model.portrait) Modifier.at(fx, 0, fw, 1080) else Modifier.at(window))
+        PlayerView(current, Modifier.at(window), onFail = { err, started, k, u, seek ->
             // Same key, url null: no reload; the title, stand-by or station card returns and `sync` stops calling play().
             // Only for what is loaded now: a failure of the last item can land after `loaded` moved on, before `sync`.
             // Nor for a stream a skip's reload is replacing: asking the server for the next one is what ended it.
@@ -409,7 +423,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
         val artAlpha by animateFloatAsState(if (art) 1f else 0f, tween(800, easing = EaseInOut), label = "pauseArt")
         val shownArt = remember { arrayOf<Pair<Double, String?>?>(null) }   // fading out: the art that was up, not the next channel's
         if (art) shownArt[0] = ch.hue to model.server?.backdropURL(item)
-        shownArt[0]?.let { (hue, url) -> if (artAlpha > 0f) Picture(hue, url, Modifier.at(0, 0, 1920, 1080).graphicsLayer { alpha = artAlpha }) }
+        shownArt[0]?.let { (hue, url) -> if (artAlpha > 0f) Picture(hue, url, Modifier.at(window).graphicsLayer { alpha = artAlpha }) }
     }
     // On the picture only, under the Late Show banner (Midnight Movie's draws its own boxes) and the pause bar: the cards
     // and chips drawn next keep their own colors. The fade is read in the layer, so it doesn't recompose the stage.
@@ -431,7 +445,9 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
             }
         }
         if (station) {
-            Column(Modifier.fillMaxSize().background(t.bg).graphicsLayer { if (model.portrait) { scaleX = 1.6f; scaleY = 1.6f } },
+            Box(Modifier.at(window).background(t.bg))
+            Column(Modifier.fillMaxSize().offset(y = (52 - buttonRow(LocalPhonePoint.current)).dp)   // up with the pause bar and the banner
+                .graphicsLayer { if (model.portrait) { scaleX = 1.6f; scaleY = 1.6f } },
                 verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Txt("${ch.number}", t.heading(220).copy(color = t.accent), Modifier.lineBox(220f))   // CSS line-height: 1
@@ -523,7 +539,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
     val reduceMotion = remember {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
-    if (!model.pip) AnimatedContent(ident, Modifier.fillMaxSize(), contentKey = { it != null }, label = "ident", transitionSpec = {
+    if (!model.pip) AnimatedContent(ident, Modifier.at(window), contentKey = { it != null }, label = "ident", transitionSpec = {
         val enter = fadeIn(tween(250, easing = EaseOut)) + (if (reduceMotion) EnterTransition.None else scaleIn(tween(250, easing = EaseOut), initialScale = 0.96f))
         (enter togetherWith fadeOut(tween(400, easing = EaseOut))).using(null)
     }) { id ->
@@ -531,7 +547,7 @@ private fun stage(info: WatchInfo, current: Loaded?, now: Instant, loaded: Mutab
         if (id != null) StationIdentCard(ch.number, id.title ?: ch.name, if (id.title == null) ch.tag else id.sub, id.kicker,
             if (id.title == null) id.sub else listOf(ch.name, ch.tag).filter { it.isNotEmpty() }.joinToString(" · "))
     }
-    if (model.flips > 0) key(model.flips) { StaticFlash() }
+    if (model.flips > 0) key(model.flips) { StaticFlash(Modifier.at(window)) }
 }
 
 /** A break trailer's film: "Title (1984)", or the title alone when the year is unknown. */
@@ -954,9 +970,7 @@ private class WatchPlayerUIView(context: Context) : ViewGroup(context) {
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         for (i in 0 until childCount) {
             val c = getChildAt(i)
-            // Off to the right, farther than any screen is wide. One view width was only enough where the view fills the
-            // screen (a TV): a phone wider than 16:9 has margins beside it in landscape, and the edge of the last picture
-            // showed in the right one over a station card.
+            // Off to the right, farther than any screen is wide.
             val x = (r - l - c.measuredWidth) / 2 + (if (c === surface && !attached) 100_000 else 0)
             val y = (b - t - c.measuredHeight) / 2
             c.layout(x, y, x + c.measuredWidth, y + c.measuredHeight)
@@ -1205,7 +1219,8 @@ private fun RewindEffect(r: AppModel.Rewind) {
     val t by produceState(0.0) { while (true) { withFrameNanos { }; value = ChronoUnit.MILLIS.between(r.started, Instant.now()) / 1000.0 } }
     val left = 1 - (1 - min(1.0, t / 1.1)).pow(3)   // ease-out
     val s = (r.from * (1 - left)).roundToInt()
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((AppModel.Rewind.length - t) / 0.25).coerceIn(0.0, 1.0).toFloat() }) {
+    val window = LocalWindowRect.current
+    Box(Modifier.at(window).graphicsLayer { alpha = ((AppModel.Rewind.length - t) / 0.25).coerceIn(0.0, 1.0).toFloat() }) {
         if (!reduceMotion) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 0.85f }) {
             val tile = 220.dp.roundToPx(); val bandH = 90.dp.toPx()
             for (k in 0..1) {   // 90 tall, up the screen every 0.7 s, shaking sideways
@@ -1219,7 +1234,7 @@ private fun RewindEffect(r: AppModel.Rewind) {
         }
         val osd = TextStyle(color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 56.sp,
             shadow = Shadow(Color.Black.copy(alpha = 0.7f), with(LocalDensity.current) { Offset(3.dp.toPx(), 3.dp.toPx()) }, 0f))
-        Column(Modifier.align(Alignment.TopEnd).padding(end = 96.dp, top = 72.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.stageIn(window).wrapContentSize(Alignment.TopEnd).padding(end = 96.dp, top = 72.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.size(64.dp, 40.dp)) {   // SF Symbol backward.fill at 56 pt, with the text's shadow
                     val w = size.width / 2; val h = size.height
@@ -1299,12 +1314,20 @@ private class BannerData(info: WatchInfo, model: AppModel, t: Theme, now: Instan
     }
 }
 
+/** The height of the banner's row of buttons: the design's 52, or on a phone held sideways a finger's 48 dp. */
+private fun buttonRow(phonePoint: Float) = maxOf(52f, 48 * phonePoint)
+
 @Composable
 private fun Banner(d: BannerData) {
     val t = LocalTheme.current
     val model = LocalModel.current
-    /** The remote's way to run a banner button: focus it, then Select (not the number box's OK). */
-    val run = { i: Int -> model.closeEntry(); model.bannerFocus = i; model.barFocused = false; model.press(RemoteCommand.select) }
+    /** The remote's way to run a banner button: focus it, then Select (not the number box's OK). An open track list only
+     *  goes away, as with a tap beside it: Select would pick the row a finger had scrolled to. */
+    val run = { i: Int ->
+        model.closeEntry()
+        if (model.trackMenu != null) { model.trackMenu = null; model.bannerLater() }
+        else { model.bannerFocus = i; model.barFocused = false; model.press(RemoteCommand.select) }
+    }
     // A tap on the banner is not a tap on the picture (Play/Pause). It puts an open track list away, as a tap beside
     // the list does. While the banner shows only the program it is the remote's Select: the buttons, as its hint says
     // (in a break, the card's "Watch <next> now"), never the spot's skip. Between the buttons it does nothing.
@@ -1316,11 +1339,49 @@ private fun Banner(d: BannerData) {
     }
 }
 
+/** The row of buttons, with the open track list over its button. On a phone it is as tall as a finger, so it seldom
+ *  fits: it slides sideways then, and keeps the focused button in view. The list is the row's there, not its button's:
+ *  what slides is cut off at the row's edges, and a list near the right one stays inside it. */
+@Composable
+private fun Buttons(d: BannerData, spacing: Float, button: @Composable (Int, String) -> Unit) {
+    val model = LocalModel.current
+    val phone = LocalPhonePoint.current > 0
+    val slide = rememberScrollState()
+    /** Where each button is in the row, and the row in the window. */
+    val places = remember { mutableStateMapOf<Int, Rect>() }
+    val row = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    if (phone) {
+        // A finger sliding the row holds the banner up, as a press does, and is no swipe for the player.
+        LaunchedEffect(Unit) { snapshotFlow { slide.value }.collect { model.bannerLater() } }
+        DisposableEffect(Unit) {
+            onSlidingRow = { p -> slide.maxValue > 0 && row[0]?.takeIf { it.isAttached }?.boundsInRoot()?.contains(p) == true }
+            onDispose { onSlidingRow = { false } }
+        }
+        LaunchedEffect(d.actions, d.focus) {
+            withFrameNanos {}   // laid out by then
+            val b = places[d.focus] ?: return@LaunchedEffect
+            slide.animateScrollTo(slide.value.coerceAtLeast(b.right.toInt() - slide.viewportSize).coerceAtMost(b.left.toInt()), tween(150, easing = EaseOut))
+        }
+    }
+    Box(Modifier.fillMaxWidth().onPlaced { row[0] = it }) {
+        Row(if (phone) Modifier.horizontalScroll(slide) else Modifier, Arrangement.spacedBy(spacing.dp), Alignment.CenterVertically) {
+            d.actions.forEachIndexed { i, label ->
+                Box(Modifier.onPlaced { places[i] = it.boundsInParent() }) {
+                    button(i, label)
+                    if (!phone) d.menu?.takeIf { it.anchor == i }?.let { TrackList(it, Modifier.above(16.dp)) }
+                }
+            }
+        }
+        if (phone) d.menu?.let { m -> TrackList(m, Modifier.above(16.dp) { (places[m.anchor]?.left?.toInt() ?: 0) - slide.value }) }
+    }
+}
+
 /** No panel: the rows sit on the picture over `BottomScrim`, with a shadow of their own, in four lines (the channel, the
  *  title with its year or episode, the progress, then the strip or the buttons). */
 @Composable
 private fun Late(d: BannerData, t: Theme, run: (Int) -> Unit) {
     val shadow = textShadow()
+    val pt = LocalPhonePoint.current
     // 80 from the sides and 60 from the bottom (the pause bar's rows sit on the title and progress rows).
     Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1347,19 +1408,14 @@ private fun Late(d: BannerData, t: Theme, run: (Int) -> Unit) {
             Txt(d.ends, row)
             StatusText(d.status, d.statusColor, d.options, row.copy(textAlign = TextAlign.End), t.body(22).copy(color = t.dim, shadow = shadow), Modifier.widthIn(min = 300.dp))
         }
-        Box(Modifier.padding(top = 18.dp).heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.padding(top = 18.dp).heightIn(min = buttonRow(pt).dp), contentAlignment = Alignment.CenterStart) {
             if (d.focus >= 0) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    d.actions.forEachIndexed { i, label ->
-                        val f = i == d.focus && !d.bar
-                        val scale by animateFloatAsState(if (f) 1.05f else 1f, tween(150, easing = EaseOut), label = "chip")
-                        Box {
-                            Txt(label, t.body(24, FontWeight.SemiBold).copy(color = if (f) t.focusInk else t.ink),
-                                Modifier.scale(scale).onTouch { run(i) }.background(if (f) t.focusBg else t.panel2, RoundedCornerShape(50))
-                                    .padding(vertical = 10.dp, horizontal = 24.dp))
-                            d.menu?.takeIf { it.anchor == i }?.let { TrackList(it, Modifier.above(16.dp)) }
-                        }
-                    }
+                Buttons(d, maxOf(14f, 8 * pt)) { i, label ->
+                    val f = i == d.focus && !d.bar
+                    val scale by animateFloatAsState(if (f && pt == 0f) 1.05f else 1f, tween(150, easing = EaseOut), label = "chip")   // a phone's row would cut it off
+                    Txt(label, t.body(maxOf(24f, 16 * pt), FontWeight.SemiBold).copy(color = if (f) t.focusInk else t.ink),
+                        Modifier.scale(scale).onTouch { run(i) }.background(if (f) t.focusBg else t.panel2, RoundedCornerShape(50))
+                            .heightIn(min = (48 * pt).dp).wrapContentHeight().padding(vertical = 10.dp, horizontal = maxOf(24f, 16 * pt).dp))
                 }
             } else {
                 val measurer = rememberTextMeasurer()
@@ -1385,14 +1441,16 @@ private fun Late(d: BannerData, t: Theme, run: (Int) -> Unit) {
 @Composable
 private fun textShadow() = with(LocalDensity.current) { Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2.dp.toPx()), skiaRadius(8.dp.toPx())) }
 
-/** The fade up from the bottom of the picture under the Late Show banner and the pause bar: one for both, so the banner
- *  going away over a pause doesn't darken it twice. */
+/** The fade up from the bottom of the window under the Late Show banner and the pause bar: one for both, so the banner
+ *  going away over a pause doesn't darken it twice. 460 of the stage, more with a phone's taller buttons; what the window
+ *  has below the stage is as dark as its end. */
 @Composable
 private fun BottomScrim(alpha: () -> Float) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
-        Box(Modifier.fillMaxWidth().height(460.dp).graphicsLayer { this.alpha = alpha() }
-            .background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black.copy(alpha = 0.8f))))
-    }
+    val w = LocalWindowRect.current
+    val top = 672 - buttonRow(LocalPhonePoint.current)
+    Box(Modifier.at(Rect(w.left, top, w.right, w.bottom)).graphicsLayer { this.alpha = alpha() }
+        .background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black.copy(alpha = 0.8f),
+            endY = with(LocalDensity.current) { 460.dp.toPx() })))
 }
 
 /** The prototype's bCable block: a channel-number block beside a bevelled info box, everything square and in caps, drawn
@@ -1402,6 +1460,7 @@ private fun BottomScrim(alpha: () -> Float) {
  *  right and down (the 72/56 pt banner margins). */
 @Composable
 private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
+    val pt = LocalPhonePoint.current
     val side = if (Platform.isTV) 72f else 0f
     val below = if (Platform.isTV) 56f else 0f
     Layout({
@@ -1430,18 +1489,14 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
                 Bar(d.progress, 10f, 0f, t.panel2, t.accent, Modifier.weight(1f), cue = d.skipCue, focused = d.bar)
                 Txt(d.ends.uppercase(), bar)
             }
-            Row(Modifier.heightIn(min = 44.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = maxOf(44f, 48 * pt).dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (d.focus >= 0) {
                     // The chips take the whole row: five of them at this size leave no room for the Next line.
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        d.actions.forEachIndexed { i, label ->
-                            val f = i == d.focus && !d.bar
-                            Box {
-                                Txt(label.uppercase(), t.heading(22).copy(color = if (f) t.focusInk else t.ink, letterSpacing = 0.04.em),
-                                    Modifier.onTouch { run(i) }.background(if (f) t.focusBg else t.panel2).padding(vertical = 6.dp, horizontal = 14.dp), lines = 1)
-                                d.menu?.takeIf { it.anchor == i }?.let { TrackList(it, Modifier.above(16.dp)) }
-                            }
-                        }
+                    Buttons(d, maxOf(8f, 8 * pt)) { i, label ->
+                        val f = i == d.focus && !d.bar
+                        Txt(label.uppercase(), t.heading(maxOf(22f, 17 * pt)).copy(color = if (f) t.focusInk else t.ink, letterSpacing = 0.04.em),
+                            Modifier.onTouch { run(i) }.background(if (f) t.focusBg else t.panel2)
+                                .heightIn(min = (48 * pt).dp).wrapContentHeight().padding(vertical = 6.dp, horizontal = maxOf(14f, 14 * pt).dp), lines = 1)
                     }
                 } else if (d.tonight.isEmpty()) {
                     // The prototype's Next line; the "Tonight on" strip says the same and more, so it takes the row when it has entries.
@@ -1483,8 +1538,10 @@ private fun Midnight(d: BannerData, t: Theme, run: (Int) -> Unit) {
 private fun StandByCard(card: StandBy, info: WatchInfo, now: Instant) {
     val model = LocalModel.current
     val t = LocalTheme.current
-    Box(Modifier.fillMaxSize().background(t.bg), contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.fillMaxSize().graphicsLayer { if (model.portrait) { scaleX = 1.6f; scaleY = 1.6f } },
+    val window = LocalWindowRect.current
+    Box(Modifier.at(window).background(t.bg).stageIn(window), contentAlignment = Alignment.BottomCenter) {
+        Column(Modifier.fillMaxSize().offset(y = (52 - buttonRow(LocalPhonePoint.current)).dp)   // as the station card
+            .graphicsLayer { if (model.portrait) { scaleX = 1.6f; scaleY = 1.6f } },
             verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Txt("${info.channel.number}", t.heading(220).copy(color = t.accent), Modifier.lineBox(220f))   // CSS line-height: 1
@@ -1495,8 +1552,7 @@ private fun StandByCard(card: StandBy, info: WatchInfo, now: Instant) {
                     if (model.standByTries) Txt("Trying again by itself.", t.body(36).copy(color = t.mute))
                     // A program behind the clock waits: nothing follows it by the clock.
                     if (info.live && info.next != null && info.next.start > now)
-                        Txt("Next: ${info.next.item.displayTitle} at ${Clock.time(info.next.start)}", t.body(36).copy(color = t.mute, textAlign = TextAlign.Center),
-                            Modifier.alpha(if (model.bannerVisible) 0f else 1f))   // the banner says it too, and on a phone it reaches this line
+                        Txt("Next: ${info.next.item.displayTitle} at ${Clock.time(info.next.start)}", t.body(36).copy(color = t.mute, textAlign = TextAlign.Center))
                 }
             }
             if (!model.portrait) Box(Modifier.padding(top = 24.dp).alpha(if (model.bannerVisible) 0f else 1f)) {   // it would touch the banner, whose first button does this
@@ -1530,7 +1586,7 @@ private fun SpotChips(started: Instant, now: Instant) {
         else if (Platform.isTV) { append("Press "); appendInlineContent("ok", "◉"); append(" to skip  ›") }
         else append("Skip  ›")
     }
-    Box(Modifier.fillMaxSize().padding(end = 72.dp, bottom = if (model.bannerVisible || model.playback?.paused == true) 300.dp else 64.dp), contentAlignment = Alignment.BottomEnd) {
+    Box(Modifier.fillMaxSize().padding(end = 72.dp, bottom = if (model.bannerVisible || model.playback?.paused == true) (248 + buttonRow(LocalPhonePoint.current)).dp else 64.dp), contentAlignment = Alignment.BottomEnd) {
         BasicText(s, Modifier.onTouch { model.skipSpot() }.then(chip), text.copy(color = Color.White.copy(alpha = if (skippable) 1f else 0.72f)),
             inlineContent = okGlyph(Color.White))
     }
@@ -1559,21 +1615,23 @@ private fun StatusText(status: String, statusColor: Color, options: Boolean, sty
     BasicText(s, modifier, style, inlineContent = okGlyph(hint.color))
 }
 
-/** Laid out with its bottom `gap` above the top of the box it's in and its left edge on the box's; takes no room there. */
-private fun Modifier.above(gap: Dp) = layout { measurable, _ ->
+/** Laid out with its bottom `gap` above the top of the box it's in and its left edge `left` px in, or as far as it fits
+ *  there; takes no room. */
+private fun Modifier.above(gap: Dp, left: () -> Int = { 0 }) = layout { measurable, c ->
     val p = measurable.measure(Constraints())
-    layout(0, 0) { p.place(0, -p.height - gap.roundToPx()) }
+    layout(0, 0) { p.place(left().coerceIn(0, max(0, c.maxWidth - p.width)), -p.height - gap.roundToPx()) }
 }
 
-/** The banner's Audio or Subtitles list: a check by the choice that's on, the remote's focus, seven rows at most (the list
- *  slides to keep the focus on the middle row, with a scroll bar when rows are out of view). A tap plays a row, as the
- *  remote's OK does. */
+/** The banner's Audio or Subtitles list: a check by the choice that's on, the remote's focus, seven rows at most, or five
+ *  of a finger's height on a phone (the list slides to keep the focus on the middle row, with a scroll bar when rows are
+ *  out of view). A tap plays a row, as the remote's OK does. */
 @Composable
 private fun TrackList(m: BannerData.Menu, modifier: Modifier) {
     val t = LocalTheme.current
     val model = LocalModel.current
-    val rowH = 64f; val rowW = 560f; val n = m.rows.size
-    val h = minOf(n, 7) * rowH; val travel = n * rowH - h   // an odd count, so the middle row is whole and so are the rows around it
+    val pt = LocalPhonePoint.current
+    val rowH = maxOf(64f, 48 * pt); val rowW = maxOf(560f, 300 * pt); val n = m.rows.size
+    val h = minOf(n, if (pt > 0) 5 else 7) * rowH; val travel = n * rowH - h   // an odd count, so the middle row is whole and so are the rows around it
     val ty by animateFloatAsState(maxOf(0f, minOf(travel, m.focus * rowH - (h - rowH) / 2)), tween(220, easing = EaseInOut), label = "trackList")
     val square = t.radius == 0f
     val panel = RoundedCornerShape(if (square) 0.dp else 24.dp)
@@ -1586,8 +1644,8 @@ private fun TrackList(m: BannerData.Menu, modifier: Modifier) {
                     Row(Modifier.size(rowW.dp, rowH.dp).background(if (f) t.focusBg else Color.Transparent, RoundedCornerShape(if (square) 0.dp else 14.dp))
                             .onTouch { model.trackMenu = model.trackMenu?.copy(focus = i); model.press(RemoteCommand.select) }.padding(horizontal = 22.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkmark(ink, Modifier.size(23.dp, 21.dp).alpha(if (i == m.on) 1f else 0f))
-                        Txt(label, t.body(28, FontWeight.SemiBold).copy(color = ink), lines = 1)
+                        Checkmark(ink, Modifier.size(maxOf(23f, 14 * pt).dp, maxOf(21f, 13 * pt).dp).alpha(if (i == m.on) 1f else 0f))
+                        Txt(label, t.body(maxOf(28f, 16 * pt), FontWeight.SemiBold).copy(color = ink), lines = 1)
                     }
                 }
             }
@@ -1601,7 +1659,7 @@ private fun TrackList(m: BannerData.Menu, modifier: Modifier) {
 }
 
 /** Paused with the banner down: the program and the banner's progress bar, over `BottomScrim`. Its two rows are where
- *  the Late Show banner's title and progress rows are (60 from the bottom, plus the strip's 52 and the 18 above it), so
+ *  the Late Show banner's title and progress rows are (60 from the bottom, plus the strip's row and the 18 above it), so
  *  the banner going away leaves the title in place; the bar runs on where the banner's status was. */
 @Composable
 private fun PauseBar(info: WatchInfo, now: Instant) {
@@ -1617,7 +1675,7 @@ private fun PauseBar(info: WatchInfo, now: Instant) {
         // it keep theirs, and a tap anywhere else is the picture's.
         Column(Modifier.fillMaxWidth()
             .then(if (info.isBreak || model.standBy != null) Modifier else Modifier.backgroundTap { model.closeEntry(); model.press(RemoteCommand.select) })
-            .padding(start = 80.dp, end = 80.dp, top = 160.dp, bottom = (60 + 52 + 18).dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            .padding(start = 80.dp, end = 80.dp, top = 160.dp, bottom = (60 + buttonRow(LocalPhonePoint.current) + 18).dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Txt(t.heading(item.displayTitle), t.heading(56, FontWeight.Bold).copy(color = Color.White, shadow = shadow,
                     letterSpacing = if (mm) 0.em else (-0.025).em),   // as the Late banner's

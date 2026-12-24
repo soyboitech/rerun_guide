@@ -77,6 +77,12 @@ class MainActivity : ComponentActivity() {
         // The stage owns the whole screen, like tvOS: no status or navigation bar (a swipe shows them for a moment).
         // Portrait shows them, as the iOS handoff does.
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // Sideways too: the picture runs on under a phone's camera cutout, and `Stage` keeps everything else clear of it.
+        // Android 15 does this by itself, older ones would leave a black strip there.
+        if (!Platform.isTV && Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         hideSystemBars()
         lifecycleScope.launch { snapshotFlow { model.portrait }.collect { hideSystemBars() } }
         // As on iPhone and iPad (project.yml, OrientationLock): tablets turn freely (the stage letterboxes in portrait where

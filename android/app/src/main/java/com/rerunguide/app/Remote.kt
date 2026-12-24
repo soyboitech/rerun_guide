@@ -198,6 +198,10 @@ fun Modifier.remoteCapture(focusDescription: String, onCommand: (RemoteCommand) 
     }
 }
 
+/** Whether a place in the window is on a phone's row of banner buttons, while there is more of it than fits (`Buttons`,
+ *  WatchScreen): a sideways drag from there slides the row and is no Left / Right. */
+var onSlidingRow: (Offset) -> Boolean = { false }
+
 /** The touch side of RemoteCaptureUIView, on the window (Stage's `window` layer), like Swift's pan recognizers: it
  *  hears every drag and wheel scroll anywhere in the window, margins included, whatever is under the finger (taps
  *  underneath keep working until a drag starts). No-op on TV. `pxPerPoint` is the stage's scale (window px per point).
@@ -269,6 +273,7 @@ fun Modifier.remoteDrags(
                     }
                     velocity.addPosition(c.uptimeMillis, c.position)
                     if (mode == 0 && (c.position - start).getDistance() > viewConfiguration.touchSlop) {
+                        if (abs(dx) > abs(dy) && onSlidingRow(start)) break
                         // A swipe in from the left edge is the edge swipe, not a list drag (dragPan requires edgePan to fail).
                         mode = if (fromEdge && dx > abs(dy)) 2 else 1
                         if (mode == 2 && ok) edgeSwipe()   // once, as soon as it is recognized
