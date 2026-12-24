@@ -102,6 +102,41 @@ public enum MediaServerError: Error, LocalizedError, Sendable {
     }
 }
 
+/// One refused request (`MediaServerError.unauthorized`) is a question, not a verdict: a server can refuse a single trailer
+/// or stream, and Plex refuses everything for a while when it can't reach plex.tv to look the token up. The app asks
+/// (`AppModel.checkSignIn`), and `verdict` says what the answers come to.
+public enum SignInCheck {
+    /// The server's answer when it is asked for its libraries, which it owes every sign-in it knows. `unclear`: none, or
+    /// one that says nothing about the sign-in (busy, starting up).
+    public enum Answer: Sendable { case allowed, refused, unclear }
+    /// plex.tv's answer when it is asked, with the account's token, for the token of a server that refused: it doesn't
+    /// take the account's token, it no longer lists the server for the account, it hands out the same token again, or a
+    /// new one, with the server's own answer to that. `unclear`: no answer, or no account token to ask with.
+    public enum PlexTV: Sendable { case refused, gone, same, new(String, Answer), unclear }
+    /// `unclear`: nothing changes, and the next refusal asks again. `renew`: go on with this token.
+    public enum Verdict: Equatable, Sendable { case fine, unclear, askPlexTV, renew(String), signOut }
+
+    public static func ask(_ server: any MediaServer) async -> Answer {
+        do { _ = try await server.libraries(); return .allowed }
+        catch MediaServerError.unauthorized { return .refused }
+        catch { return .unclear }
+    }
+
+    /// `plexTV`: nil until it has been asked. The same token again is no reason to sign out: plex.tv stands by it, so the
+    /// server is the one that can't tell, and signing in again would only bring that token back.
+    public static func verdict(_ kind: ServerKind, _ server: Answer, plexTV: PlexTV? = nil) -> Verdict {
+        switch (server, plexTV) {
+        case (.allowed, _): .fine
+        case (.unclear, _): .unclear
+        case (.refused, _) where kind != .plex: .signOut
+        case (.refused, nil): .askPlexTV
+        case (.refused, .new(let token, .allowed)): .renew(token)
+        case (.refused, .refused), (.refused, .gone), (.refused, .new(_, .refused)): .signOut
+        case (.refused, .same), (.refused, .unclear), (.refused, .new(_, .unclear)): .unclear
+        }
+    }
+}
+
 /// Minimal shared HTTP helper. Throws `MediaServerError` on non-2xx, which includes an https → http redirect it refused.
 public enum HTTP {
     /// `redirects: false`: a 3xx is the answer (so it throws), for a question only the asked address may answer.
@@ -110,7 +145,7 @@ public enum HTTP {
         guard let http = response as? HTTPURLResponse else { throw MediaServerError.invalidResponse("not HTTP") }
         guard (200..<300).contains(http.statusCode) else {
             // 401 only: a 403 refuses a good token (a Jellyfin access schedule, remote access off, a proxy's block), and
-            // `.unauthorized` signs the device out and drops its link. Emby's parental controls refuse with a 401 of
+            // `.unauthorized` puts the sign-in in question (`SignInCheck`). Emby's parental controls refuse with a 401 of
             // their own, marked X-Application-Error-Code: ParentalControl.
             if http.statusCode == 401, http.value(forHTTPHeaderField: "X-Application-Error-Code") != "ParentalControl" { throw MediaServerError.unauthorized }
             throw MediaServerError.http(http.statusCode, String(decoding: data, as: UTF8.self))

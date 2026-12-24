@@ -184,6 +184,16 @@ public enum PlexAuth {
         #endif
     }
 
+    /// The token plex.tv hands out now for the server `machineID`, asked with the account `token` (`SignInCheck.PlexTV`);
+    /// nil when it no longer lists that server for the account. `servers(only:)` can't tell that from a server that doesn't
+    /// answer. A listed server without a token throws, like any other answer that settles nothing.
+    public static func currentToken(machineID: String, token: String, clientID: String) async throws -> String? {
+        let resources: [Resource] = try await HTTP.json(plexRequest(resourcesURL, token: token, clientID: clientID, timeout: 8))
+        guard let r = resources.first(where: { $0.clientIdentifier == machineID }) else { return nil }
+        guard let serverToken = r.accessToken else { throw MediaServerError.invalidResponse("no token for the server") }
+        return serverToken
+    }
+
     /// Whether plex.tv sees this device on `machineID`'s network (`publicAddressMatches`), asked with the account
     /// `token`. iPhone, iPad and Mac trust a plain-http address only then. No token, an error or no answer: false.
     /// 8 s, not 30: a plain-http link waits on this at launch. ponytail: it means "same public IP", which a shared exit

@@ -68,6 +68,21 @@ final class RefusalTests: XCTestCase {
         catch { XCTAssertEqual(error.localizedDescription, "The server is at its stream limit. Try again in a moment.") }
     }
 
+    /// A refused request (401) and what it comes to, for every combination of answers (`SignInCheck`): only a sign-in that
+    /// is really dead signs the device out.
+    func testRefusedSignIn() {
+        typealias C = SignInCheck
+        for kind in [ServerKind.plex, .jellyfin, .emby] {
+            XCTAssertEqual(C.verdict(kind, .allowed), .fine)
+            XCTAssertEqual(C.verdict(kind, .unclear), .unclear)
+            XCTAssertEqual(C.verdict(kind, .refused), kind == .plex ? .askPlexTV : .signOut)
+        }
+        let plexTV: [(C.PlexTV, C.Verdict)] = [
+            (.refused, .signOut), (.gone, .signOut), (.same, .unclear), (.unclear, .unclear),
+            (.new("t2", .allowed), .renew("t2")), (.new("t2", .refused), .signOut), (.new("t2", .unclear), .unclear)]
+        for (says, want) in plexTV { XCTAssertEqual(C.verdict(.plex, .refused, plexTV: says), want, "\(says)") }
+    }
+
     /// Plex Relay: at most 1.5 Mbps at 480p whatever Settings says, the preview included. Off the relay, as before.
     func testRelayCapsTheStream() {
         func cap(_ kbps: Int, _ session: String = "watch", relay: Bool) -> String {

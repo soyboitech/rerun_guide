@@ -276,6 +276,9 @@ final class AppModel {
     @ObservationIgnored private var lineupDay: Date?
     /// When the app last went looking for a Plex server that stopped answering (at most once a minute).
     @ObservationIgnored private var lastPlexRecovery: Date?
+    /// The check a refused request started (`checkSignIn`), while it runs, and when one last found the sign-in good.
+    @ObservationIgnored private var signInCheck: Task<Void, Never>?
+    @ObservationIgnored private var signInGood: Date?
     #if !os(tvOS)
     /// Wi-Fi to cellular, another Wi-Fi, a Mac waking elsewhere: while the app is open, `pathChanged` picks the address again.
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
@@ -1066,7 +1069,7 @@ final class AppModel {
 
     func connect(_ server: any MediaServer, config: ServerConfig, token: String) {
         username = ""; password = ""   // a shared TV mustn't offer the next person this sign-in
-        launchLoad = false   // the new link builds its own library
+        launchLoad = false; signInGood = nil   // the new link builds its own library, and has its own sign-in
         Self.clearShelf()   // before the new token: the old server's listings must never send it there
         Keychain.set(token, for: "token")
         persisted.serverConfig = config; save()
@@ -1200,7 +1203,7 @@ final class AppModel {
         libraryGen += 1; launchLoad = false
         Keychain.delete("token"); Keychain.delete("plexAccount")
         persisted.serverConfig = nil; persisted.selectedLibraryIDs = nil; save()
-        server = nil; library = []; channels = []; librarySections = []; freshItems = []
+        server = nil; library = []; channels = []; librarySections = []; freshItems = []; libraryLoading = false
         username = ""; password = ""; pendingToken = nil; foundServers = []   // the plex.tv token and server tokens too
         LibraryCache.clear(); ListCache.clear(); lists = [:]; autoLists = nil; Self.clearShelf()
         URLCache.shared.removeAllCachedResponses()   // artwork fetched with the old token
@@ -1251,9 +1254,14 @@ final class AppModel {
             if !retried, Self.isUnreachable(error), await recoverPlexAddress() {   // the server moved: try once at its new address
                 await loadLibrary(force: true, retried: true); return
             }
-            libraryLoading = false   // before serverFailed: a dead token signs out and lands on Welcome
-            libraryError = serverFailed(error)
-            if !channels.isEmpty, let e = libraryError { toast(e) }   // the cache is on screen, so the guide's empty-state line never shows
+            let line = serverFailed(error)
+            if case MediaServerError.unauthorized = error {   // the line waits for the check: the sign-in may be renewed, or over
+                await signInCheck?.value
+                guard gen == libraryGen else { return }
+                if !Task.isCancelled, !inUse(server) { await loadLibrary(force: true, retried: true); return }
+            }
+            libraryError = line
+            if !channels.isEmpty { toast(line) }   // the cache is on screen, so the guide's empty-state line never shows
         }
         libraryLoading = false
     }
@@ -1332,20 +1340,67 @@ final class AppModel {
         } catch {}
     }
 
-    /// Every server catch routes here: a dead token signs the device out; anything else becomes one user-safe line
-    /// (never HTML/JSON, and capped in length).
+    /// Every server catch routes here, for one user-safe line (never HTML/JSON, and capped in length). A server that didn't
+    /// answer is looked for, and a refusal has the sign-in checked (`checkSignIn`), both behind the line.
     func serverFailed(_ error: Error) -> String {
         if Self.isUnreachable(error) {   // a stream or preview that can't reach the server: look for it, then reload what's on screen
             Task { if await recoverPlexAddress() { tunes += 1; foregroundSerial += 1 } }
         }
         if case MediaServerError.unauthorized = error {
-            let msg = "\(server?.kind.displayName ?? "The server") signed this device out. Sign in again."
-            toast(msg); signOut()
-            return msg
+            checkSignIn()
+            return "\(server?.kind.displayName ?? "The server") refused this request."
         }
         let line = error.localizedDescription.prefix { !"\n<{".contains($0) }
         return String(line.prefix(120)).trimmingCharacters(in: CharacterSet(charactersIn: " :"))
     }
+
+    /// The server refused a request: is it the sign-in, or only that request (`SignInCheck`)? The server is asked for its
+    /// libraries, and plex.tv for the sign-in to a Plex server that refuses those too. One check at a time, and none within
+    /// a minute of one that found the sign-in good.
+    private func checkSignIn() {
+        guard signInCheck == nil, signInGood.map({ Date.now.timeIntervalSince($0) > 60 }) ?? true,
+              let server, let cfg = persisted.serverConfig else { return }
+        signInCheck = Task { [self] in
+            defer { signInCheck = nil }
+            let answer = await SignInCheck.ask(server)
+            var verdict = SignInCheck.verdict(cfg.kind, answer)
+            if verdict == .askPlexTV { verdict = SignInCheck.verdict(cfg.kind, answer, plexTV: await askPlexTV(cfg, refused: server)) }
+            // Another link by now, or away: a refusal there, or after the way back, asks for itself.
+            guard inUse(server), !backgrounded, !pip else { return }
+            switch verdict {
+            case .fine: signInGood = .now
+            case .renew(let token):
+                signInGood = .now
+                Keychain.set(token, for: "token"); rebuildServer()
+                tunes += 1; foregroundSerial += 1   // what's on screen loads again
+                if libraryError != nil, !libraryLoading { Task { await loadLibrary(force: true) } }   // still loading: it waits for this, then runs again itself
+            case .signOut:
+                let msg = "\(cfg.kind.displayName) signed this device out. Sign in again."
+                toast(msg); signOut()
+                libraryError = msg   // Settings › Rebuild says how its load ended
+            case .unclear, .askPlexTV:
+                // Refused, yet plex.tv says nothing against the sign-in: another Plex server may have this one's old address.
+                if answer == .refused, await recoverPlexAddress() { tunes += 1; foregroundSerial += 1 }
+            }
+        }
+    }
+
+    /// plex.tv's word on the sign-in that `client`, a Plex server, refused. A new token is tried at once, at the address in use.
+    private func askPlexTV(_ cfg: ServerConfig, refused client: any MediaServer) async -> SignInCheck.PlexTV {
+        guard let id = cfg.machineID, let account = Keychain.get("plexAccount") else { return .unclear }
+        do {
+            guard let token = try await PlexAuth.currentToken(machineID: id, token: account, clientID: Self.deviceID) else { return .gone }
+            if token == (client as? PlexClient)?.token { return .same }
+            // Another server may have this one's old address by now, or the address was dropped meanwhile: no token goes there.
+            let there = await PlexAuth.bestAddress([PlexAddress(url: cfg.baseURL, local: false)], machineID: id, clientID: Self.deviceID)
+            guard there != nil, inUse(client) else { return .unclear }
+            return .new(token, await SignInCheck.ask(cfg.makeServer(token: token, deviceID: Self.deviceID)))
+        } catch MediaServerError.unauthorized { return .refused } catch { return .unclear }
+    }
+
+    /// `client` is still the one the app uses: nobody signed out, and it was not dropped or rebuilt (another server,
+    /// address or token).
+    private func inUse(_ client: any MediaServer) -> Bool { (server as AnyObject?) === (client as AnyObject) }
 
     func save() { persisted.save() }
 }

@@ -416,7 +416,7 @@ struct WatchScreen: View {
                     loaded = Loaded(key: key, url: nil, startsAtOffset: false, offset: 0, trailer: m, loop: false)   // the title card names it
                     do {
                         if let src = try await server.trailer(for: m, session: "watch") { result = Loaded(key: key, url: src.url, startsAtOffset: false, offset: 0, trailer: m, loop: true, tries: tries); break }
-                    } catch { _ = model.serverFailed(error) }   // a sign-out or a server to look for, then the others: no toast for a trailer
+                    } catch { _ = model.serverFailed(error) }   // a sign-in to check or a server to look for, then the others: no toast for a trailer
                     if Task.isCancelled || model.server == nil { return }
                 }
             }
@@ -427,7 +427,10 @@ struct WatchScreen: View {
             var from = model.watchInfo()?.position ?? 0, seek = server.kind == .demo ? nil : model.seek   // the skips `from` has in it
             for first in [true, false] {   // no answer: once more, a moment later (a network that is just waking up)
                 do { tracks = try await server.tracks(for: key.slot.item); unanswered = nil; result.offline = false }
-                catch { unanswered = error as? URLError; result.offline = AppModel.isOffline(error) }
+                catch {
+                    unanswered = error as? URLError; result.offline = AppModel.isOffline(error)
+                    if case MediaServerError.unauthorized = error { _ = model.serverFailed(error) }   // a sign-in to check: a Plex stream is asked for by the player, which can't tell
+                }
                 if first, unanswered != nil { try? await Task.sleep(for: .seconds(3)) }
                 // Away meanwhile, or the link dropped: the next request would carry the token, maybe to an unchecked address.
                 guard !Task.isCancelled, !model.backgrounded, !model.pip, model.server != nil else { return }
@@ -467,7 +470,7 @@ struct WatchScreen: View {
         loaded = result
         // A fresh stream while paused (a track pick, the subtitle retry, the way back from Home): Play needs no second one.
         if model.playback?.paused == true, result.url != nil { model.playback?.startedAt = .now }
-        if let e = result.error, model.server != nil, !told { model.toast(e) }   // a 401 already toasted on its way to Welcome
+        if let e = result.error, !told { model.toast(e) }
     }
 }
 

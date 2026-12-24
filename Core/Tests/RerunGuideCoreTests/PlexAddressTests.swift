@@ -224,6 +224,18 @@ final class PlexAddressTests: XCTestCase {
         XCTAssertNil(saved.relay)
     }
 
+    /// The token plex.tv hands out now for one server: nil only when plex.tv answered and doesn't list it, so no answer is
+    /// never taken for a server gone from the account.
+    func testCurrentToken() async throws {
+        func ask(_ id: String) async throws -> String? {
+            try await PlexAuth.currentToken(machineID: id, token: "account-token", clientID: "test")
+        }
+        let listed = try await ask("m3"), gone = try await ask("m2")   // Cabin, whose address is down; not on this account
+        XCTAssertEqual(listed, "cabin-token"); XCTAssertNil(gone)
+        Stub.routes["plex.tv/api/v2/resources"] = nil
+        do { _ = try await ask("m3"); XCTFail("no answer taken for one") } catch is URLError {}
+    }
+
     /// `onServerNetwork` is true only when plex.tv says so for that machine; anything else is false.
     func testOnServerNetworkFailsClosed() async {
         func ask(_ id: String, token: String? = "account-token") async -> Bool {
