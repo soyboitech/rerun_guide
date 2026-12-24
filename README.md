@@ -27,18 +27,18 @@ Apple TV, running the Sample station. Every title, person and listing in it is m
 - **Lets you change them**: rename, renumber or hide any channel, or make one from a director, an actor, a show, a playlist or a collection.
 - **Plays live or from the start**: join a program in progress, or start it from the beginning. If you leave one you started from the beginning, your server keeps your place in Continue Watching. Live viewing leaves your watch history alone.
 - **Fills the gaps**: trailers from your own library play between programs, or a quiet station card.
-- **Helps you find things**: search shows when a film or show airs next, favorites cut the guide down to the channels you star, and number keys jump to a channel.
+- **Helps you find things**: search shows when a film or show airs next, favorites cut the guide down to the channels you star, number keys jump to a channel, and holding the center button (or a finger) on a program opens its info.
 - **Speaks your language**: pick audio and subtitle languages, with subtitles on, off, for foreign dialogue only, or whenever the audio isn't in your language.
 - **Looks the part**: two themes (Late Show and Midnight Movie), up to five profiles, a channel card and a two-note sting when you flip, a guide that drifts when you leave it alone, and a sleep timer.
-- **Fits the device**: what's on now in the Apple TV Top Shelf and an iPhone and iPad widget, matching frame rate and HDR on Apple TV, and picture in picture on phones and tablets.
+- **Fits the device**: what's on now in the Apple TV Top Shelf and an iPhone and iPad widget, matching frame rate and HDR on Apple TV, a picture as big as the window allows on phones, tablets and the Mac, and picture in picture on phones and tablets.
 
 ## How the schedule works
 
 - Most programs start on the hour or the half hour. The time left after one is a break.
-- Shows air in order and pick up tomorrow where they stopped tonight. Films are shuffled afresh every day.
+- Shows air in order and pick up tomorrow where they stopped tonight. Films are shuffled afresh every day. A new title joins the next day, so it moves nothing that is on today.
 - Nothing airs twice in a row, and channels avoid airing the same thing at the same time, as far as your library allows.
-- Pause a program or start it over and you run behind the schedule. When it ends, you're live again.
-- Each device works the schedule out by itself from your library, the date and the time, so two devices with the same library run the same schedule with no server of ours in between. Channels you add or edit stay on the device where you did it.
+- Pause a program or start it over and you run behind the schedule. When it ends, you're live again. A program you started over also waits when its picture does.
+- Each device works the schedule out by itself from your library, the date and the time, so two devices with the same library and the same version of the app run the same schedule with no server of ours in between. Channels you add or edit stay on the device where you did it.
 
 ## Where things are
 
@@ -64,7 +64,7 @@ xcodegen generate
 open RerunGuide.xcodeproj
 ```
 
-- The `RerunGuide` scheme is the Apple TV app. In the simulator, the arrow keys move, Return is Select, Space is Play/Pause and Esc is Back.
+- The `RerunGuide` scheme is the Apple TV app. In the simulator, the arrow keys move, Return is Select, Space is Play/Pause and Esc is Back. Holding Return is holding the center button.
 - The `RerunGuide-iOS` scheme is the iPhone and iPad app, and the Mac app when you pick My Mac (Mac Catalyst).
 
 If the build says the Metal toolchain is missing, run `xcodebuild -downloadComponent MetalToolchain`.
