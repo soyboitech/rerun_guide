@@ -28,7 +28,7 @@ struct Provider: TimelineProvider {
     static var sample: Entry {
         let now = Date.now, end = now.addingTimeInterval(32 * 60)
         let p = Shelf.Program(title: "Chrome Horizon", start: now.addingTimeInterval(-60 * 60), end: end, itemEnd: end, art: nil)
-        return Entry(date: now, rows: [(Shelf.Row(id: "sample", number: 2, name: "The Vault", hue: 210, programs: [p]), p)])
+        return Entry(date: now, rows: [(Shelf.Row(id: "sample", number: 9, name: "The Vault", hue: 210, programs: [p]), p)])
     }
 
     func placeholder(in context: Context) -> Entry { Self.sample }
