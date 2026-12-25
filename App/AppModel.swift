@@ -1233,8 +1233,15 @@ final class AppModel {
         server = nil; library = []; channels = []; librarySections = []; freshItems = []; libraryLoading = false
         username = ""; password = ""; pendingToken = nil; foundServers = []   // the plex.tv token and server tokens too
         LibraryCache.clear(); ListCache.clear(); lists = [:]; autoLists = nil; Self.clearShelf()
-        URLCache.shared.removeAllCachedResponses()   // artwork fetched with the old token
+        Self.forgetResponses()   // fetched with the old token
         go(.welcome)
+    }
+
+    /// Forgets what the system kept of responses, whose addresses carry the server token: the artwork, and on a Mac the
+    /// films sent as plain files, saved in the temporary folder with a list of addresses. A film that is playing plays on.
+    static func forgetResponses() {
+        URLCache.shared.removeAllCachedResponses()
+        try? FileManager.default.removeItem(at: .temporaryDirectory.appending(path: "MediaCache"))
     }
 
     /// Load the library: cached index first (instant launch), then refresh from the server unless the cache is under

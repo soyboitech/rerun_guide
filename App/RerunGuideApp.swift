@@ -10,16 +10,26 @@ struct RerunGuideApp: App {
     init() {
         // Artwork and some API URLs carry the server token (Plex X-Plex-Token, Emby/Jellyfin api_key), so responses stay in
         // memory only: the default cache would keep them, URLs and all, in Caches/Cache.db, readable after sign-out. Set
-        // before the model exists, so no request goes through the default one; first drop whatever an older build stored.
-        URLCache.shared.removeAllCachedResponses()
+        // before the model exists, so no request goes through the default one; first drop whatever an earlier run left.
+        AppModel.forgetResponses()
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 0)
         _model = State(initialValue: AppModel())
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView().environment(model).onOpenURL { model.open($0) }   // the Top Shelf's and the widget's tune links
+            RootView().artworkInMemory().environment(model).onOpenURL { model.open($0) }   // the Top Shelf's and the widget's tune links
         }
+    }
+}
+
+/// The posters' session: the memory-only cache set above, and connections of its own, so a library load doesn't hold them up.
+private let artwork = URLSession(configuration: .default)
+
+private extension View {
+    /// Since the 27 systems `AsyncImage` has a disk cache of its own, outside `URLCache.shared`.
+    @ViewBuilder func artworkInMemory() -> some View {
+        if #available(iOS 27, tvOS 27, *) { asyncImageURLSession(artwork) } else { self }
     }
 }
 
