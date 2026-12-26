@@ -10,9 +10,11 @@ struct RerunGuideApp: App {
     init() {
         // Artwork and some API URLs carry the server token (Plex X-Plex-Token, Emby/Jellyfin api_key), so responses stay in
         // memory only: the default cache would keep them, URLs and all, in Caches/Cache.db, readable after sign-out. Set
-        // before the model exists, so no request goes through the default one; first drop whatever an earlier run left.
-        AppModel.forgetResponses()
+        // before the model exists, so no request goes through the default one; what an earlier run left is dropped off the
+        // main thread, so a slow disk can't hold up the first screen.
+        let old = URLCache.shared
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 0)
+        Task.detached { AppModel.forgetResponses(in: old) }
         _model = State(initialValue: AppModel())
     }
 

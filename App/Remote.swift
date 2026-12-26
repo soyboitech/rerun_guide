@@ -35,6 +35,7 @@ struct RemoteCaptureView: UIViewRepresentable {
     func updateUIView(_ v: RemoteCaptureUIView, context: Context) {
         v.onCommand = onCommand
         v.selectHold = selectHold
+        v.canHold = selectHold() != nil
         v.onDigit = onDigit
         v.onPage = onPage
         v.onScroll = onScroll
@@ -124,13 +125,14 @@ final class RemoteCaptureUIView: UIView {
     override func accessibilityIncrement() { onCommand?(.down) }
     override func accessibilityDecrement() { onCommand?(.up) }
     override func accessibilityActivate() -> Bool { onCommand?(.select); return true }
-    /// VoiceOver's activate is always a press: what a hold does is an action, while there is one.
-    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-        get {
-            let actions = super.accessibilityCustomActions ?? []
-            return selectHold() == nil ? actions : actions + [UIAccessibilityCustomAction(name: "Program info") { [weak self] _ in self?.selectHold()?(); return true }]
+    /// VoiceOver's activate is always a press: what a hold does is an action, while there is one. Set as that changes, not
+    /// worked out in an override: the system asking for the actions off the main thread would stop the app there.
+    var canHold = false {
+        didSet {
+            guard canHold != oldValue else { return }
+            if canHold { accessibilityCustomActions?.append(UIAccessibilityCustomAction(name: "Program info") { [weak self] _ in self?.selectHold()?(); return true }) }
+            else { accessibilityCustomActions?.removeLast() }
         }
-        set { super.accessibilityCustomActions = newValue }
     }
     override func accessibilityPerformEscape() -> Bool {
         guard !passBack else { return false }   // top level: the system takes it, like a Menu press

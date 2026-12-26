@@ -1114,14 +1114,15 @@ private final class PlayerUIView: UIView {
     /// `BottomScrim` under them, as the web's and Android's do. Two lines end `end` of the way down this view, where it is
     /// about 20% black, and a third still ends above the banner. AVPlayer takes the text's top, in percent of the picture
     /// from the picture's own top, and draws a line a sixteenth of the picture's shorter side high: so the taller the
-    /// picture, the higher up. 52 at most, what any picture gets on a TV. Set on whatever item is current, every update,
+    /// picture, the higher up. 52 at most, what any picture gets on a TV, and 0 at least: a window with no height gives
+    /// minus infinity, which `Int` can't take. Set on whatever item is current, every update,
     /// so a new item gets it too, and a turned device or another window size its own. A cue already on screen keeps its
     /// place until it's drawn again, so while paused the frame is drawn again where it is, up or down (playing, the next
     /// cue goes up or comes back down).
     func lift(to end: CGFloat?) {
         guard let player, let item = player.currentItem else { return }
         let v = playerLayer.videoRect, r = v.isEmpty ? bounds : v   // no picture yet: as if it filled the view
-        let top = end.map { r.isEmpty ? 52 : Int(min(52, 100 * ($0 * bounds.height - r.minY - min(r.width, r.height) / 8) / r.height)) }
+        let top = end.map { r.isEmpty ? 52 : Int(max(0, min(52, 100 * ($0 * bounds.height - r.minY - min(r.width, r.height) / 8) / r.height))) }
         guard item.textStyleRules?.first?.textMarkupAttributes[Self.cueTop] as? Int != top else { return }
         // Never nil: on a plain file (a film, a house spot), AVPlayer crashes taking the rules away. An empty list clears them too.
         item.textStyleRules = top.flatMap { AVTextStyleRule(textMarkupAttributes: [Self.cueTop: $0]) }.map { [$0] } ?? []

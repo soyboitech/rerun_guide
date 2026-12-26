@@ -1239,8 +1239,8 @@ final class AppModel {
 
     /// Forgets what the system kept of responses, whose addresses carry the server token: the artwork, and on a Mac the
     /// films sent as plain files, saved in the temporary folder with a list of addresses. A film that is playing plays on.
-    static func forgetResponses() {
-        URLCache.shared.removeAllCachedResponses()
+    nonisolated static func forgetResponses(in cache: URLCache = .shared) {
+        cache.removeAllCachedResponses()
         try? FileManager.default.removeItem(at: .temporaryDirectory.appending(path: "MediaCache"))
     }
 
