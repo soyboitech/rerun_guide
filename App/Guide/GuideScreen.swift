@@ -437,7 +437,9 @@ struct PreviewWindow: View {
             let offset = min(now.timeIntervalSince(air.start), air.item.runtime)
             // Not once the app has left: a late play() would keep it awake in the background (the return reloads it).
             guard let src = try? await server.playbackSource(for: air.item, startingAt: offset, session: "preview"), !Task.isCancelled, !model.backgrounded, model.server != nil else { return }
-            player.replaceCurrentItem(with: AVPlayerItem(url: src.url))
+            let item = AVPlayerItem(url: src.url)
+            item.preferredForwardBufferDuration = StreamRetries.ahead(src.url)
+            player.replaceCurrentItem(with: item)
             if !src.startsAtOffset { player.seek(to: CMTime(seconds: offset, preferredTimescale: 600)) { _ in } }
             player.play()
         }

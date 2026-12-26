@@ -17,6 +17,12 @@ public struct StreamRetries: Equatable, Sendable {
     public static let subtitleStart: TimeInterval = 35
     /// Under the stand-by card, a server that gave no answer is asked again this often.
     public static let lookAgain: TimeInterval = 30
+    /// Seconds of the stream at `url` the player loads ahead: 50, what it keeps by itself of one over 6 Mbit/s. Of a
+    /// smaller one it loads 35 MB at once and asks for no more until 50 s are left, but Plex ends a stream 180 s after
+    /// its last request: under about 1.2 Mbit/s the picture stood still, every five minutes at 1 Mbit/s (seen on an
+    /// Apple TV, 2026-12-26). A plain file has no such stream to lose: 0, the player's own choice.
+    /// shortcut: a stream under 5 Mbit/s rides out 50 s without the server now, not minutes; if phones miss that, ping Plex.
+    public static func ahead(_ url: URL) -> TimeInterval { url.pathExtension == "m3u8" ? 50 : 0 }
     public private(set) var used = 0
     private var stood = 0, played = 0, waits = 0
 

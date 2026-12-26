@@ -931,6 +931,7 @@ private final class PlayerUIView: UIView {
             playerLayer.player = nil; playerLayer.player = player   // isReadyForDisplay back to false for the next item
             if let l, let url = l.url {
                 let asset = AVURLAsset(url: url), item = AVPlayerItem(asset: asset)
+                item.preferredForwardBufferDuration = StreamRetries.ahead(url)
                 pendingLegible = l
                 if l.loop {
                     let lp = AVPlayerLooper(player: player, templateItem: item)

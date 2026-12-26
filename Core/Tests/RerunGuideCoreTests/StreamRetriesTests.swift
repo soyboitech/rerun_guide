@@ -2,6 +2,13 @@ import XCTest
 @testable import RerunGuideCore
 
 final class StreamRetriesTests: XCTestCase {
+    /// A stream the server makes is loaded 50 s ahead, so it is asked for more while it plays; a plain file isn't limited.
+    func testAhead() {
+        XCTAssertEqual(StreamRetries.ahead(URL(string: "http://pms:32400/video/:/transcode/universal/start.m3u8?path=/library/metadata/1")!), 50)
+        XCTAssertEqual(StreamRetries.ahead(URL(string: "http://jf:8096/videos/1/master.m3u8?api_key=t")!), 50)
+        XCTAssertEqual(StreamRetries.ahead(URL(string: "http://jf:8096/Videos/1/stream?Static=true")!), 0)
+    }
+
     /// A stand counts in a row, an end only well before the program's, three tries in all until it has played well.
     func testLostStreams() {
         var r = StreamRetries()
