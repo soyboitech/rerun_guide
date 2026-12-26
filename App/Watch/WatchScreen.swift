@@ -223,7 +223,10 @@ struct WatchScreen: View {
         // keyboard that closed over a tune (Options › Go to channel) could hand the focus back to nothing, the remote dead.
         .allowsHitTesting(false)
         if ch.isScrambled {
-            ScrambleView(seed: Int(info.slot.start.timeIntervalSince1970 / 60), audio: true).at(window)
+            // A phone stays upright for a moment after Full screen: filling that window takes four times the layer, which
+            // could run an older one out of memory.
+            ScrambleView(seed: Int(info.slot.start.timeIntervalSince1970 / 60), audio: true)
+                .at(model.fullScreen && window.height > window.width ? CGRect(x: 0, y: 0, width: 1920, height: 1080) : window)
         } else {
             // Paused a while with no press: the program's art (a show's own for an episode) over the paused picture.
             let art = model.pauseArtShown(at: now)
@@ -314,7 +317,7 @@ struct WatchScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.trailing, 72).padding(.top, 64)
         }
         }
-        if let r = model.rewind { RewindEffect(rewind: r).id(r.started) }
+        if let r = model.rewind { RewindEffect(rewind: r, bands: !ch.isScrambled).id(r.started) }
         if model.playback?.paused == true && !model.portrait {   // portrait: the status chip says Paused
             HStack(spacing: 22) {
                 HStack(spacing: 8) { Rectangle().frame(width: 10, height: 36); Rectangle().frame(width: 10, height: 36) }
@@ -1242,9 +1245,12 @@ struct StaticFlash: View {
 // MARK: - Rewind
 
 /// Start over on the program on screen, as a VCR rewinding its tape: two bands of static rolling up the picture (none
-/// with Reduce Motion), and the OSD's ◀◀ REW over a counter running back to 0:00:00 (eased, 1.1 s), then a fade.
+/// with Reduce Motion or on channel 99), and the OSD's ◀◀ REW over a counter running back to 0:00:00 (eased, 1.1 s), then a fade.
 private struct RewindEffect: View {
     let rewind: AppModel.Rewind
+    /// Not on channel 99: redrawn every frame, they keep several large buffers on top of the scramble's own, and an older
+    /// phone that is turned meanwhile could run out of memory.
+    let bands: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.windowRect) private var window
 
@@ -1254,7 +1260,7 @@ private struct RewindEffect: View {
             let left = 1 - pow(1 - min(1, t / 1.1), 3)   // ease-out
             let s = Int((rewind.from * (1 - left)).rounded())
             ZStack(alignment: .topTrailing) {
-                if !reduceMotion {
+                if bands && !reduceMotion {
                     Canvas { g, size in
                         for k in 0..<2 {   // 90 tall, up the screen every 0.7 s, shaking sideways
                             let y = (size.height + 90) * (1 - (t / 0.7 + Double(k) * 0.55).truncatingRemainder(dividingBy: 1)) - 90
